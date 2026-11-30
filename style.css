@@ -1175,8 +1175,11 @@ main[data-workspace="analytics"]{max-width:none;padding-inline:clamp(16px,2vw,28
 }
 .promotion-daily-table{width:max-content;min-width:100%}
 .promotion-daily-table :is(th,td){border-right:1px solid #e2e7dd}
-.promotion-daily-table th{min-width:157px;max-width:157px}
+.promotion-daily-table th{min-width:170px;max-width:170px}
 .promotion-daily-table thead th{vertical-align:top;text-align:left;z-index:2}
+.promotion-day-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.promotion-day-heading time{white-space:nowrap}
+.promotion-day-heading .icon-action{width:44px;min-width:44px;height:44px;margin:0;border-radius:10px}
 .promotion-daily-table tr>:first-child{
  position:sticky;left:0;z-index:1;min-width:var(--promotion-metric-width);max-width:var(--promotion-metric-width);background:#f4f7f0;
 }

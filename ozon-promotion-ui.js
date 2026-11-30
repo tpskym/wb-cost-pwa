@@ -1,7 +1,7 @@
 import {marketRequest,redact} from './marketplace-api.js?v=0.2.418';
 import {dayKey,validDay} from './ozon-analytics.js?v=0.2.392';
 import {openFunnelProductPicker,resolveOzonSkus} from './sales-funnel.js?v=0.2.418';
-import {confirmAction} from './listing-fields.js?v=0.2.392';
+import {actionIcon,confirmAction} from './listing-fields.js?v=0.2.392';
 import {loadRecentOzonQueries,promotionDays,promotionNoteLimit,queryTextLimit,readPastedOzonQueries,recentQueryPeriod,sellerQueriesPerSku,shiftDay} from './ozon-promotion.js?v=0.2.430';
 import {loadOzonPerformance,performanceCredentials,performanceRequest,performanceStart,savePerformanceCredentials} from './ozon-performance.js?v=0.2.430';
 
@@ -104,7 +104,7 @@ function mergeDailyRows(saved,received){
  return [...rows.values()];
 }
 
-function mergeDailyReport(saved,received){
+function mergeDailyReport(saved,received,singleDay){
  if(!saved?.rows.length||saved.client!==received.client)return received;
  const campaigns=new Map(saved.campaigns.map(item=>[item.id,item]));
  for(const item of received.campaigns){
@@ -114,13 +114,14 @@ function mergeDailyReport(saved,received){
   ...received,
   from:saved.from<received.from?saved.from:received.from,
   to:saved.to>received.to?saved.to:received.to,
-  lastRequest:{from:received.from,to:received.to},
+  lastRequest:singleDay?(saved.lastRequest??{from:saved.from,to:saved.to}):{from:received.from,to:received.to},
+  ...(singleDay?{lookup:saved.lookup,archived:saved.archived}:{}),
   rows:mergeDailyRows(saved.rows,received.rows),
   campaigns:[...campaigns.values()]
  };
 }
 
-function dailyMarkup(days,notes,source,notices){
+function dailyMarkup(days,notes,source,notices,busy){
  const byDay=new Map(notes.map(note=>[note.day,note]));
  const count=days.filter(day=>day.metrics).length;
  return `<p class="promotion-caption">${source?esc(source)+' · ':''}Данные за ${count} из ${days.length} дней · «—» означает, что показателя нет</p>
@@ -129,7 +130,12 @@ function dailyMarkup(days,notes,source,notices){
   <table class="analytics-cluster-table promotion-daily-table">
    <thead><tr><th scope="col">Показатель</th>${days.map(({day})=>{
     const note=byDay.get(day);
-    return `<th scope="col"><time datetime="${day}">${dateLabel(day)}</time>
+    const refreshLabel='Обновить статистику за '+dateLabel(day);
+    return `<th scope="col"><div class="promotion-day-heading">
+     <time datetime="${day}">${dateLabel(day)}</time>
+     <button type="button" class="icon-action" data-refresh-performance-day="${day}"
+      aria-label="${refreshLabel}" title="${refreshLabel}" ${busy?'disabled':''}>${actionIcon('refresh')}</button>
+    </div>
      <button type="button" class="promotion-note${note?' has-note':''}" data-promotion-note="${day}"
       aria-label="${note?'Редактировать':'Добавить'} заметку за ${dateLabel(day)}" ${note?`aria-describedby="promotion-note-${day}" title="${esc(note.text)}"`:''}>
       ${note?`${note.time?`<small>${note.time} МСК</small>`:''}<span id="promotion-note-${day}">${esc(note.text)}</span>`:'＋ Заметка'}
@@ -199,6 +205,7 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
   <div data-promotion-section="daily" hidden>
    <div class="promotion-actions">
     <button type="button" class="primary" data-load-performance>Загрузить из Ozon</button>
+    <button type="button" data-refresh-performance-last>Обновить последний день</button>
     <label>Кампания<select class="ui-select" data-promotion-campaign></select></label>
    </div>
    <details class="analytics-help promotion-import-help" data-performance-setup ${performanceAccess.id?'':'open'}><summary>Доступ к Ozon Performance API</summary>
@@ -223,6 +230,7 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
  const manualEntry=$('[data-manual-queries]'),manualForm=$('[data-manual-query-form]');
  const manualText=manualForm.elements.phrases,manualSave=manualForm.querySelector('button'),manualResults=$('[data-manual-query-results]');
  const performanceButton=$('[data-load-performance]'),performanceSetup=$('[data-performance-setup]');
+ const lastDayButton=$('[data-refresh-performance-last]');
  const performanceForm=$('[data-performance-credentials]'),removePerformanceAccess=$('[data-remove-performance-access]');
  const performanceId=performanceForm.elements.namedItem('id'),performanceSecret=performanceForm.elements.namedItem('secret');
  performanceId.value=performanceAccess.id;
@@ -258,6 +266,9 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
   form.querySelectorAll('[data-promotion-dates]').forEach(label=>label.hidden=active==='queries');
   manualText.disabled=manualSave.disabled=Boolean(pending);
   performanceButton.disabled=!selected||Boolean(pending);
+  const validLastDay=validFrom(filters.to)&&validFrom(filters.from)&&filters.to>=filters.from;
+  lastDayButton.disabled=performanceButton.disabled||!validLastDay;
+  lastDayButton.title=validLastDay?'Обновить статистику за '+dateLabel(filters.to):'';
   removePerformanceAccess.hidden=!performanceAccess.id;
   performanceForm.querySelectorAll('input,button').forEach(control=>control.disabled=Boolean(pending));
   from.disabled=to.disabled=Boolean(pending);
@@ -298,9 +309,12 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
     if(state.performanceExtensionVersion===1&&filters.to>=shiftDay(dailyToday,-1)){
      notices.push('Для статистики за сегодня и вчера обновите расширение «Мастерская — Ozon Performance API» до версии 1.1.0.');
     }
-    const scroll=dailyResults.querySelector('.promotion-daily-scroll')?.scrollLeft||0;
-    dailyResults.innerHTML=dailyMarkup(promotionDays(rows,filters.from,filters.to,campaign),previous.notes,source,notices);
-    dailyResults.querySelector('.promotion-daily-scroll').scrollLeft=scroll;
+    const previousScroll=dailyResults.querySelector('.promotion-daily-scroll');
+    const scrollLeft=previousScroll?.scrollLeft||0,scrollTop=previousScroll?.scrollTop||0;
+    dailyResults.innerHTML=dailyMarkup(promotionDays(rows,filters.from,filters.to,campaign),previous.notes,source,notices,Boolean(pending));
+    const scroll=dailyResults.querySelector('.promotion-daily-scroll');
+    scroll.scrollLeft=scrollLeft;
+    scroll.scrollTop=scrollTop;
    }catch(error){dailyResults.innerHTML=`<p class="analytics-empty">${esc(error.message)}</p>`;}
   }else{
    const key=currentKey(),denied=state.queryDenied===key;
@@ -419,7 +433,8 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
   });
  };
 
- const fetchPerformance=()=>{
+ const fetchPerformance=(day='')=>{
+  if(day&&(!validFrom(day)||day<filters.from||day>filters.to))return;
   if(!performanceAccess.id||!performanceAccess.secret){
    performanceSetup.open=true;
    performanceId.focus();
@@ -427,9 +442,11 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
    return;
   }
   if(!form.reportValidity())return;
-  return run('Загружаю кампании из Ozon…',async(call,signal)=>{
-   const period={from:filters.from,to:filters.to},access=performanceAccess;
-   attemptedDaily.add(dailyKey());
+  const scope=day?' за '+dateLabel(day):'';
+  return run(day?`Загружаю статистику Ozon${scope}…`:'Загружаю кампании из Ozon…',async(call,signal)=>{
+   const period=day?{from:day,to:day}:{from:filters.from,to:filters.to};
+   const access=performanceAccess;
+   if(!day)attemptedDaily.add(dailyKey());
    const ads=(operation,body,token)=>requestPerformance(window,operation,body,token,signal);
    let report;
    try{
@@ -438,7 +455,7 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
     state.performanceExtensionVersion=link.version;
     const ids=await resolveOzonSkus(product().sku.trim(),call);
     report=await loadOzonPerformance(ids,period,access,ads,{signal,today:link.version>=2?dailyToday:undefined,onProgress:(index,total)=>{
-     message(`Получаю статистику Ozon · часть ${index} из ${total}…`);
+     message(`Получаю статистику Ozon${scope} · часть ${index} из ${total}…`);
     }});
    }catch(error){
     if(['EXTENSION_REQUIRED','PERFORMANCE_ACCESS_DENIED'].includes(error.code))performanceSetup.open=true;
@@ -446,16 +463,19 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
    }
    signal.throwIfAborted();
    const previous=record(),saved=previous.performance;
-   if(!report.rows.length&&(saved?.rows.length||previous.rows.length)){
-    const unavailable=report.lookup?.unavailable;
+   const hasSaved=saved?.rows.length||previous.rows.length;
+   const unavailable=report.lookup?.unavailable;
+   if(!report.rows.length&&(hasSaved||day)){
     const reason=unavailable?.length
      ? `Часть статистики недоступна · кампании № ${unavailable.join(', ')}.`
      : dailyEmptyReason(report);
-    message([reason,'Ранее загруженная статистика сохранена.'].filter(Boolean).join(' '));
+    const prefix=day?`За ${dateLabel(day)} обновление не получено. `:'';
+    message(prefix+reason+(hasSaved?' Ранее загруженная статистика сохранена.':''));
     return;
    }
-   if(!await saveRecord({...previous,performance:mergeDailyReport(saved,report)})||disposed)return;
-   message(report.rows.length?'Статистика Ozon обновлена.':'');
+   if(!await saveRecord({...previous,performance:mergeDailyReport(saved,report,Boolean(day))})||disposed)return;
+   if(day)message(`Статистика Ozon${scope} ${unavailable?.length?'обновлена частично.':'обновлена.'}`);
+   else message(report.rows.length?'Статистика Ozon обновлена.':'');
   });
  };
  function maybeLoadActive(){
@@ -465,7 +485,10 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
   const lastRequest=report?.lastRequest??report;
   if(!report||(!report.lookup?.unavailable&&!report.rows.length)||lastRequest.from>filters.from||lastRequest.to<filters.to)fetchPerformance();
  }
- performanceButton.onclick=fetchPerformance;
+ performanceButton.onclick=()=>fetchPerformance();
+ lastDayButton.onclick=()=>{
+  if(!lastDayButton.disabled)return fetchPerformance(filters.to);
+ };
  performanceForm.onsubmit=event=>{
   event.preventDefault();
   const id=performanceId.value.trim();
@@ -497,9 +520,19 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
   draw();
  };
 
- dailyResults.onclick=event=>{
+ dailyResults.onclick=async event=>{
+  if(dialog?.open||pending)return;
+  const refresh=event.target.closest('[data-refresh-performance-day]');
+  if(refresh){
+   const day=refresh.dataset.refreshPerformanceDay,wasFocused=doc.activeElement===refresh;
+   await fetchPerformance(day);
+   if(wasFocused&&!disposed&&doc.activeElement===doc.body){
+    dailyResults.querySelector(`[data-refresh-performance-day="${day}"]`)?.focus({preventScroll:true});
+   }
+   return;
+  }
   const button=event.target.closest('[data-promotion-note]');
-  if(!button||dialog?.open||pending)return;
+  if(!button)return;
   const day=button.dataset.promotionNote,note=record().notes.find(entry=>entry.day===day);
   const modal=doc.createElement('dialog');
   dialog=modal;

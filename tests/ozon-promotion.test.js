@@ -346,6 +346,76 @@ test('a recent-only Ozon response updates known metrics and keeps historical day
  dispose();window.close();
 });
 
+test('daily refresh controls request only the chosen date and keep saved data on empty responses',async()=>{
+ const {window}=new JSDOM('<main></main>',{url:'https://tpskym.github.io/wb-cost-pwa/'});
+ const root=window.document.querySelector('main');
+ const product={...blankProduct(),id:'stand',sku:article,name:'Подставка'};
+ const period={from:'2026-11-23',to:'2026-11-30'};
+ const notes=[{day:period.from,time:'17:00',text:'Поднял ставку'}];
+ const {rows}=parseOzonPerformanceRows([headers,
+  row('23.11.2026',444,8,24),row('29.11.2026',444,12,30),row('30.11.2026',444,10,29)
+ ],{...period,campaignId:'1010',ids:['444']});
+ const database={schema:1,id:'db',products:[product],ozonPromotion:{products:[{
+  id:product.id,rows:[],notes,performance:{...period,lastRequest:period,client:access.id,
+   archived:0,campaigns:[{id:'1010',title:'Подставки'}],rows}
+ }]}};
+ const requested=[];
+ let empty=false;
+ savePerformanceCredentials(window,access);
+ const dispose=mountOzonPromotion({
+  root,state:{tab:'daily',filters:{productId:product.id,from:period.from}},getProducts:()=>[product],
+  getSelectedProductId:()=>product.id,getCredentials:()=>({}),getPromotion:()=>database.ozonPromotion,
+  savePromotion:next=>{validateDB(structuredClone({...database,ozonPromotion:next}));database.ozonPromotion=next;return true;},
+  now:()=>new Date('2026-11-30T10:00:00Z'),
+  request:async()=>({items:[{offer_id:article,sku:444}]}),
+  requestPerformance:async(_window,operation,body)=>{
+   switch(operation){
+   case 'ping':return {version:2};
+   case 'token':return {access_token:'bearer'};
+   case 'campaigns':return {list:[cpc('1010')]};
+   case 'submit':requested.push([operation,body]);return {UUID:uuid};
+   case 'status':return {state:'OK'};
+   case 'report':return Buffer.from(csv([row('23.11.2026',444,0,22)])).toString('base64');
+   case 'recent':requested.push([operation,body]);return {rows:empty?[]:[
+    {campaignId:'1010',date:'2026-11-29',sku:444,clicks:20,expense:40}
+   ]};
+   default:assert.fail(operation);
+   }
+  }
+ });
+ const results=root.querySelector('[data-daily-results]');
+ const dayButton=()=>results.querySelector('[data-refresh-performance-day="2026-11-23"]');
+ assert.equal(results.querySelectorAll('[data-refresh-performance-day]').length,8);
+ dayButton().focus();
+ results.querySelector('.promotion-daily-scroll').scrollLeft=175;
+ await results.onclick({target:dayButton()});
+ assert.equal(window.document.activeElement,dayButton());
+ assert.equal(results.querySelector('.promotion-daily-scroll').scrollLeft,175);
+ const form=root.querySelector('[data-promotion-filters]');
+ assert.equal(form.elements.from.value,period.from);
+ assert.equal(form.elements.to.value,period.to);
+ const last=root.querySelector('[data-refresh-performance-last]');
+ form.elements.to.value='2026-11-29';
+ form.elements.to.dispatchEvent(new window.Event('input',{bubbles:true}));
+ await last.onclick();
+ assert.deepEqual(requested,[
+  ['submit',{campaigns:['1010'],dateFrom:'2026-11-23',dateTo:'2026-11-23'}],
+  ['recent',{campaignIds:['1010'],dateFrom:'2026-11-29',dateTo:'2026-11-29'}]
+ ]);
+ assert.equal(form.elements.to.value,'2026-11-29');
+ const saved=database.ozonPromotion.products[0];
+ assert.deepEqual(saved.notes,notes);
+ assert.deepEqual(saved.performance.lastRequest,period);
+ assert.deepEqual(saved.performance.rows.map(({day,clicks})=>[day,clicks]),[
+  ['2026-11-23',0],['2026-11-29',20],['2026-11-30',10]
+ ]);
+ empty=true;
+ await last.onclick();
+ assert.equal(database.ozonPromotion.products[0],saved);
+ assert.match(root.querySelector('[data-promotion-status]').textContent,/29\.11\.2026.*статистика сохранена/);
+ dispose();window.close();
+});
+
 test('search queries load for the selected product over the last week without a date selection or retry button',async()=>{
  const {window}=new JSDOM('<main></main>');
  const root=window.document.querySelector('main');
