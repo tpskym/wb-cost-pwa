@@ -1,7 +1,7 @@
 import {marketRequest,redact} from './marketplace-api.js?v=0.2.418';
 import {dayKey,validDay} from './ozon-analytics.js?v=0.2.392';
 import {openFunnelProductPicker,resolveOzonSkus} from './sales-funnel.js?v=0.2.418';
-import {actionIcon,confirmAction} from './listing-fields.js?v=0.2.392';
+import {actionIcon,confirmAction} from './listing-fields.js?v=0.2.433';
 import {loadRecentOzonQueries,promotionDays,promotionNoteLimit,queryTextLimit,readPastedOzonQueries,recentQueryPeriod,sellerQueriesPerSku,shiftDay} from './ozon-promotion.js?v=0.2.430';
 import {loadOzonPerformance,performanceCredentials,performanceRequest,performanceStart,savePerformanceCredentials} from './ozon-performance.js?v=0.2.430';
 
