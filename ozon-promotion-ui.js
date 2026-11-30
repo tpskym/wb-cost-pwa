@@ -20,11 +20,11 @@ const dailyMetrics=[
  ['Показы',m=>m.views],['Клики',m=>m.clicks],['CTR',m=>ratio(m.clicks,m.views,100),'%'],
  ['Добавили в корзину',m=>m.cart],['Расход с НДС',m=>m.expense,'₽'],
  ['Средняя цена клика',m=>ratio(m.expense,m.clicks),'₽'],
- ['Цена добавления в корзину',m=>ratio(m.expense,m.cart),'₽'],
- ['Заказы из рекламы',m=>m.orders],['Цена заказа',m=>ratio(m.expense,m.orders),'₽'],
- ['Продажи из рекламы',m=>m.sales,'₽'],['ДРР по продажам товара',m=>ratio(m.expense,m.sales,100),'%'],
+ ['Заказы из рекламы',m=>m.orders],['Продажи из рекламы',m=>m.sales,'₽'],
  ['Заказы других вариантов',m=>m.modelOrders],['Продажи других вариантов',m=>m.modelSales,'₽'],
- ['Заказано на сумму',m=>m.totalSales,'₽'],['Общий ДРР',m=>ratio(m.expense,m.totalSales,100),'%']
+ ['Заказано на сумму',m=>m.totalSales,'₽'],
+ ['Цена добавления в корзину',m=>ratio(m.expense,m.cart),'₽'],['Цена заказа',m=>ratio(m.expense,m.orders),'₽'],
+ ['ДРР по продажам товара',m=>ratio(m.expense,m.sales,100),'%'],['Общий ДРР',m=>ratio(m.expense,m.totalSales,100),'%']
 ];
 
 function queryMarkup(report){
