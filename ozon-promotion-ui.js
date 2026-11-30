@@ -19,12 +19,12 @@ const dailyFromKey='workshop-ozon-promotion-from-v1';
 const dailyMetrics=[
  ['Показы',m=>m.views],['Клики',m=>m.clicks],['CTR',m=>ratio(m.clicks,m.views,100),'%'],
  ['Добавили в корзину',m=>m.cart],['Расход с НДС',m=>m.expense,'₽'],
- ['Средняя цена клика',m=>ratio(m.expense,m.clicks),'₽'],
+ ['Средняя цена клика',m=>ratio(m.expense,m.clicks),'₽','asc'],
  ['Заказы из рекламы',m=>m.orders],['Продажи из рекламы',m=>m.sales,'₽'],
  ['Заказы других вариантов',m=>m.modelOrders],['Продажи других вариантов',m=>m.modelSales,'₽'],
  ['Заказано на сумму',m=>m.totalSales,'₽'],
- ['Цена добавления в корзину',m=>ratio(m.expense,m.cart),'₽'],['Цена заказа',m=>ratio(m.expense,m.orders),'₽'],
- ['ДРР по продажам товара',m=>ratio(m.expense,m.sales,100),'%'],['Общий ДРР',m=>ratio(m.expense,m.totalSales,100),'%']
+ ['Цена добавления в корзину',m=>ratio(m.expense,m.cart),'₽','asc'],['Цена заказа',m=>ratio(m.expense,m.orders),'₽','asc'],
+ ['ДРР по продажам товара',m=>ratio(m.expense,m.sales,100),'%','asc'],['Общий ДРР',m=>ratio(m.expense,m.totalSales,100),'%','asc']
 ];
 
 function queryMarkup(report){
@@ -121,17 +121,34 @@ function mergeDailyReport(saved,received,singleDay){
  };
 }
 
+function dailyRank(values,order){
+ const last=values.at(-1);
+ if(!Number.isFinite(last))return '';
+ const comparable=values.filter(Number.isFinite);
+ if(comparable.length<2)return '';
+ const lastText=formatNumber.format(last);
+ const ahead=comparable.filter(value=>(order==='asc'?value<last:value>last)&&formatNumber.format(value)!==lastText).length;
+ const direction=order==='asc'?'от меньшего к большему':'от большего к меньшему';
+ return `<span class="promotion-day-rank" title="Место среди дней с данными · ${direction}">${ahead+1}-е из ${comparable.length}</span>`;
+}
+
 function dailyMarkup(days,notes,source,notices,busy){
  const byDay=new Map(notes.map(note=>[note.day,note]));
  const count=days.filter(day=>day.metrics).length;
+ const lastIndex=days.length-1;
+ const rows=dailyMetrics.map(([label,measure,unit,order])=>{
+  const values=days.map(({metrics})=>metrics?measure(metrics):null);
+  return {label,unit,values,rank:dailyRank(values,order)};
+ });
  return `<p class="promotion-caption">${source?esc(source)+' · ':''}Данные за ${count} из ${days.length} дней · «—» означает, что показателя нет</p>
+ ${rows.some(({rank})=>rank)?'<p class="promotion-caption">Место последнего дня среди дней с данными. Цены и ДРР сравниваются от меньшего к большему.</p>':''}
  ${notices.map(notice=>`<p class="analytics-status promotion-status">${esc(notice)}</p>`).join('')}
  <div class="analytics-cluster-results promotion-daily-scroll" role="region" aria-label="Оплата за клик по дням" tabindex="0">
   <table class="analytics-cluster-table promotion-daily-table">
-   <thead><tr><th scope="col">Показатель</th>${days.map(({day})=>{
+   <thead><tr><th scope="col">Показатель</th>${days.map(({day},index)=>{
     const note=byDay.get(day);
     const refreshLabel='Обновить статистику за '+dateLabel(day);
-    return `<th scope="col"><div class="promotion-day-heading">
+    return `<th scope="col"${index===lastIndex?' class="promotion-last-day"':''}><div class="promotion-day-heading">
      <time datetime="${day}">${dateLabel(day)}</time>
      <button type="button" class="icon-action" data-refresh-performance-day="${day}"
       aria-label="${refreshLabel}" title="${refreshLabel}" ${busy?'disabled':''}>${actionIcon('refresh')}</button>
@@ -141,8 +158,12 @@ function dailyMarkup(days,notes,source,notices,busy){
       ${note?`${note.time?`<small>${note.time} МСК</small>`:''}<span id="promotion-note-${day}">${esc(note.text)}</span>`:'＋ Заметка'}
      </button></th>`;
    }).join('')}</tr></thead>
-   <tbody>${dailyMetrics.map(([label,measure,unit])=>`<tr><th scope="row">${label}</th>
-    ${days.map(({metrics})=>`<td>${display(metrics?measure(metrics):null,unit)}</td>`).join('')}</tr>`).join('')}</tbody>
+   <tbody>${rows.map(({label,unit,values,rank})=>`<tr><th scope="row">${label}</th>
+    ${values.map((value,index)=>{
+     const number=display(value,unit);
+     if(index!==lastIndex)return `<td>${number}</td>`;
+     return `<td class="promotion-last-day"><span class="promotion-day-number">${number}</span>${rank?' '+rank:''}</td>`;
+    }).join('')}</tr>`).join('')}</tbody>
   </table>
  </div>`;
 }

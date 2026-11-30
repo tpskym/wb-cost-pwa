@@ -1185,6 +1185,12 @@ main[data-workspace="analytics"]{max-width:none;padding-inline:clamp(16px,2vw,28
 }
 .promotion-daily-table thead tr>:first-child{z-index:3;background:#eaf0e4}
 .promotion-daily-table td{white-space:nowrap;background:#fff}
+.promotion-daily-table th.promotion-last-day{background:#dfead4}
+.promotion-daily-table td.promotion-last-day{background:#f2f7ed;font-weight:700;white-space:normal}
+.promotion-day-number,.promotion-day-rank{white-space:nowrap}
+.promotion-day-rank{
+ display:inline-block;margin-inline-start:4px;padding:2px 7px;border-radius:8px;background:#e0ead5;color:#3b5637;font-size:12px;font-weight:600;
+}
 .promotion-note{
  display:grid;gap:3px;align-content:center;width:100%;min-height:44px;margin-top:8px;padding:8px 10px;
  border:1px dashed #a0b596;border-radius:9px;background:#fff;color:#3d5940;text-align:left;font-size:14px;
