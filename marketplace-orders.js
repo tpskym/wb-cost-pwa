@@ -111,6 +111,8 @@ const chartShowsDate=(index,count,width)=>{const stride=Math.ceil(count/Math.max
 const chartDateLabel=(day,period)=>period==='months'?day.slice(5,7)+'.'+day.slice(2,4):day.slice(8)+'.'+day.slice(5,7);
 const chartDate=day=>day.split('-').reverse().join('.');
 const chartNumber=value=>value.toLocaleString('ru-RU',{maximumFractionDigits:1});
+const orderPlural=new Intl.PluralRules('ru-RU');
+const orderWord=count=>({one:'заказ',few:'заказа',many:'заказов',other:'заказа'})[orderPlural.select(count)];
 function chartDateText(day,x,period,index,count,width){
  const hidden=index<0||index>=count||!chartShowsDate(index,count,width);
  return `<text class="chart-date" x="${x}" y="244" text-anchor="middle"${hidden?' hidden':''}>${chartDateLabel(day,period)}</text>`;
@@ -214,28 +216,34 @@ function renderOrderAverage(rows,period){
  const counts=dailyOrderCounts(rows);
  const range=period===undefined&&counts.length?{from:counts[0].day,to:counts.at(-1).day}:period;
  const days=range?(Date.parse(range.to)-Date.parse(range.from))/86400000+1:0;
+ const covered=range?counts.filter(({day})=>day>=range.from&&day<=range.to):[];
  const totals={wb:0,ozon:0};
- if(range)for(const count of counts){
-  if(count.day<range.from||count.day>range.to)continue;
+ for(const count of covered){
   totals.wb+=count.wb;
   totals.ozon+=count.ozon;
  }
- const format=n=>n.toLocaleString('ru-RU',{maximumFractionDigits:1});
- const date=day=>day.split('-').reverse().join('.');
- const dateRange=range?(range.from===range.to?date(range.from):date(range.from)+' — '+date(range.to)):'';
+ const dateRange=range?(range.from===range.to?chartDate(range.from):chartDate(range.from)+' — '+chartDate(range.to)):'';
  const dayLabel=days.toLocaleString('ru-RU',{style:'unit',unit:'day',unitDisplay:'long'});
- const average=count=>days?`${format(count/days)}<small> / день</small>`:'—';
+ const average=count=>days?`${chartNumber(count/days)}<small> / день</small>`:'—';
  const details=days?`${dateRange} · ${dayLabel}<br>Включая дни без заказов`:
   period===null?'У загруженных схем нет общих дат':'Сначала загрузите заказы';
+ const latest=covered.at(-1);
+ const lastCount=latest&&latest.day===range.to?latest.wb+latest.ozon:0;
+ const place=1+covered.filter(({wb,ozon})=>wb+ozon>lastCount).length;
+ const lastDay=days?`<div class="orders-last-day">
+  <time datetime="${range.to}">${chartDate(range.to)}</time>
+  <b>${chartNumber(lastCount)} ${orderWord(lastCount)}</b>
+  ${days>1?`<small>${place}-е место из ${days}</small>`:''}
+ </div>`:'';
  return `<div class="orders-average orders-chart-metrics">
- <div class="chart-main-metric"><span>В среднем за день</span><strong>${average(totals.wb+totals.ozon)}</strong><small>${details}</small></div>
+ <div class="chart-main-metric"><div class="orders-average-total"><span>В среднем за день</span><strong>${average(totals.wb+totals.ozon)}</strong><small>${details}</small></div>${lastDay}</div>
  ${[['wb','Wildberries'],['ozon','Ozon']].map(([market,label])=>`<div><span><i class="chart-${market}"></i> ${label}</span><strong>${average(totals[market])}</strong>${days?`<small>${totals[market]} за этот период</small>`:''}</div>`).join('')}
  </div>`;
 }
 
 export function renderOrderStatisticCards(rows,profitForRow,period){
  const statistics=orderPeriodStatistics(rows,new Date(),true,profitForRow);
- return `<div class="orders-period-stats">${statistics.map(stat=>`<div><span>${stat.key==='month'?'В этом месяце':stat.key==='year'?'В этом году':'Всего в базе'}</span><strong>${stat.net}<small> ${stat.net%100>=11&&stat.net%100<=14?'заказов':stat.net%10===1?'заказ':stat.net%10>=2&&stat.net%10<=4?'заказа':'заказов'}</small></strong><small>Всего: ${stat.total} · возвраты: −${stat.returns}${stat.cancelled?' · отмены: −'+stat.cancelled:''}</small>${renderOrderMoney(stat.money,!!profitForRow)}</div>`).join('')}</div><p class="orders-stats-note">Заказы за вычетом известных полных возвратов и отмен. Итоги только по загруженным данным; частичный возврат не исключает весь заказ. В прибыли возвраты и отмены учитываются как две доставки.</p>${renderOrderAverage(rows,period)}`;
+ return `<div class="orders-period-stats">${statistics.map(stat=>`<div><span>${stat.key==='month'?'В этом месяце':stat.key==='year'?'В этом году':'Всего в базе'}</span><strong>${stat.net}<small> ${orderWord(stat.net)}</small></strong><small>Всего: ${stat.total} · возвраты: −${stat.returns}${stat.cancelled?' · отмены: −'+stat.cancelled:''}</small>${renderOrderMoney(stat.money,!!profitForRow)}</div>`).join('')}</div><p class="orders-stats-note">Заказы за вычетом известных полных возвратов и отмен. Итоги только по загруженным данным; частичный возврат не исключает весь заказ. В прибыли возвраты и отмены учитываются как две доставки.</p>${renderOrderAverage(rows,period)}`;
 }
 export function renderDailyOrders(rows,type='bars',containerWidth=720,period='days',showStatistics=true){
  const days=chartVisiblePeriods(orderChartPeriods(rows,period));

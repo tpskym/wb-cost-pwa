@@ -120,6 +120,9 @@ test('order averages use every day of the shared loaded period and count each or
  assert.match(summary(),/Включая дни без заказов/);
  assert.match(summary(),/35 за этот период/);
  assert.match(summary(),/64 за этот период/);
+ assert.equal(root.querySelector('.orders-last-day time').dateTime,'2026-10-25');
+ assert.equal(root.querySelector('.orders-last-day b').textContent,'0 заказов');
+ assert.equal(root.querySelector('.orders-last-day small').textContent,'3-е место из 25');
  const source=root.querySelector('#orders-source');
  const choose=value=>{source.value=value;source.oninput();};
 
@@ -137,10 +140,39 @@ test('order averages use every day of the shared loaded period and count each or
  choose('all');
  assert.deepEqual(metrics(),['—','—','—']);
  assert.match(summary(),/нет общих дат/);
+ assert.equal(root.querySelector('.orders-last-day'),null);
  choose('ozon-fbo');
  assert.deepEqual(metrics(),['0 / день','0 / день','0 / день']);
  assert.match(summary(),/26\.10\.2026 — 31\.10\.2026 · 6 дней/);
  dom.window.close();
+});
+
+test('sales ranks the final day of the average period by combined unique order count',()=>{
+ const dom=new JSDOM('<div id="root"></div>');
+ const root=dom.window.document.querySelector('#root');
+ const makeOrders=(source,count,orderedAt)=>Array.from({length:count},(_,index)=>({
+  source,orderId:orderedAt+':'+index,id:source+orderedAt+':'+index,sku:'SKU',name:'Товар',orderedAt,
+  status:'Доставлен',quantity:1,price:100,currency:'RUB'
+ }));
+ const period={from:'2026-11-26',to:'2026-11-30'};
+ const lastWB=makeOrders('wb-fbs',2,'2026-11-30T10:00:00+03:00');
+ const database={products:[],orderSnapshots:[
+  {source:'wb-fbs',...period,rows:[
+   ...makeOrders('wb-fbs',5,'2026-11-26T10:00:00+03:00'),
+   ...makeOrders('wb-fbs',4,'2026-11-27T10:00:00+03:00'),
+   ...makeOrders('wb-fbs',3,'2026-11-29T10:00:00+03:00'),
+   ...lastWB,{...lastWB[0],id:'second line',sku:'SECOND'}
+  ]},
+  {source:'ozon-fbo',...period,rows:makeOrders('ozon-fbo',1,'2026-11-29T21:00:00Z')}
+ ]};
+ const dispose=mountMarketplaceOrders({root,database,save:()=>{}});
+ const result=()=>[...root.querySelectorAll('.chart-main-metric .orders-last-day > *')].map(node=>node.textContent);
+ assert.deepEqual(result(),['30.11.2026','3 заказа','3-е место из 5']);
+ const source=root.querySelector('#orders-source');
+ source.value='wb-fbs';
+ source.oninput();
+ assert.deepEqual(result(),['30.11.2026','2 заказа','4-е место из 5']);
+ dispose();dom.window.close();
 });
 
 test('daily chart supports bars and line views with average summary',async()=>{const {renderDailyOrders}=await import('../marketplace-orders.js'),rows=[{source:'wb-fbs',orderId:'1',orderedAt:date()}],bars=new JSDOM(renderDailyOrders(rows)).window.document,lines=new JSDOM(renderDailyOrders(rows,'lines')).window.document;assert.ok(bars.querySelector('svg rect'));assert.equal(lines.querySelectorAll('svg [data-chart-line]').length,2);assert.equal(lines.querySelectorAll('svg [data-chart-bar]').length,0);assert.equal(lines.querySelector('[data-chart-type=lines]').getAttribute('aria-pressed'),'true');assert.match(lines.querySelector('.orders-average').textContent,/Включая дни без заказов/);});

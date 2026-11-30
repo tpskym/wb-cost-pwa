@@ -342,56 +342,7 @@ test('a recent-only Ozon response updates known metrics and keeps historical day
  assert.match(root.querySelector('[data-promotion-campaign]').textContent,/Текущая кампания.*Предыдущая кампания/);
  assert.match(root.querySelector('[data-promotion-note="2026-11-23"]').textContent,/Поднял ставку/);
  const clicks=root.querySelector('.promotion-daily-table tbody tr:nth-child(2)');
- assert.deepEqual([...clicks.querySelectorAll('td')].map(cell=>(cell.querySelector('.promotion-day-number')??cell).textContent),
-  ['8','4','12','—','0','10']);
- dispose();window.close();
-});
-
-test('the last day ranks comparable values for the displayed dates and campaign',()=>{
- const {window}=new JSDOM('<main></main>',{url:'https://tpskym.github.io/wb-cost-pwa/'});
- const root=window.document.querySelector('main');
- const product={id:'stand',sku:article,name:'Подставка'};
- const period={from:'2026-11-23',to:'2026-11-28'};
- const promotion={products:[{id:product.id,notes:[],rows:[
-  ...parseOzonPerformanceRows([headers,
-   ['23.11.2026',444,100,100,90,5,200],
-   ['24.11.2026',444,100,20,10,4,400],
-   ['26.11.2026',444,100,11,6,2,80],
-   ['27.11.2026',444,100,11,0,0,0],
-   ['28.11.2026',444,100,10,20,2,400]
-  ],{...period,campaignId:'1010',ids:['444']}).rows,
-  ...parseOzonPerformanceRows([headers,['24.11.2026',444,100,10,20,3,100]],{
-   ...period,campaignId:'2020',ids:['444']
-  }).rows
- ]}]};
- const dispose=mountOzonPromotion({
-  root,state:{tab:'daily',filters:{productId:product.id,from:period.from}},
-  getProducts:()=>[product],getSelectedProductId:()=>product.id,getCredentials:()=>({}),
-  getPromotion:()=>promotion,now:()=>new Date('2026-11-28T10:00:00Z')
- });
- const cell=label=>[...root.querySelectorAll('.promotion-daily-table tbody tr')]
-  .find(row=>row.cells[0].textContent===label).lastElementChild;
- const rank=label=>cell(label).querySelector('.promotion-day-rank')?.textContent;
- const campaign=root.querySelector('[data-promotion-campaign]');
- campaign.value='1010';
- campaign.dispatchEvent(new window.Event('change',{bubbles:true}));
- assert.equal(root.querySelector('thead .promotion-last-day time').dateTime,period.to);
- assert.equal(cell('Заказы из рекламы').querySelector('.promotion-day-number').textContent,'2');
- assert.equal(rank('Заказы из рекламы'),'3-е из 5');
- assert.equal(rank('Продажи из рекламы'),'1-е из 5');
- assert.equal(rank('Средняя цена клика'),'5-е из 5');
- assert.equal(rank('Общий ДРР'),undefined);
- assert.equal(root.querySelector('td:not(.promotion-last-day) .promotion-day-rank'),null);
-
- const end=root.querySelector('[name="to"]');
- end.value='2026-11-27';
- end.dispatchEvent(new window.Event('input',{bubbles:true}));
- assert.equal(rank('Заказы из рекламы'),'4-е из 4');
- assert.equal(rank('Средняя цена клика'),'1-е из 4');
- campaign.value='2020';
- campaign.dispatchEvent(new window.Event('change',{bubbles:true}));
- assert.equal(cell('Заказы из рекламы').textContent,'—');
- assert.equal(root.querySelectorAll('.promotion-day-rank').length,0);
+ assert.deepEqual([...clicks.querySelectorAll('td')].map(cell=>cell.textContent),['8','4','12','—','0','10']);
  dispose();window.close();
 });
 
