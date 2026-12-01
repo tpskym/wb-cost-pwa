@@ -288,7 +288,7 @@ test('promotion UI loads and refreshes campaigns from Performance API and preser
  dispose();window.close();
 });
 
-test('a recent-only Ozon response updates known metrics and keeps historical days and campaigns',async()=>{
+test('opening Ozon promotion refreshes from the last saved day and keeps historical days and campaigns',async()=>{
  const {window}=new JSDOM('<main></main>',{url:'https://tpskym.github.io/wb-cost-pwa/'});
  const root=window.document.querySelector('main');
  const product={...blankProduct(),id:'stand',sku:article,name:'Подставка'};
@@ -307,6 +307,7 @@ test('a recent-only Ozon response updates known metrics and keeps historical day
   ]}
  }]}};
  savePerformanceCredentials(window,access);
+ const requests=[];
  const dispose=mountOzonPromotion({
   root,state:{tab:'daily',filters:{productId:product.id,from:'2026-11-23'}},getProducts:()=>[product],
   getSelectedProductId:()=>product.id,getCredentials:()=>({}),
@@ -314,7 +315,8 @@ test('a recent-only Ozon response updates known metrics and keeps historical day
   savePromotion:next=>{database.ozonPromotion=next;validateDB(structuredClone(database));return true;},
   now:()=>new Date('2026-11-28T10:00:00Z'),
   request:async()=>({items:[{offer_id:article,sku:444}]}),
-  requestPerformance:async(_window,operation)=>{
+  requestPerformance:async(_window,operation,body)=>{
+   if(operation==='submit'||operation==='recent')requests.push([operation,body]);
    if(operation==='ping')return {version:2};
    if(operation==='token')return {access_token:'bearer'};
    if(operation==='campaigns')return {list:[{...cpc('1010'),title:''}]};
@@ -328,6 +330,7 @@ test('a recent-only Ozon response updates known metrics and keeps historical day
   }
  });
  await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(requests,[['recent',{campaignIds:['1010'],dateFrom:'2026-11-27',dateTo:'2026-11-28'}]]);
  const saved=database.ozonPromotion.products[0];
  assert.equal(saved.performance.from,'2026-11-21');
  assert.equal(saved.performance.to,'2026-11-28');
@@ -343,6 +346,63 @@ test('a recent-only Ozon response updates known metrics and keeps historical day
  assert.match(root.querySelector('[data-promotion-note="2026-11-23"]').textContent,/Поднял ставку/);
  const clicks=root.querySelector('.promotion-daily-table tbody tr:nth-child(2)');
  assert.deepEqual([...clicks.querySelectorAll('td')].map(cell=>cell.textContent),['8','4','12','—','0','10']);
+ dispose();window.close();
+});
+
+test('the daily report refreshes only the last saved date on open and catches up after Moscow midnight',async()=>{
+ const {window}=new JSDOM('<main></main>',{url:'https://tpskym.github.io/wb-cost-pwa/',pretendToBeVisual:true});
+ const root=window.document.querySelector('main');
+ const product={id:'stand',sku:article,name:'Подставка'};
+ const earlier={from:'2026-11-22',to:'2026-11-30'};
+ const day=(date,clicks)=>({campaignId:'1010',date,sku:444,clicks});
+ const {rows}=parseOzonPerformanceRows([headers,row('22.11.2026',444,4,10),row('30.11.2026',444,9,20)],{
+  ...earlier,campaignId:'1010',ids:['444']
+ });
+ let data={products:[{id:product.id,rows:[],notes:[],performance:{...earlier,rows,client:access.id,
+  archived:0,campaigns:[{id:'1010',title:'Подставки'}]}}]};
+ let now=new Date('2026-11-30T20:59:00Z'),newDayAvailable=false;
+ const requests=[];
+ savePerformanceCredentials(window,access);
+ const mount=()=>mountOzonPromotion({
+  root,state:{tab:'daily',filters:{productId:product.id,from:earlier.from}},
+  getProducts:()=>[product],getSelectedProductId:()=>product.id,getCredentials:()=>({}),
+  getPromotion:()=>data,savePromotion:next=>{data=next;return true;},now:()=>now,
+  request:async()=>({items:[{offer_id:article,sku:444}]}),
+  requestPerformance:async(_window,operation,body)=>{
+   if(operation==='ping')return {version:2};
+   if(operation==='token')return {access_token:'bearer'};
+   if(operation==='campaigns')return {list:[cpc('1010')]};
+   requests.push([operation,body.dateFrom,body.dateTo]);
+   assert.equal(operation,'recent');
+   return {rows:[day('2026-11-30',10),...(newDayAvailable?[day('2026-12-01',6)]:[])]
+    .filter(row=>row.date>=body.dateFrom&&row.date<=body.dateTo)};
+  }
+ });
+ const settle=()=>new Promise(resolve=>setImmediate(resolve));
+ let dispose=mount();
+ await settle();
+ assert.deepEqual(requests,[['recent','2026-11-30','2026-11-30']]);
+ now=new Date('2026-11-30T21:01:00Z');
+ window.dispatchEvent(new window.Event('focus'));
+ await settle();
+ assert.equal(root.querySelector('[name="to"]').value,'2026-12-01');
+ assert.equal(root.querySelector('[name="from"]').value,earlier.from);
+ assert.deepEqual(requests.at(-1),['recent','2026-11-30','2026-12-01']);
+ assert.equal(data.products[0].performance.to,'2026-12-01');
+ assert.equal(data.products[0].performance.rows.at(-1).day,'2026-11-30');
+
+ dispose();
+ newDayAvailable=true;
+ dispose=mount();
+ await settle();
+ assert.deepEqual(requests[2],['recent','2026-11-30','2026-12-01']);
+ assert.deepEqual(data.products[0].performance.rows.map(({day,clicks})=>[day,clicks]),[
+  ['2026-11-22',4],['2026-11-30',10],['2026-12-01',6]
+ ]);
+ dispose();
+ dispose=mount();
+ await settle();
+ assert.deepEqual(requests[3],['recent','2026-12-01','2026-12-01']);
  dispose();window.close();
 });
 
