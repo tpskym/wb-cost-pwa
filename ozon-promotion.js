@@ -255,7 +255,7 @@ export function promotionSummaryDays(rows){
   const groups=[...campaigns.values()];
   return [day,{
    totals:sumMetrics(groups.flat(),true),
-   campaigns:groups.map(entries=>sumMetrics(entries))
+   campaigns:new Map([...campaigns].map(([id,entries])=>[id,sumMetrics(entries)]))
   }];
  }));
 }

@@ -484,7 +484,7 @@ test('daily refresh controls request only the chosen date and keep saved data on
  dispose();window.close();
 });
 
-test('daily Ozon statistics summarize all campaigns before the filtered product details',async()=>{
+test('daily Ozon statistics show totals, campaign comparisons and product details',async()=>{
  const {window}=new JSDOM('<main></main>',{url:'https://tpskym.github.io/wb-cost-pwa/'});
  const {document:doc}=window,root=doc.querySelector('main');
  window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
@@ -544,6 +544,11 @@ test('daily Ozon statistics summarize all campaigns before the filtered product 
  const headings=()=>[...root.querySelectorAll('[data-promotion-rows] th[scope="rowgroup"]')].map(heading=>heading.textContent.trim());
  const summaryValue=label=>[...root.querySelectorAll('.promotion-summary-table th[scope="row"]')]
   .find(cell=>cell.textContent===label).parentElement.lastElementChild.textContent;
+ const breakdown=label=>[...root.querySelectorAll('.promotion-breakdown-table tbody')]
+  .find(body=>body.querySelector('th[scope="rowgroup"]').textContent===label);
+ const campaignValues=label=>[...breakdown(label).rows].map(row=>[
+  row.querySelector('th[scope="row"]').textContent,row.lastElementChild.textContent
+ ]);
  const openCampaigns=()=>{
   campaign.click();
   return doc.querySelector('dialog');
@@ -558,13 +563,18 @@ test('daily Ozon statistics summarize all campaigns before the filtered product 
  assert.deepEqual(requests,[['recent','2026-11-29',to],['submit',from,from]]);
  assert.deepEqual(sections(),['two','three']);
  assert.deepEqual(headings(),['Общая, Нулевая кампания','Общая, Только тройка']);
- assert.ok(root.querySelector('[data-daily-results] table').classList.contains('promotion-summary-table'));
+ assert.deepEqual([...root.querySelectorAll('[data-daily-results] table')],
+  ['.promotion-summary-table','.promotion-breakdown-table','.promotion-daily-table'].map(selector=>root.querySelector(selector)));
  assert.equal(summaryValue('Показы'),'500');
  assert.equal(summaryValue('Клики'),'39');
  assert.equal(summaryValue('Добавили в корзину'),'11');
  assert.equal(summaryValue('CTR'),'5,89 %');
  assert.equal(summaryValue('Цена добавления в корзину'),'2,5 ₽');
  assert.equal(summaryValue('Цена заказа'),'—');
+ assert.equal(breakdown('Клики').querySelector('th[scope="rowgroup"]').rowSpan,3);
+ assert.deepEqual(campaignValues('Клики'),[['Общая · № 1010','32'],['Только тройка · № 2020','7'],['Нулевая кампания · № 4040','0']]);
+ assert.deepEqual(campaignValues('CTR'),[['Общая · № 1010','10,67 %'],['Только тройка · № 2020','7 %'],['Нулевая кампания · № 4040','0 %']]);
+ assert.equal(breakdown('Клики').rows[1].querySelector('td').textContent,'—');
  assert.equal(productPicker.parentElement.hidden,true);
  const campaigns=openCampaigns();
  assert.deepEqual([...campaigns.querySelectorAll('input[name="campaign"]')].map(input=>input.value),['1010','2020','3030','4040']);
@@ -580,10 +590,12 @@ test('daily Ozon statistics summarize all campaigns before the filtered product 
  assert.equal(stored('three').notes[0].text,'Заметка тройки');
  selectCampaigns('3030');
  assert.match(root.querySelector('[data-daily-results]').textContent,/По выбранным кампаниям нет данных/);
+ assert.equal(root.querySelector('.promotion-breakdown-table'),null);
  selectCampaigns('2020');
  assert.deepEqual(sections(),['three']);
  assert.deepEqual(headings(),['Только тройка']);
  assert.equal(summaryValue('Клики'),'39');
+ assert.deepEqual(campaignValues('Клики'),[['Только тройка · № 2020','7']]);
  selectCampaigns('1010','2020');
  assert.equal(campaign.textContent.trim(),'Выбрано 2');
  assert.deepEqual(sections(),['two','three']);

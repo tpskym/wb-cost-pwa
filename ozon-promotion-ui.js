@@ -2,7 +2,7 @@ import {marketRequest,redact} from './marketplace-api.js?v=0.2.418';
 import {dayKey,validDay} from './ozon-analytics.js?v=0.2.392';
 import {openFunnelProductPicker,resolveOzonProductSkus,resolveOzonSkus} from './sales-funnel.js?v=0.2.440';
 import {actionIcon,confirmAction} from './listing-fields.js?v=0.2.433';
-import {loadRecentOzonQueries,promotionDays,promotionNoteLimit,promotionSummaryDays,queryTextLimit,readPastedOzonQueries,recentQueryPeriod,sellerQueriesPerSku,shiftDay} from './ozon-promotion.js?v=0.2.443';
+import {loadRecentOzonQueries,promotionDays,promotionNoteLimit,promotionSummaryDays,queryTextLimit,readPastedOzonQueries,recentQueryPeriod,sellerQueriesPerSku,shiftDay} from './ozon-promotion.js?v=0.2.444';
 import {loadOzonPerformanceByProduct,performanceCredentials,performanceRequest,performanceStart,savePerformanceCredentials} from './ozon-performance.js?v=0.2.439';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -123,7 +123,7 @@ function mergeDailyReport(saved,received,partialRange){
 
 function summaryMarkup(days,summary){
  const average=(campaigns,measure)=>{
-  const values=campaigns.map(measure).filter(value=>value!==null);
+  const values=Array.from(campaigns.values(),measure).filter(value=>value!==null);
   return ratio(values.reduce((sum,value)=>sum+value,0),values.length);
  };
  return `<h2 class="promotion-table-title" id="promotion-summary-title">Итого по всем кампаниям</h2>
@@ -141,7 +141,26 @@ function summaryMarkup(days,summary){
  </div>`;
 }
 
-function dailyMarkup(groups,summary,source,notices,busy,grouped,campaignFiltered){
+function campaignBreakdownMarkup(days,summary,campaigns){
+ if(!campaigns.length)return '';
+ return `<h2 class="promotion-table-title" id="promotion-breakdown-title">По кампаниям</h2>
+ <div class="analytics-cluster-results promotion-breakdown-scroll" role="region" aria-labelledby="promotion-breakdown-title" tabindex="0">
+  <table class="analytics-cluster-table promotion-period-table promotion-breakdown-table" style="--promotion-days:${days.length}">
+   <colgroup><col><col><col span="${days.length}"></colgroup>
+   <thead><tr><th scope="col">Показатель</th><th scope="col" class="promotion-breakdown-campaign">Кампания</th>
+    ${days.map(({day})=>`<th scope="col"><time datetime="${day}">${dateLabel(day)}</time></th>`).join('')}</tr></thead>
+   ${dailyMetrics.map(([label,measure,unit])=>`<tbody>${campaigns.map(([id,name],index)=>`<tr>
+    ${index===0?`<th scope="rowgroup" rowspan="${campaigns.length}"><span>${label}</span></th>`:''}
+    <th scope="row" class="promotion-breakdown-campaign">${esc(name)}</th>
+    ${days.map(({day})=>{
+     const metrics=summary.get(day)?.campaigns.get(id);
+     return `<td>${display(metrics?measure(metrics):null,unit)}</td>`;
+    }).join('')}</tr>`).join('')}</tbody>`).join('')}
+  </table>
+ </div>`;
+}
+
+function dailyMarkup(groups,{summary,campaigns,source,notices,busy,grouped,campaignFiltered}){
  const days=groups[0].days;
  const visible=groups.filter(group=>group.hasData||!campaignFiltered&&group.notes.size);
  const count=new Set(groups.flatMap(group=>group.days.filter(day=>day.metrics).map(({day})=>day))).size;
@@ -153,7 +172,9 @@ function dailyMarkup(groups,summary,source,notices,busy,grouped,campaignFiltered
    ${note?`${note.time?`<small>${note.time} МСК</small>`:''}<span id="${noteId}">${esc(note.text)}</span>`:'＋ Заметка'}
   </button>`;
  };
- return `${summary.size?summaryMarkup(days,summary)+'<h2 class="promotion-table-title">Детализация</h2>':''}
+ return `${summary.size?summaryMarkup(days,summary):''}
+ ${campaignBreakdownMarkup(days,summary,campaigns)}
+ ${summary.size?'<h2 class="promotion-table-title">Детализация по товарам</h2>':''}
  <p class="promotion-caption">${source?esc(source)+' · ':''}Данные за ${count} из ${days.length} дней · «—» означает, что показателя нет</p>
  ${notices.map(notice=>`<p class="analytics-status promotion-status">${esc(notice)}</p>`).join('')}
  ${visible.length?'':`<p class="analytics-empty">${campaignFiltered?'По выбранным кампаниям нет данных за этот период.':'Нет статистики и заметок за выбранный период.'}</p>`}
@@ -363,13 +384,16 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
     if(state.performanceExtensionVersion===1&&filters.to>=shiftDay(dailyToday,-1)){
      notices.push('Для статистики за сегодня и вчера обновите расширение «Мастерская — Ozon Performance API» до версии 1.1.0.');
     }
-    const scrollPositions=['.promotion-summary-scroll','.promotion-daily-scroll'].map(selector=>{
+    const scrollPositions=['.promotion-summary-scroll','.promotion-breakdown-scroll','.promotion-daily-scroll'].map(selector=>{
      const scroll=dailyResults.querySelector(selector);
      return [selector,scroll?.scrollLeft||0,scroll?.scrollTop||0];
     });
     const inPeriod=({day})=>day>=filters.from&&day<=filters.to;
     const campaignFiltered=selectedCampaigns.size>0;
     const summary=promotionSummaryDays(groups.flatMap(group=>group.rows.filter(inPeriod)));
+    const campaignsWithData=new Set();
+    for(const {campaigns} of summary.values())for(const id of campaigns.keys())campaignsWithData.add(id);
+    const campaigns=[...campaignOptions].filter(([id])=>campaignsWithData.has(id)&&(!campaignFiltered||selectedCampaigns.has(id)));
     dailyResults.innerHTML=dailyMarkup(groups.map(({entry,rows,name})=>{
      const visibleRows=rows.filter(row=>inPeriod(row)&&(!campaignFiltered||selectedCampaigns.has(row.campaignId)));
      return {
@@ -378,7 +402,7 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
       days:promotionDays(visibleRows,filters.from,filters.to),
       notes:new Map(entry.notes.filter(inPeriod).map(note=>[note.day,note]))
      };
-    }),summary,source,notices,Boolean(pending),grouped,campaignFiltered);
+    }),{summary,campaigns,source,notices,busy:Boolean(pending),grouped,campaignFiltered});
     for(const [selector,left,top] of scrollPositions){
      const scroll=dailyResults.querySelector(selector);
      if(scroll){scroll.scrollLeft=left;scroll.scrollTop=top;}
