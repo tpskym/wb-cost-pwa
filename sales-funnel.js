@@ -154,7 +154,7 @@ function reportMarkup(filters,results){
   </div>`;
 }
 
-export function openFunnelProductPicker({button,products,selectedId,hydrateProductImages=()=>{},onSelect,allProducts=false}){
+export function openFunnelProductPicker({button,products,selectedId,hydrateProductImages=()=>{},onSelect}){
  const doc=button.ownerDocument;
  const groups=new Map();
  for(const product of products){
@@ -168,9 +168,7 @@ export function openFunnelProductPicker({button,products,selectedId,hydrateProdu
  dialog.innerHTML=`<form method="dialog">
   <div class="modal-head"><h2 id="funnel-product-picker-title">Выберите товар</h2></div>
   <input type="search" aria-label="Найти товар" placeholder="Название, артикул, вариант или группа" autofocus>
-  <div class="marketplace-profit-targets">${allProducts?`<label>
-   <input type="radio" name="target" value="" ${selectedId===''?'checked':''}><strong>Все товары</strong>
-  </label>`:''}${[...groups].map(([group,items])=>`<fieldset>
+  <div class="marketplace-profit-targets">${[...groups].map(([group,items])=>`<fieldset>
    <legend>${escape(group||'Без группы')} · ${items.length}</legend>
    ${items.map(product=>`<label>
     <input type="radio" name="target" value="${escape(product.id)}" ${product.id===selectedId?'checked':''}>

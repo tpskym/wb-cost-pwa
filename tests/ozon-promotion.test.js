@@ -265,7 +265,9 @@ test('promotion UI loads and refreshes campaigns from Performance API and preser
  assert.deepEqual(calls,['info','productQueries','info','info']);
  assert.equal(root.querySelector('input[type="file"]'),null);
  assert.match(root.querySelector('[data-daily-results]').textContent,/Ozon Performance API/);
- assert.match(root.querySelector('[data-promotion-campaign]').textContent,/Подставки · № 1010/);
+ root.querySelector('[data-promotion-campaign]').click();
+ assert.match(doc.querySelector('dialog .marketplace-profit-targets').textContent,/Подставки · № 1010/);
+ doc.querySelector('dialog [data-close-campaigns]').click();
  assert.deepEqual(database.ozonPromotion.products[0].performance.rows.map(r=>[r.day,r.clicks,r.expense]),
   [['2026-11-20',10,36]]);
  assert.doesNotMatch(JSON.stringify(database),/fake-secret/);
@@ -291,6 +293,8 @@ test('promotion UI loads and refreshes campaigns from Performance API and preser
 test('opening Ozon promotion refreshes from the last saved day and keeps historical days and campaigns',async()=>{
  const {window}=new JSDOM('<main></main>',{url:'https://tpskym.github.io/wb-cost-pwa/'});
  const root=window.document.querySelector('main');
+ window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ window.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new window.Event('close'));};
  const product={...blankProduct(),id:'stand',sku:article,name:'Подставка'};
  const earlier={from:'2026-11-21',to:'2026-11-27'};
  const stored=(campaignId,values)=>parseOzonPerformanceRows([headers,...values],{
@@ -342,7 +346,11 @@ test('opening Ozon promotion refreshes from the last saved day and keeps histori
   ['2026-11-28',10,60.46,null]
  ]);
  assert.equal(saved.rows.length,1);
- assert.match(root.querySelector('[data-promotion-campaign]').textContent,/Текущая кампания.*Предыдущая кампания/);
+ root.querySelector('[data-promotion-campaign]').click();
+ const modal=window.document.querySelector('dialog');
+ assert.deepEqual([...modal.querySelectorAll('label span')].map(label=>label.textContent),
+  ['Текущая кампания · № 1010','Предыдущая кампания · № 2020']);
+ modal.close();
  assert.match(root.querySelector('[data-promotion-note="2026-11-23"]').textContent,/Поднял ставку/);
  const clicks=root.querySelector('.promotion-daily-table tbody tr:nth-child(2)');
  assert.deepEqual([...clicks.querySelectorAll('td')].map(cell=>cell.textContent),['8','4','12','—','0','10']);
@@ -476,7 +484,7 @@ test('daily refresh controls request only the chosen date and keep saved data on
  dispose();window.close();
 });
 
-test('all products share one Ozon report and keep their own campaigns, statistics and notes',async()=>{
+test('daily Ozon statistics group products and can filter by multiple campaigns',async()=>{
  const {window}=new JSDOM('<main></main>',{url:'https://tpskym.github.io/wb-cost-pwa/'});
  const {document:doc}=window,root=doc.querySelector('main');
  window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
@@ -524,22 +532,27 @@ test('all products share one Ozon report and keep their own campaigns, statistic
    return {rows:[metric('1010',444,5),metric('1010',446,7),metric('1010',555,20),metric('2020',555,7)]};
   }
  });
- const choose=id=>{
-  root.querySelector('[data-promotion-product]').click();
-  const form=doc.querySelector('dialog form');
-  [...form.querySelectorAll('input[name="target"]')].find(input=>input.value===id).checked=true;
-  form.onsubmit({preventDefault(){}});
- };
- choose('');
  await new Promise(resolve=>setImmediate(resolve));
  const campaign=root.querySelector('[data-promotion-campaign]');
+ const productPicker=root.querySelector('[data-promotion-product]');
  const sections=()=>[...root.querySelectorAll('[data-promotion-rows]')].map(group=>group.dataset.promotionRows);
- const options=()=>[...campaign.options].map(option=>option.value);
+ const openCampaigns=()=>{
+  campaign.click();
+  return doc.querySelector('dialog');
+ };
+ const selectCampaigns=(...ids)=>{
+  const modal=openCampaigns();
+  for(const input of modal.querySelectorAll('input[name="campaign"]'))input.checked=ids.includes(input.value);
+  modal.querySelector('form').onsubmit({preventDefault(){}});
+ };
  const stored=id=>data.products.find(product=>product.id===id);
  assert.deepEqual(offers,[['two-white','three-white','other']]);
  assert.deepEqual(requests,[['recent','2026-11-29',to],['submit',from,from]]);
  assert.deepEqual(sections(),['two','three','other']);
- assert.deepEqual(options(),['','1010','2020','3030']);
+ assert.equal(productPicker.parentElement.hidden,true);
+ const campaigns=openCampaigns();
+ assert.deepEqual([...campaigns.querySelectorAll('input[name="campaign"]')].map(input=>input.value),['1010','2020','3030']);
+ campaigns.close();
  assert.match(root.querySelector('[data-promotion-rows="other"]').textContent,/Нет данных за период/);
  assert.deepEqual(stored('two').performance.rows.map(row=>row.clicks),[4,9,12]);
  assert.deepEqual(stored('three').performance.rows.map(row=>row.clicks),[20,7,2]);
@@ -550,17 +563,23 @@ test('all products share one Ozon report and keep their own campaigns, statistic
  await form.onsubmit({preventDefault(){}});
  assert.equal(stored('two').notes[0].text,'Заметка двойки');
  assert.equal(stored('three').notes[0].text,'Заметка тройки');
- campaign.value='3030';
- campaign.onchange();
- assert.match(root.querySelector('[data-daily-results]').textContent,/По этой кампании нет данных/);
- campaign.value='2020';
- campaign.onchange();
+ selectCampaigns('3030');
+ assert.match(root.querySelector('[data-daily-results]').textContent,/По выбранным кампаниям нет данных/);
+ selectCampaigns('2020');
  assert.deepEqual(sections(),['three']);
- choose('two');
- await new Promise(resolve=>setImmediate(resolve));
- assert.deepEqual(sections(),['two']);
- assert.deepEqual(options(),['','1010']);
- assert.equal(root.querySelector('[data-promotion-product]').textContent,'Двойка · two-white');
+ selectCampaigns('1010','2020');
+ assert.equal(campaign.textContent.trim(),'Выбрано 2');
+ assert.deepEqual(sections(),['two','three']);
+ const clicks=[...root.querySelectorAll('[data-promotion-rows="three"] th')].find(cell=>cell.textContent==='Клики');
+ assert.equal(clicks.parentElement.lastElementChild.textContent,'27');
+ const selected=openCampaigns();
+ assert.deepEqual([...selected.querySelectorAll('input:checked')].map(input=>input.value),['1010','2020']);
+ selected.querySelector('[data-all-campaigns]').click();
+ assert.deepEqual(sections(),['two','three','other']);
+ assert.equal(offers.length,1);
+ root.querySelector('[data-promotion-tab="queries"]').click();
+ assert.equal(productPicker.parentElement.hidden,false);
+ assert.equal(productPicker.textContent,'Двойка · two-white');
  dispose();window.close();
 });
 
