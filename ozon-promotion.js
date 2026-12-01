@@ -170,9 +170,12 @@ function dayFromCell(value){
  return dates?.length&&dates[0]&&dates.every(date=>date===dates[0])?dates[0]:null;
 }
 
-function sumMetrics(entries){
- return Object.fromEntries(fieldKeys.map(key=>[key,entries.every(row=>row[key]!==null)?
-  entries.reduce((sum,row)=>sum+row[key],0):null]));
+function sumMetrics(entries,availableOnly=false){
+ return Object.fromEntries(fieldKeys.map(key=>{
+  const values=entries.map(row=>row[key]).filter(value=>value!==null);
+  return [key,values.length&&(availableOnly||values.length===entries.length)?
+   values.reduce((sum,value)=>sum+value,0):null];
+ }));
 }
 
 export function parseOzonPerformanceRows(report,options){
@@ -238,6 +241,23 @@ export function promotionDays(rows,from,to,campaign=''){
   const entries=grouped.get(day);
   return {day,metrics:entries?sumMetrics(entries):null};
  });
+}
+
+export function promotionSummaryDays(rows){
+ const days=new Map();
+ for(const row of rows){
+  if(!days.has(row.day))days.set(row.day,new Map());
+  const campaigns=days.get(row.day);
+  if(!campaigns.has(row.campaignId))campaigns.set(row.campaignId,[]);
+  campaigns.get(row.campaignId).push(row);
+ }
+ return new Map([...days].map(([day,campaigns])=>{
+  const groups=[...campaigns.values()];
+  return [day,{
+   totals:sumMetrics(groups.flat(),true),
+   campaigns:groups.map(entries=>sumMetrics(entries))
+  }];
+ }));
 }
 
 export function validateOzonPromotion(state){
