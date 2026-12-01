@@ -498,8 +498,11 @@ test('daily Ozon statistics group products and can filter by multiple campaigns'
  const past=parseOzonPerformanceRows([headers,row('28.11.2026',444,4,10),row('29.11.2026',444,9,15)],{
   ids:['444'],campaignId:'1010',from,to
  }).rows;
- let data={products:[{id:'two',notes:[{day:to,text:'Заметка двойки',time:''}],rows:[],
-  performance:{from,to:'2026-11-29',client:access.id,archived:0,rows:past,campaigns:[{id:'1010',title:'Общая'}]}}]};
+ let data={products:[
+  {id:'two',notes:[{day:to,text:'Заметка двойки',time:''}],rows:[],
+   performance:{from,to:'2026-11-29',client:access.id,archived:0,rows:past,campaigns:[{id:'1010',title:'Общая'}]}},
+  {id:'other',rows:[],notes:[{day:'2026-11-27',text:'Заметка без статистики',time:''}]}
+ ]};
  const archive=Buffer.from(zipSync({
   '1010-statistics.csv':strToU8(csv([row('28.11.2026',444,99,10),row('28.11.2026',555,2,10)])),
   '2020-statistics.csv':strToU8(csv([])),
@@ -549,13 +552,12 @@ test('daily Ozon statistics group products and can filter by multiple campaigns'
  const stored=id=>data.products.find(product=>product.id===id);
  assert.deepEqual(offers,[['two-white','three-white','other']]);
  assert.deepEqual(requests,[['recent','2026-11-29',to],['submit',from,from]]);
- assert.deepEqual(sections(),['two','three','other']);
- assert.deepEqual(headings(),['Общая','Общая, Только тройка','Нет данных за период']);
+ assert.deepEqual(sections(),['two','three']);
+ assert.deepEqual(headings(),['Общая','Общая, Только тройка']);
  assert.equal(productPicker.parentElement.hidden,true);
  const campaigns=openCampaigns();
  assert.deepEqual([...campaigns.querySelectorAll('input[name="campaign"]')].map(input=>input.value),['1010','2020','3030']);
  campaigns.close();
- assert.match(root.querySelector('[data-promotion-rows="other"]').textContent,/Нет данных за период/);
  assert.deepEqual(stored('two').performance.rows.map(row=>row.clicks),[4,9,12]);
  assert.deepEqual(stored('three').performance.rows.map(row=>row.clicks),[20,7,2]);
  const note=root.querySelector('[data-promotion-rows="three"] [data-promotion-note="2026-11-30"]');
@@ -579,7 +581,21 @@ test('daily Ozon statistics group products and can filter by multiple campaigns'
  const selected=openCampaigns();
  assert.deepEqual([...selected.querySelectorAll('input:checked')].map(input=>input.value),['1010','2020']);
  selected.querySelector('[data-all-campaigns]').click();
- assert.deepEqual(sections(),['two','three','other']);
+ assert.deepEqual(sections(),['two','three']);
+ const dates=root.querySelector('[data-promotion-filters]').elements;
+ const showDay=day=>{
+  dates.from.value=dates.to.value=day;
+  dates.to.dispatchEvent(new window.Event('input',{bubbles:true}));
+ };
+ showDay('2026-11-27');
+ assert.deepEqual(sections(),['other']);
+ assert.match(root.querySelector('[data-promotion-rows="other"]').textContent,/Заметка без статистики/);
+ assert.doesNotMatch(root.querySelector('[data-promotion-rows="other"]').textContent,/Показы/);
+ showDay('2026-11-26');
+ assert.deepEqual(sections(),[]);
+ assert.match(root.querySelector('[data-daily-results]').textContent,/Нет статистики и заметок за выбранный период/);
+ assert.ok(root.querySelector('[data-refresh-performance-day="2026-11-26"]'));
+ assert.equal(stored('other').notes[0].text,'Заметка без статистики');
  assert.equal(offers.length,1);
  root.querySelector('[data-promotion-tab="queries"]').click();
  assert.equal(productPicker.parentElement.hidden,false);

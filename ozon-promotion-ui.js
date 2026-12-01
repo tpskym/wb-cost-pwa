@@ -121,8 +121,9 @@ function mergeDailyReport(saved,received,partialRange){
  };
 }
 
-function dailyMarkup(groups,source,notices,busy,grouped){
+function dailyMarkup(groups,source,notices,busy,grouped,campaignFiltered){
  const days=groups[0].days;
+ const visible=groups.filter(group=>group.hasData||!campaignFiltered&&group.notes.size);
  const count=new Set(groups.flatMap(group=>group.days.filter(day=>day.metrics).map(({day})=>day))).size;
  const noteButton=(day,group,index)=>{
   const note=group.notes.get(day),noteId='promotion-note-'+index+'-'+day;
@@ -134,6 +135,7 @@ function dailyMarkup(groups,source,notices,busy,grouped){
  };
  return `<p class="promotion-caption">${source?esc(source)+' · ':''}Данные за ${count} из ${days.length} дней · «—» означает, что показателя нет</p>
  ${notices.map(notice=>`<p class="analytics-status promotion-status">${esc(notice)}</p>`).join('')}
+ ${visible.length?'':`<p class="analytics-empty">${campaignFiltered?'По выбранным кампаниям нет данных за этот период.':'Нет статистики и заметок за выбранный период.'}</p>`}
  <div class="analytics-cluster-results promotion-daily-scroll" role="region" aria-label="Оплата за клик по дням" tabindex="0">
   <table class="analytics-cluster-table promotion-daily-table">
    <thead><tr><th scope="col">Показатель</th>${days.map(({day})=>{
@@ -142,17 +144,15 @@ function dailyMarkup(groups,source,notices,busy,grouped){
      <time datetime="${day}">${dateLabel(day)}</time>
      <button type="button" class="icon-action" data-refresh-performance-day="${day}"
       aria-label="${refreshLabel}" title="${refreshLabel}" ${busy?'disabled':''}>${actionIcon('refresh')}</button>
-    </div>${grouped?'':noteButton(day,groups[0],0)}</th>`;
+    </div>${!grouped&&(!campaignFiltered||visible.length)?noteButton(day,groups[0],0):''}</th>`;
    }).join('')}</tr></thead>
-   ${groups.map((group,index)=>{
-    const hasData=group.days.some(({metrics})=>metrics);
+   ${visible.map((group,index)=>{
     const heading=grouped?`<tr class="promotion-campaign-row"><th scope="rowgroup" colspan="${days.length+1}">
-     <span>${esc(group.campaignTitle||'Нет данных за период')}</span></th></tr>`:'';
-    const showDetails=!grouped||hasData||group.days.some(({day})=>group.notes.has(day));
-    return `<tbody data-promotion-rows="${esc(group.id)}">${heading}${showDetails?`
+     <span>${esc(group.campaignTitle||'Нет статистики за период')}</span></th></tr>`:'';
+    return `<tbody data-promotion-rows="${esc(group.id)}">${heading}
      ${grouped?`<tr class="promotion-notes-row"><th scope="row">Заметки</th>${days.map(({day})=>`<td>${noteButton(day,group,index)}</td>`).join('')}</tr>`:''}
-     ${dailyMetrics.map(([label,measure,unit])=>`<tr><th scope="row">${label}</th>
-      ${group.days.map(({metrics})=>`<td>${display(metrics?measure(metrics):null,unit)}</td>`).join('')}</tr>`).join('')}`:''}</tbody>`;
+     ${group.hasData?dailyMetrics.map(([label,measure,unit])=>`<tr><th scope="row">${label}</th>
+      ${group.days.map(({metrics})=>`<td>${display(metrics?measure(metrics):null,unit)}</td>`).join('')}</tr>`).join(''):''}</tbody>`;
    }).join('')}
   </table>
  </div>`;
@@ -344,16 +344,17 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
     }
     const previousScroll=dailyResults.querySelector('.promotion-daily-scroll');
     const scrollLeft=previousScroll?.scrollLeft||0,scrollTop=previousScroll?.scrollTop||0;
-    const visible=groups.map(group=>({
-     ...group,rows:group.rows.filter(row=>row.day>=filters.from&&row.day<=filters.to&&
-      (!selectedCampaigns.size||selectedCampaigns.has(row.campaignId)))
-    })).filter(group=>!selectedCampaigns.size||group.rows.length);
-    if(!visible.length){dailyResults.innerHTML='<p class="analytics-empty">По выбранным кампаниям нет данных за этот период.</p>';return;}
-    dailyResults.innerHTML=dailyMarkup(visible.map(({entry,rows,name})=>({
-     id:entry.id,name,
-     campaignTitle:[...new Set(rows.map(row=>row.campaignId))].sort().map(id=>names.get(id)||'Кампания № '+id).join(', '),
-     days:promotionDays(rows,filters.from,filters.to),notes:new Map(entry.notes.map(note=>[note.day,note]))
-    })),source,notices,Boolean(pending),grouped);
+    const inPeriod=({day})=>day>=filters.from&&day<=filters.to;
+    const campaignFiltered=selectedCampaigns.size>0;
+    dailyResults.innerHTML=dailyMarkup(groups.map(({entry,rows,name})=>{
+     const visibleRows=rows.filter(row=>inPeriod(row)&&(!campaignFiltered||selectedCampaigns.has(row.campaignId)));
+     return {
+      id:entry.id,name,hasData:visibleRows.length>0,
+      campaignTitle:[...new Set(visibleRows.map(row=>row.campaignId))].sort().map(id=>names.get(id)||'Кампания № '+id).join(', '),
+      days:promotionDays(visibleRows,filters.from,filters.to),
+      notes:new Map(entry.notes.filter(inPeriod).map(note=>[note.day,note]))
+     };
+    }),source,notices,Boolean(pending),grouped,campaignFiltered);
     const scroll=dailyResults.querySelector('.promotion-daily-scroll');
     scroll.scrollLeft=scrollLeft;
     scroll.scrollTop=scrollTop;
