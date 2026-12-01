@@ -4,6 +4,7 @@ import {renderFreshness,mountFreshness} from './data-freshness.js?v=0.2.392';
 import {marketRequest} from './marketplace-api.js?v=0.2.392';
 import {tableProductPhoto,bindTablePhotos,enrichRowPhotos} from './marketplace-metrics.js?v=0.2.392';
 import {redact} from './marketplace-api.js?v=0.2.392';
+import {dayKey,validDay} from './ozon-analytics.js?v=0.2.392';
 export const orderSources={'wb-fbs':'WB · FBS','wb-fbw':'WB · FBW','ozon-fbs':'Ozon · FBS','ozon-fbo':'Ozon · FBO'};
 const routes={wbOrders:['wb','GET','https://marketplace-api.wildberries.ru/api/v3/orders','Маркетплейс'],wbStatuses:['wb','POST','https://marketplace-api.wildberries.ru/api/v3/orders/status','Маркетплейс'],wbReportOrders:['wb','GET','https://statistics-api.wildberries.ru/api/v1/supplier/orders','Статистика'],wbReportSales:['wb','GET','https://statistics-api.wildberries.ru/api/v1/supplier/sales','Статистика'],ozonFbs:['ozon','POST','https://api-seller.ozon.ru/v4/posting/fbs/list','Posting FBS read-only'],ozonFbo:['ozon','POST','https://api-seller.ozon.ru/v3/posting/fbo/list','Posting FBO']};
 const lastRequest=new Map();
@@ -33,7 +34,13 @@ export async function orderRequest(operation,credentials,body={},fetcher=fetch){
  if(result?.error===true||result?.code)throw Error('API не подтвердил чтение заказов');
  return result;
 }
-export function orderPeriod(from,to){if(!/^\d{4}-\d{2}-\d{2}$/.test(from)||!/^\d{4}-\d{2}-\d{2}$/.test(to))throw Error('Укажите даты периода');const start=Date.parse(from+'T00:00:00+03:00'),end=Date.parse(to+'T23:59:59.999+03:00');if(!Number.isFinite(start)||!Number.isFinite(end)||end<start||end-start>90*86400000)throw Error('Выберите период от 1 до 90 дней');if(start<Date.now()-90*86400000-86400000)throw Error('Для общей загрузки доступны последние 90 дней WB');return {start,end,since:new Date(start).toISOString(),to:new Date(end).toISOString()};}
+export function orderPeriod(from,to,now=Date.now()){
+ if(!validDay(from)||!validDay(to))throw Error('Укажите даты периода');
+ const start=Date.parse(from+'T00:00:00+03:00'),end=Date.parse(to+'T23:59:59.999+03:00');
+ if(end<start||end-start>90*86400000)throw Error('Выберите период от 1 до 90 дней');
+ if(start<now-91*86400000)throw Error('Для общей загрузки доступны последние 90 дней WB');
+ return {start,end,since:new Date(start).toISOString(),to:new Date(end).toISOString()};
+}
 const amount=value=>{const raw=value&&typeof value==='object'?value.amount:value;return raw===null||raw===undefined||raw===''?null:Number.isFinite(Number(raw))?Number(raw):null;};
 const wbStatuses={sold:'Получен покупателем / выкуплен',ready_for_pickup:'Ожидает получения в ПВЗ',sorted:'Отсортирован WB',waiting:'В работе WB',canceled:'Отменён',canceled_by_client:'Отменён покупателем при получении',declined_by_client:'Отменён покупателем',defect:'Отменён: брак',accepted_by_carrier:'Принят перевозчиком',sent_to_carrier:'Передан перевозчику',canceled_by_carrier:'Отменён перевозчиком'};
 const supplierStatuses={new:'Заказан · ожидает сборки',confirm:'На сборке · ожидает отгрузки',complete:'В доставке',cancel:'Отменён продавцом',cancel_carrier:'Отменён перевозчиком'};
@@ -274,11 +281,31 @@ function renderDailyOrderChart(days,type,containerWidth,period,statistics='',has
 }
 export function orderActionCounts(rows){const selected=rows.filter(requiresSellerAction),count=items=>new Set(items.map(row=>row.source+':'+(row.orderId||row.id))).size;return {orders:count(selected),wb:count(selected.filter(row=>row.source.startsWith('wb-'))),ozon:count(selected.filter(row=>row.source.startsWith('ozon-'))),positions:selected.length};}
 export function requiresSellerAction(row){return row.source?.endsWith('-fbs')&&[row.status].some(s=>['Заказан · ожидает сборки','На сборке · ожидает отгрузки','Ожидает сборки','Ожидает отгрузки','Ожидает подтверждения','Ожидает регистрации'].includes(s));}
-export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({}),products=()=>database.products,requester,onOpenApi=()=>{},onOpenLabel,profitForRow}){
+function mergeOrderRows(saved,received,photos){
+ const merged=new Map(saved.map(row=>[row.id,row]));
+ const refreshed=received.map(row=>{
+  const old=merged.get(row.id);
+  let updated=row;
+  if(old&&row.source==='wb-fbw'){
+   if(!row.orderedAt&&old.orderedAt){
+    updated={...old,eventAt:row.eventAt,status:row.status,rawStatus:row.rawStatus};
+   }else if(row.rawStatus==='order'&&old.eventAt){
+    updated={...row,eventAt:old.eventAt,status:old.status,rawStatus:old.rawStatus};
+   }
+  }
+  const imageUrl=old?.imageUrl||photos.get(updated.sku);
+  if(imageUrl)updated={...updated,imageUrl};
+  merged.set(row.id,updated);
+  return updated;
+ });
+ return {merged:[...merged.values()],refreshed};
+}
+
+export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({}),products=()=>database.products,requester,onOpenApi=()=>{},onOpenLabel,profitForRow,now=()=>new Date()}){
  let refreshController=null,photoController=null;
  root.addEventListener('click',event=>{const button=event.target.closest('[data-order-label-sku]');if(!button||button.disabled)return;const sku=button.dataset.orderLabelSku;if(onOpenLabel){Promise.resolve().then(()=>onOpenLabel(sku)).catch(error=>{const status=root.querySelector('#orders-progress');if(status)status.textContent=error.message;});}else openStockLabelDialog({database,sku,document:root.ownerDocument,notify:message=>{const status=root.querySelector('#orders-progress');if(status)status.textContent=message;}});});
- database.orderSnapshots??=[];const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),monthAgo=new Date(Date.now()-29*86400000).toISOString().slice(0,10);let page=0,actionOnly=false,chartType='bars',chartPeriod='days';const statusFilters={wb:new Set(),ozon:new Set()};
- root.innerHTML=`<section class="panel marketplace-orders"><div class="table-browser"><aside class="table-filter-rail" aria-label="Фильтры заказов"><div class="table-rail-intro"><h2>Заказы и продажи с площадок</h2><p>Только чтение · WB FBS / FBW и Ozon FBS / FBO. Записи с площадок не добавляются в ручной журнал продаж.</p></div><div class="sales-form-grid"><label>Поиск по товару, артикулу или заказу<input id="orders-query" type="search" placeholder="Название или артикул"></label><div id="orders-status" class="order-status-filters" role="group" aria-label="Статусы заказов WB и Ozon"></div></div><div class="sales-form-grid orders-period"><label>Схема<select id="orders-source"><option value="all">Все схемы</option>${Object.entries(orderSources).map(([id,name])=>`<option value="${id}">${name}</option>`).join('')}</select></label><label>Заказы с<input id="orders-from" type="date" value="${monthAgo}"></label><label>По<input id="orders-to" type="date" value="${today}"></label></div><div class="file-actions"><button id="orders-refresh">Загрузить / обновить заказы</button><button id="orders-open-keys">Ключи API</button></div><details><summary>Доступ и особенности статусов</summary><p>WB: токен с правами чтения «Маркетплейс» для FBS и «Статистика» для заказов, выкупов и возвратов FBW. Ozon: «Posting FBS read-only» и «Posting FBO». Используются ключи из общего раздела «API и доступы». При ограничении прав текст ошибки покажет нужный доступ.</p><p>Период — последние 90 дней. WB обновляет отчёты примерно раз в 30 минут; между запросами одного отчёта — не менее минуты (для базовых токенов лимит может быть строже). В FBW отчёты не сообщают промежуточные этапы доставки. «Доставлен» Ozon и «выкуп маркетплейсом» — разные признаки. Статус заказа не подтверждает выплату на ваш счёт. Если Ozon не возвращает дату создания, показывается дата начала обработки с соответствующей подписью.</p></details><details class="table-sync-details"><summary>Обновление данных</summary><div id="orders-sync-status"></div></details><p id="orders-count" class="table-result-count"></p></aside><div class="table-results"><p id="orders-progress" role="status"></p><div class="orders-analytics"><section id="orders-statistics" class="orders-shared-statistics"></section>
+ database.orderSnapshots??=[];const today=dayKey(now()),monthAgo=new Date(Date.parse(today)-29*86400000).toISOString().slice(0,10);let page=0,actionOnly=false,chartType='bars',chartPeriod='days';const statusFilters={wb:new Set(),ozon:new Set()};
+ root.innerHTML=`<section class="panel marketplace-orders"><div class="table-browser"><aside class="table-filter-rail" aria-label="Фильтры заказов"><div class="table-rail-intro"><h2>Заказы и продажи с площадок</h2><p>Только чтение · WB FBS / FBW и Ozon FBS / FBO. Записи с площадок не добавляются в ручной журнал продаж.</p></div><div class="sales-form-grid"><label>Поиск по товару, артикулу или заказу<input id="orders-query" type="search" placeholder="Название или артикул"></label><div id="orders-status" class="order-status-filters" role="group" aria-label="Статусы заказов WB и Ozon"></div></div><div class="sales-form-grid orders-period"><label>Схема<select id="orders-source"><option value="all">Все схемы</option>${Object.entries(orderSources).map(([id,name])=>`<option value="${id}">${name}</option>`).join('')}</select></label><label>Первая загрузка с<input id="orders-from" type="date" value="${monthAgo}"></label><label>По<input id="orders-to" type="date" value="${today}" readonly></label></div><div class="file-actions"><button id="orders-refresh">Загрузить / обновить заказы</button><button id="orders-open-keys">Ключи API</button></div><details><summary>Доступ и особенности статусов</summary><p>WB: токен с правами чтения «Маркетплейс» для FBS и «Статистика» для заказов, выкупов и возвратов FBW. Ozon: «Posting FBS read-only» и «Posting FBO». Используются ключи из общего раздела «API и доступы». При ограничении прав текст ошибки покажет нужный доступ.</p><p>Период — последние 90 дней. WB обновляет отчёты примерно раз в 30 минут; между запросами одного отчёта — не менее минуты (для базовых токенов лимит может быть строже). В FBW отчёты не сообщают промежуточные этапы доставки. «Доставлен» Ozon и «выкуп маркетплейсом» — разные признаки. Статус заказа не подтверждает выплату на ваш счёт. Если Ozon не возвращает дату создания, показывается дата начала обработки с соответствующей подписью.</p></details><details class="table-sync-details"><summary>Обновление данных</summary><div id="orders-sync-status"></div></details><p id="orders-count" class="table-result-count"></p></aside><div class="table-results"><p id="orders-progress" role="status"></p><div class="orders-analytics"><section id="orders-statistics" class="orders-shared-statistics"></section>
  <div class="orders-period-toolbar">
   <strong id="orders-chart-range" role="status" hidden></strong>
   <div class="orders-chart-types" role="group" aria-label="Группировка диаграмм">
@@ -484,12 +511,13 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
  const fetchWithSignal=signal=>(url,options)=>fetch(url,{
   ...options,signal:AbortSignal.any([signal,options.signal].filter(Boolean))
  });
- async function updatePhotos(snapshots,credentials,signal){
+ async function updatePhotos(updates,credentials,signal){
   const catalogueSkus=new Set(products().map(product=>product.sku));
   const fetcher=fetchWithSignal(AbortSignal.any([signal,AbortSignal.timeout(20000)]));
   let changed=false;
   await Promise.all(['wb','ozon'].map(async market=>{
-   const rows=snapshots.filter(snapshot=>snapshot.source.startsWith(market+'-')).flatMap(snapshot=>snapshot.rows);
+   const sources=updates.filter(({snapshot})=>snapshot.source.startsWith(market+'-'));
+   const rows=sources.flatMap(({refreshed})=>refreshed);
    const candidates=[...new Set(rows.filter(row=>row.sku&&!row.imageUrl&&!catalogueSkus.has(row.sku)).map(row=>row.sku))].map(sku=>({sku}));
    if(!candidates.length)return;
    try{
@@ -497,9 +525,9 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
    }catch{}
    if(signal.aborted||!root.isConnected)return;
    const images=new Map(candidates.filter(row=>row.imageUrl).map(row=>[row.sku,row.imageUrl]));
-   for(const snapshot of snapshots){
-    if(!snapshot.source.startsWith(market+'-')||!database.orderSnapshots.includes(snapshot))continue;
-    for(const row of snapshot.rows){
+   for(const {snapshot,refreshed} of sources){
+    if(!database.orderSnapshots.includes(snapshot))continue;
+    for(const row of refreshed){
      const photo=images.get(row.sku);
      if(photo&&!row.imageUrl){row.imageUrl=photo;changed=true;}
     }
@@ -510,12 +538,13 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
 
  refreshButton.onclick=async()=>{
   if(refreshController)return;
-  const from=$('#orders-from').value,to=$('#orders-to').value;
-  let period;
-  try{period=orderPeriod(from,to);}catch(error){status.textContent=error.message;return;}
+  const clickedAt=now(),to=dayKey(clickedAt),firstFrom=$('#orders-from').value;
+  $('#orders-to').value=to;
+  const earliest=new Date(Date.parse(to)-89*86400000).toISOString().slice(0,10);
   const selection=$('#orders-source').value;
   const sources=selection==='all'?Object.keys(orderSources):[selection];
   const credentials=getCredentials(),loaded=[],messages=new Map();
+  let saves=Promise.resolve();
   photoController?.abort();
   refreshController=new AbortController();
   const {signal}=refreshController;
@@ -536,18 +565,40 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
     const market=id.startsWith('wb-')?'wb':'ozon';
     if(signal.aborted||!root.isConnected)return;
     try{
+     const saved=database.orderSnapshots.find(snapshot=>snapshot.source===id);
+     const resume=validDay(saved?.to)?saved.to:'';
+     const limited=resume&&resume<earliest;
+     let from=resume||firstFrom;
+     if(limited)from=earliest;
+     if(resume>to)from=to;
+     const period=orderPeriod(from,to,clickedAt.getTime());
      const rows=await loadOrderSource(id,period,request,message=>progress(id,message));
-     if(signal.aborted||!root.isConnected)return;
-     const previous=database.orderSnapshots.filter(snapshot=>snapshot.source.startsWith(market+'-'));
-     const photos=new Map(previous.flatMap(snapshot=>snapshot.rows.filter(row=>row.imageUrl).map(row=>[row.sku,row.imageUrl])));
-     for(const row of rows)if(photos.has(row.sku))row.imageUrl=photos.get(row.sku);
-     const snapshot={source:id,from,to,updatedAt:new Date().toISOString(),rows};
-     database.orderSnapshots=database.orderSnapshots.filter(old=>old.source!==id);
-     database.orderSnapshots.push(snapshot);
-     loaded.push(snapshot);
-     save();
-     progress(id,orderSources[id]+' · загружено '+rows.length);
-     draw();
+     const persist=saves.then(async()=>{
+      if(signal.aborted||!root.isConnected)return;
+      const previous=database.orderSnapshots;
+      const photos=new Map(previous.filter(snapshot=>snapshot.source.startsWith(market+'-')).flatMap(snapshot=>
+       snapshot.rows.filter(row=>row.imageUrl).map(row=>[row.sku,row.imageUrl])));
+      const {merged,refreshed}=mergeOrderRows(saved?.rows??[],rows,photos);
+      if(merged.length>100000)throw Error('Достигнут предел хранения заказов этой схемы');
+      const coveredFrom=!limited&&validDay(saved?.from)&&saved.from<=from?saved.from:from;
+      const snapshot={source:id,from:coveredFrom,to,updatedAt:now().toISOString(),rows:merged};
+      const next=[...previous.filter(old=>old.source!==id),snapshot];
+      database.orderSnapshots=next;
+      try{
+       if(await save()===false)throw Error('Не удалось сохранить заказы');
+      }catch(error){
+       if(database.orderSnapshots===next)database.orderSnapshots=previous;
+       throw error;
+      }
+      if(signal.aborted||!root.isConnected)return;
+      loaded.push({snapshot,refreshed});
+      const dates=chartDate(from)+(from===to?'':' — '+chartDate(to));
+      const windowNote=limited?' · начало ограничено 90 днями · прежние заказы сохранены':'';
+      progress(id,orderSources[id]+' · загружено '+rows.length+' · '+dates+windowNote);
+      draw();
+     });
+     saves=persist.catch(()=>{});
+     await persist;
     }catch(error){
      const saved=database.orderSnapshots.some(old=>old.source===id);
      progress(id,orderSources[id]+' · '+redact(error.message,credentials)+(saved?' · показаны сохранённые данные':''));

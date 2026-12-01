@@ -40,6 +40,90 @@ test('failed refresh retains the previous snapshot and never adds manual sales o
 test('all four schemes refresh independently and retain manual sales',async()=>{
  const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root'),database={products:[],sales:[{id:'manual'}],orderSnapshots:[]};let saves=0,opened=false;mountMarketplaceOrders({root,database,save:()=>saves++,onOpenApi:()=>opened=true,requester:async op=>op==='wbOrders'?{orders:[],next:0}:op.startsWith('wbReport')?[]:{postings:[posting()],has_next:false,cursor:''}});await root.querySelector('#orders-refresh').onclick();assert.equal(database.orderSnapshots.length,4);assert.equal(saves,4);assert.deepEqual(database.sales,[{id:'manual'}]);assert.equal(root.querySelectorAll('.stock-item-row').length,2);root.querySelector('#orders-open-keys').click();assert.equal(opened,true);
 });
+test('refresh resumes each scheme from its saved end date and uses the Moscow day at click time',async()=>{
+ const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
+ const at=(day)=>'2026-11-'+day+'T00:00:00.000+03:00';
+ const wbOrder=(id,day)=>({id,article:'AW',createdAt:at(day),price:39500,currencyCode:643});
+ const wbRows=normalizeWBFbs([wbOrder(9,'09'),wbOrder(10,'10')],[]);
+ wbRows[1].imageUrl='https://example.test/aw.jpg';
+ const fbwRows=normalizeWBReports([{srid:'old-fbw',date:at('08'),supplierArticle:'AW',warehouseType:'Склад WB'}],[]);
+ const ozonPost=(order,day)=>({...posting(),posting_number:order,created_at:at(day)});
+ const originalFbo={source:'ozon-fbo',from:'2026-10-25',to:'2026-11-08',rows:normalizeOzonPostings([ozonPost('keep','08')],'ozon-fbo')};
+ const database={products:[],orderSnapshots:[
+  {source:'wb-fbs',from:'2026-10-25',to:'2026-11-10',rows:wbRows},
+  {source:'wb-fbw',from:'2026-10-25',to:'2026-11-09',rows:fbwRows},
+  originalFbo
+ ]};
+ let now=new Date('2026-11-10T20:59:00Z');
+ const requested=new Map();
+ const dispose=mountMarketplaceOrders({
+  root,database,save:()=>true,now:()=>now,
+  requester:async(operation,body)=>{
+   requested.set(operation,body);
+   if(operation==='wbOrders')return {orders:[wbOrder(10,'10'),wbOrder(11,'11')],next:0};
+   if(operation==='wbStatuses')return {orders:[{id:10,supplierStatus:'cancel',wbStatus:'canceled'}]};
+   if(operation==='wbReportOrders')return [];
+   if(operation==='wbReportSales')return [{srid:'old-fbw',saleID:'S1',date:at('11'),warehouseType:'Склад WB'}];
+   if(operation==='ozonFbo'&&now.getUTCDate()===10)throw Error('HTTP 503');
+   return {postings:[],has_next:false};
+  }
+ });
+ const end=root.querySelector('#orders-to'),refresh=root.querySelector('#orders-refresh');
+ root.querySelector('#orders-from').value='2026-10-20';
+ assert.equal(end.value,'2026-11-10');
+ now=new Date('2026-11-10T21:01:00Z');
+ await refresh.onclick();
+ const snapshot=source=>database.orderSnapshots.find(entry=>entry.source===source);
+ assert.equal(end.value,'2026-11-11');
+ assert.equal(requested.get('wbOrders').dateFrom,Date.parse(at('10'))/1000);
+ assert.equal(requested.get('wbOrders').dateTo,Date.parse(at('12'))/1000-1);
+ assert.equal(requested.get('wbReportOrders').dateFrom,'2026-11-09T00:00:00.000');
+ assert.deepEqual(requested.get('ozonFbs').filter,{since:'2026-10-19T21:00:00.000Z',to:'2026-11-11T20:59:59.999Z'});
+ assert.equal(requested.get('ozonFbo').filter.since,'2026-11-07T21:00:00.000Z');
+ assert.equal(snapshot('ozon-fbo'),originalFbo);
+ assert.equal(snapshot('ozon-fbs').to,'2026-11-11');
+ assert.deepEqual(snapshot('wb-fbs').rows.map(({orderId})=>orderId),['9','10','11']);
+ assert.equal(snapshot('wb-fbs').rows[0],wbRows[0]);
+ assert.equal(snapshot('wb-fbs').rows[1].status,'Отменён');
+ assert.equal(snapshot('wb-fbs').rows[1].imageUrl,'https://example.test/aw.jpg');
+ assert.equal(snapshot('wb-fbs').from,'2026-10-25');
+ assert.equal(snapshot('wb-fbw').rows[0].orderedAt,at('08'));
+ assert.equal(snapshot('wb-fbw').rows[0].status,'Выкуплен');
+
+ const source=root.querySelector('#orders-source');
+ source.value='ozon-fbo';
+ now=new Date('2026-11-11T21:01:00Z');
+ await refresh.onclick();
+ assert.equal(end.value,'2026-11-12');
+ assert.equal(requested.get('ozonFbo').filter.since,'2026-11-07T21:00:00.000Z');
+ assert.equal(snapshot('ozon-fbo').to,'2026-11-12');
+ assert.deepEqual(snapshot('ozon-fbo').rows,originalFbo.rows);
+ await refresh.onclick();
+ assert.equal(requested.get('ozonFbo').filter.since,'2026-11-11T21:00:00.000Z');
+ dispose();dom.window.close();
+});
+
+test('a failed save keeps the existing order coverage and resumes from it again',async()=>{
+ const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
+ const saved={source:'ozon-fbo',from:'2026-11-02',to:'2026-11-10',rows:[]};
+ const database={products:[],orderSnapshots:[saved]};
+ let fail=true;
+ const requests=[];
+ const dispose=mountMarketplaceOrders({
+  root,database,now:()=>new Date('2026-11-11T10:00:00Z'),save:async()=>!fail,
+  requester:async(operation,{filter})=>{requests.push([operation,filter.since]);return {postings:[],has_next:false};}
+ });
+ root.querySelector('#orders-source').value='ozon-fbo';
+ await root.querySelector('#orders-refresh').onclick();
+ assert.equal(database.orderSnapshots[0],saved);
+ assert.match(root.querySelector('#orders-progress').textContent,/Не удалось сохранить заказы/);
+ fail=false;
+ await root.querySelector('#orders-refresh').onclick();
+ assert.deepEqual(requests,[['ozonFbo','2026-11-09T21:00:00.000Z'],['ozonFbo','2026-11-09T21:00:00.000Z']]);
+ assert.equal(database.orderSnapshots[0].to,'2026-11-11');
+ dispose();dom.window.close();
+});
+
 test('orders appear before slower hosts respond, and cancelled loads retain old snapshots',async()=>{
  const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
  const old={source:'wb-fbs',rows:[{source:'wb-fbs',orderId:'old',sku:'AW',status:'Доставлен'}]};
