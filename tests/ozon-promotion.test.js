@@ -536,6 +536,7 @@ test('daily Ozon statistics group products and can filter by multiple campaigns'
  const campaign=root.querySelector('[data-promotion-campaign]');
  const productPicker=root.querySelector('[data-promotion-product]');
  const sections=()=>[...root.querySelectorAll('[data-promotion-rows]')].map(group=>group.dataset.promotionRows);
+ const headings=()=>[...root.querySelectorAll('[data-promotion-rows] th[scope="rowgroup"]')].map(heading=>heading.textContent.trim());
  const openCampaigns=()=>{
   campaign.click();
   return doc.querySelector('dialog');
@@ -549,6 +550,7 @@ test('daily Ozon statistics group products and can filter by multiple campaigns'
  assert.deepEqual(offers,[['two-white','three-white','other']]);
  assert.deepEqual(requests,[['recent','2026-11-29',to],['submit',from,from]]);
  assert.deepEqual(sections(),['two','three','other']);
+ assert.deepEqual(headings(),['Общая','Общая, Только тройка','Нет данных за период']);
  assert.equal(productPicker.parentElement.hidden,true);
  const campaigns=openCampaigns();
  assert.deepEqual([...campaigns.querySelectorAll('input[name="campaign"]')].map(input=>input.value),['1010','2020','3030']);
@@ -567,9 +569,11 @@ test('daily Ozon statistics group products and can filter by multiple campaigns'
  assert.match(root.querySelector('[data-daily-results]').textContent,/По выбранным кампаниям нет данных/);
  selectCampaigns('2020');
  assert.deepEqual(sections(),['three']);
+ assert.deepEqual(headings(),['Только тройка']);
  selectCampaigns('1010','2020');
  assert.equal(campaign.textContent.trim(),'Выбрано 2');
  assert.deepEqual(sections(),['two','three']);
+ assert.deepEqual(headings(),['Общая','Общая, Только тройка']);
  const clicks=[...root.querySelectorAll('[data-promotion-rows="three"] th')].find(cell=>cell.textContent==='Клики');
  assert.equal(clicks.parentElement.lastElementChild.textContent,'27');
  const selected=openCampaigns();

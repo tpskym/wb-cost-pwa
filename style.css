@@ -1194,11 +1194,10 @@ main[data-workspace="analytics"]{max-width:none;padding-inline:clamp(16px,2vw,28
 }
 .promotion-daily-table thead tr>:first-child{z-index:3;background:#eaf0e4}
 .promotion-daily-table td{white-space:nowrap;background:#fff}
-.promotion-daily-table .promotion-product-row th{
+.promotion-daily-table .promotion-campaign-row th{
  position:static;min-width:0;max-width:none;padding-block:12px;background:#dfead7;color:#304735;text-align:left;
 }
-.promotion-product-row th span{position:sticky;left:14px;display:inline-block;max-width:min(520px,calc(100vw - 90px))}
-.promotion-product-row small{display:block;margin-top:3px;color:#51634d;font-weight:400}
+.promotion-campaign-row th span{position:sticky;left:14px;display:inline-block;max-width:min(520px,calc(100vw - 90px));overflow-wrap:anywhere}
 .promotion-notes-row td{vertical-align:top}
 .promotion-notes-row .promotion-note{margin-top:0}
 .promotion-note{

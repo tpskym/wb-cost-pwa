@@ -146,8 +146,8 @@ function dailyMarkup(groups,source,notices,busy,grouped){
    }).join('')}</tr></thead>
    ${groups.map((group,index)=>{
     const hasData=group.days.some(({metrics})=>metrics);
-    const heading=grouped?`<tr class="promotion-product-row"><th scope="rowgroup" colspan="${days.length+1}">
-     <span>${esc(group.name)}${hasData?'':'<small>Нет данных за период</small>'}</span></th></tr>`:'';
+    const heading=grouped?`<tr class="promotion-campaign-row"><th scope="rowgroup" colspan="${days.length+1}">
+     <span>${esc(group.campaignTitle||'Нет данных за период')}</span></th></tr>`:'';
     const showDetails=!grouped||hasData||group.days.some(({day})=>group.notes.has(day));
     return `<tbody data-promotion-rows="${esc(group.id)}">${heading}${showDetails?`
      ${grouped?`<tr class="promotion-notes-row"><th scope="row">Заметки</th>${days.map(({day})=>`<td>${noteButton(day,group,index)}</td>`).join('')}</tr>`:''}
@@ -344,12 +344,15 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
     }
     const previousScroll=dailyResults.querySelector('.promotion-daily-scroll');
     const scrollLeft=previousScroll?.scrollLeft||0,scrollTop=previousScroll?.scrollTop||0;
-    const visible=selectedCampaigns.size?groups.map(group=>({
-     ...group,rows:group.rows.filter(row=>selectedCampaigns.has(row.campaignId)&&row.day>=filters.from&&row.day<=filters.to)
-    })).filter(group=>group.rows.length):groups;
+    const visible=groups.map(group=>({
+     ...group,rows:group.rows.filter(row=>row.day>=filters.from&&row.day<=filters.to&&
+      (!selectedCampaigns.size||selectedCampaigns.has(row.campaignId)))
+    })).filter(group=>!selectedCampaigns.size||group.rows.length);
     if(!visible.length){dailyResults.innerHTML='<p class="analytics-empty">По выбранным кампаниям нет данных за этот период.</p>';return;}
     dailyResults.innerHTML=dailyMarkup(visible.map(({entry,rows,name})=>({
-     id:entry.id,name,days:promotionDays(rows,filters.from,filters.to),notes:new Map(entry.notes.map(note=>[note.day,note]))
+     id:entry.id,name,
+     campaignTitle:[...new Set(rows.map(row=>row.campaignId))].sort().map(id=>names.get(id)||'Кампания № '+id).join(', '),
+     days:promotionDays(rows,filters.from,filters.to),notes:new Map(entry.notes.map(note=>[note.day,note]))
     })),source,notices,Boolean(pending),grouped);
     const scroll=dailyResults.querySelector('.promotion-daily-scroll');
     scroll.scrollLeft=scrollLeft;
