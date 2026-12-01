@@ -3,7 +3,7 @@ import {dayKey,validDay} from './ozon-analytics.js?v=0.2.392';
 import {openFunnelProductPicker,resolveOzonProductSkus,resolveOzonSkus} from './sales-funnel.js?v=0.2.440';
 import {actionIcon,confirmAction} from './listing-fields.js?v=0.2.433';
 import {loadRecentOzonQueries,promotionDays,promotionNoteLimit,promotionSummaryDays,queryTextLimit,readPastedOzonQueries,recentQueryPeriod,sellerQueriesPerSku,shiftDay} from './ozon-promotion.js?v=0.2.444';
-import {loadOzonPerformanceByProduct,performanceCredentials,performanceRequest,performanceStart,savePerformanceCredentials} from './ozon-performance.js?v=0.2.439';
+import {loadOzonPerformanceByProduct,performanceCredentials,performanceRequest,performanceStart,savePerformanceCredentials} from './ozon-performance.js?v=0.2.446';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const formatNumber=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
@@ -398,8 +398,9 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
     const summary=promotionSummaryDays(groups.flatMap(group=>group.rows.filter(inPeriod)));
     const campaignsWithData=new Set();
     for(const {campaigns} of summary.values())for(const id of campaigns.keys())campaignsWithData.add(id);
-    const campaigns=[...campaignsWithData].sort()
-     .filter(id=>!campaignFiltered||selectedCampaigns.has(id))
+    const activeCampaigns=available.filter(campaign=>campaign.state==='CAMPAIGN_STATE_RUNNING').map(campaign=>campaign.id);
+    const campaigns=activeCampaigns.sort()
+     .filter(id=>campaignsWithData.has(id)&&(!campaignFiltered||selectedCampaigns.has(id)))
      .map(id=>[id,names.get(id)?.trim()||'Без названия']);
     dailyResults.innerHTML=dailyMarkup(groups.map(({entry,rows,name})=>{
      const visibleRows=rows.filter(row=>inPeriod(row)&&(!campaignFiltered||selectedCampaigns.has(row.campaignId)));
@@ -602,7 +603,9 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
     const link=await ads('ping',{});
     if(![1,2].includes(link?.version))throw Error('Обновите расширение «Мастерская — Ozon Performance API».');
     state.performanceExtensionVersion=link.version;
-    const options={signal,today:link.version>=2?dailyToday:undefined,onProgress:(index,total)=>{
+    const options={signal,today:link.version>=2?dailyToday:undefined,onCampaigns:campaigns=>{
+     state.dailyCampaigns={client:access.id,campaigns};
+    },onProgress:(index,total)=>{
      message(`Получаю статистику Ozon${scope} · часть ${index} из ${total}…`);
     }};
     const byArticle=await resolveOzonProductSkus(targets.map(target=>target.article),call);
@@ -614,7 +617,6 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
     const result=await loadOzonPerformanceByProduct(matched,end,access,ads,options);
     signal.throwIfAborted();
     reports=result.reports;
-    state.dailyCampaigns={client:access.id,campaigns:result.campaigns};
    }catch(error){
     if(['EXTENSION_REQUIRED','PERFORMANCE_ACCESS_DENIED'].includes(error.code))performanceSetup.open=true;
     throw error;

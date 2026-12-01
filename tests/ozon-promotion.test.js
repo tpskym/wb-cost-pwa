@@ -16,7 +16,7 @@ const headers=['Дата','SKU','Показы','Клики','Расход, ₽, 
 const csv=(rows)=>[headers,...rows].map(row=>'"'+row.join(';')+'"').join('\r\n');
 const uuid='0c159c60-ab92-46d9-9a6b-d225dbf5c7b1';
 const access={id:'test@performance.ozon.ru',secret:'fake-secret'};
-const cpc=(id)=>({id,title:'Подставки',paymentType:'CPC',advObjectType:'SKU'});
+const cpc=(id)=>({id,title:'Подставки',paymentType:'CPC',advObjectType:'SKU',state:'CAMPAIGN_STATE_RUNNING'});
 
 test('daily analytics remembers the start date and opens through the current Moscow day',()=>{
  const {window}=new JSDOM('<main></main>',{url:'https://tpskym.github.io/wb-cost-pwa/'});
@@ -440,7 +440,7 @@ test('daily refresh controls request only the chosen date and keep saved data on
    switch(operation){
    case 'ping':return {version:2};
    case 'token':return {access_token:'bearer'};
-   case 'campaigns':return {list:[cpc('1010')]};
+   case 'campaigns':return {list:[empty?{...cpc('1010'),state:'CAMPAIGN_STATE_INACTIVE'}:cpc('1010')]};
    case 'submit':requested.push([operation,body]);return {UUID:uuid};
    case 'status':return {state:'OK'};
    case 'report':return Buffer.from(csv([row('23.11.2026',444,0,22)])).toString('base64');
@@ -485,6 +485,8 @@ test('daily refresh controls request only the chosen date and keep saved data on
  empty=true;
  await last.onclick();
  assert.equal(database.ozonPromotion.products[0],saved);
+ assert.equal(results.querySelector('.promotion-breakdown-table'),null);
+ assert.ok(results.querySelector('.promotion-summary-table'));
  assert.match(root.querySelector('[data-promotion-status]').textContent,/29\.11\.2026.*статистика сохранена/);
  dispose();window.close();
 });
@@ -531,7 +533,7 @@ test('daily Ozon statistics show totals, campaign comparisons and product detail
   requestPerformance:async(_window,operation,body)=>{
    if(operation==='ping')return {version:2};
    if(operation==='token')return {access_token:'bearer'};
-   if(operation==='campaigns')return {list:[{...cpc('1010'),title:'Общая'},{...cpc('2020'),title:'Только тройка'},
+   if(operation==='campaigns')return {list:[{...cpc('1010'),title:'Общая',state:'CAMPAIGN_STATE_INACTIVE'},{...cpc('2020'),title:'Только тройка'},
     {...cpc('3030'),title:'Новая кампания'},{...cpc('4040'),title:''}]};
    if(operation==='status')return {state:'OK'};
    if(operation==='report')return archive;
@@ -577,10 +579,10 @@ test('daily Ozon statistics show totals, campaign comparisons and product detail
  assert.equal(summaryValue('CTR'),'5,89 %');
  assert.equal(summaryValue('Цена добавления в корзину'),'2,5 ₽');
  assert.equal(summaryValue('Цена заказа'),'—');
- assert.equal(breakdown('Клики').querySelector('th[scope="rowgroup"]').rowSpan,3);
- assert.deepEqual(campaignValues('Клики'),[['Общая','32'],['Только тройка','7'],['Без названия','0']]);
- assert.deepEqual(campaignValues('CTR'),[['Общая','10,67 %'],['Только тройка','7 %'],['Без названия','0 %']]);
- assert.equal(breakdown('Клики').rows[1].querySelector('td').textContent,'—');
+ assert.equal(breakdown('Клики').querySelector('th[scope="rowgroup"]').rowSpan,2);
+ assert.deepEqual(campaignValues('Клики'),[['Только тройка','7'],['Без названия','0']]);
+ assert.deepEqual(campaignValues('CTR'),[['Только тройка','7 %'],['Без названия','0 %']]);
+ assert.equal(breakdown('Клики').rows[0].querySelector('td').textContent,'—');
  assert.equal(productPicker.parentElement.hidden,true);
  const campaigns=openCampaigns();
  assert.deepEqual([...campaigns.querySelectorAll('input[name="campaign"]')].map(input=>input.value),['1010','2020','3030','4040']);
@@ -597,6 +599,10 @@ test('daily Ozon statistics show totals, campaign comparisons and product detail
  selectCampaigns('3030');
  assert.match(root.querySelector('[data-daily-results]').textContent,/По выбранным кампаниям нет данных/);
  assert.equal(root.querySelector('.promotion-breakdown-table'),null);
+ selectCampaigns('1010');
+ assert.deepEqual(sections(),['two','three']);
+ assert.equal(root.querySelector('.promotion-breakdown-table'),null);
+ assert.equal(summaryValue('Клики'),'39');
  selectCampaigns('2020');
  assert.deepEqual(sections(),['three']);
  assert.deepEqual(headings(),['Только тройка']);

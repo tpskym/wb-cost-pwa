@@ -185,7 +185,7 @@ async function readRecent(call,job,ids){
  };
 }
 
-export async function loadOzonPerformance(ids,period,credentials,request,{signal,onProgress=()=>{},wait=pause,today,targetsBySku}={}){
+export async function loadOzonPerformance(ids,period,credentials,request,{signal,onProgress=()=>{},onCampaigns,wait=pause,today,targetsBySku}={}){
  const {from,to}=period;
  const days=dateRange(from,to);
  if(validDay(today)&&to>today)throw Error('Дата окончания не может быть позже сегодняшней.');
@@ -199,6 +199,11 @@ export async function loadOzonPerformance(ids,period,credentials,request,{signal
  };
  const all=await listCampaigns(call);
  const clickCampaigns=all.filter(isClickCampaign);
+ const summary=({id,title})=>({id,title:typeof title==='string'?title:''});
+ const allCampaigns=targetsBySku?clickCampaigns.filter(c=>c.state!=='CAMPAIGN_STATE_ARCHIVED')
+  .map(c=>({...summary(c),state:c.state})):[];
+ signal?.throwIfAborted();
+ onCampaigns?.(allCampaigns);
  const candidates=clickCampaigns.filter(c=>{
   const created=String(c.createdAt??'').slice(0,10);
   return (!validDay(created)||created<=to)&&
@@ -259,10 +264,9 @@ export async function loadOzonPerformance(ids,period,credentials,request,{signal
  if(!completed&&firstError)throw firstError;
  lookup.unavailable=[...unavailable];
  const used=new Set(rows.map(row=>row.campaignId));
- const summary=({id,title})=>({id,title:typeof title==='string'?title:''});
  return {
   from,to,client:credentials.id,rows,lookup,
-  ...(targetsBySku?{matches,allCampaigns:clickCampaigns.filter(c=>c.state!=='CAMPAIGN_STATE_ARCHIVED').map(summary)}:{}),
+  ...(targetsBySku?{matches,allCampaigns}:{}),
   campaigns:available.filter(c=>used.has(c.id)).map(summary),
   archived:candidates.length-available.length
  };
