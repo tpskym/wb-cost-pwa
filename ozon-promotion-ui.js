@@ -121,7 +121,17 @@ function mergeDailyReport(saved,received,partialRange){
  };
 }
 
-function summaryMarkup(days,summary){
+function dayHeading(day,busy){
+ const date=dateLabel(day);
+ const refreshLabel='Обновить статистику за '+date;
+ return `<div class="promotion-day-heading">
+  <time datetime="${day}">${date}</time>
+  <button type="button" class="icon-action" data-refresh-performance-day="${day}"
+   aria-label="${refreshLabel}" title="${refreshLabel}" ${busy?'disabled':''}>${actionIcon('refresh')}</button>
+ </div>`;
+}
+
+function summaryMarkup(days,summary,dateHeaders){
  const average=(campaigns,measure)=>{
   const values=Array.from(campaigns.values(),measure).filter(value=>value!==null);
   return ratio(values.reduce((sum,value)=>sum+value,0),values.length);
@@ -129,8 +139,8 @@ function summaryMarkup(days,summary){
  return `<h2 class="promotion-table-title" id="promotion-summary-title">Итого по всем кампаниям</h2>
  <p class="promotion-caption">Суммы по доступным данным. Средние по кампаниям учитывают нулевые значения.</p>
  <div class="analytics-cluster-results promotion-summary-scroll" role="region" aria-labelledby="promotion-summary-title" tabindex="0">
-  <table class="analytics-cluster-table promotion-period-table promotion-summary-table">
-   <thead><tr><th scope="col">Показатель</th>${days.map(({day})=>`<th scope="col"><time datetime="${day}">${dateLabel(day)}</time></th>`).join('')}</tr></thead>
+  <table class="analytics-cluster-table promotion-period-table promotion-summary-table" data-promotion-table="summary">
+   <thead><tr><th scope="col">Показатель</th>${dateHeaders}</tr></thead>
    <tbody>${dailyMetrics.map(([label,measure,unit,aggregation])=>`<tr><th scope="row">${label}</th>
     ${days.map(({day})=>{
      const data=summary.get(day);
@@ -141,14 +151,14 @@ function summaryMarkup(days,summary){
  </div>`;
 }
 
-function campaignBreakdownMarkup(days,summary,campaigns){
+function campaignBreakdownMarkup(days,summary,campaigns,dateHeaders){
  if(!campaigns.length)return '';
  return `<h2 class="promotion-table-title" id="promotion-breakdown-title">По кампаниям</h2>
  <div class="analytics-cluster-results promotion-breakdown-scroll" role="region" aria-labelledby="promotion-breakdown-title" tabindex="0">
-  <table class="analytics-cluster-table promotion-period-table promotion-breakdown-table" style="--promotion-days:${days.length}">
+  <table class="analytics-cluster-table promotion-period-table promotion-breakdown-table" data-promotion-table="campaigns" style="--promotion-days:${days.length}">
    <colgroup><col><col><col span="${days.length}"></colgroup>
    <thead><tr><th scope="col">Показатель</th><th scope="col" class="promotion-breakdown-campaign">Кампания</th>
-    ${days.map(({day})=>`<th scope="col"><time datetime="${day}">${dateLabel(day)}</time></th>`).join('')}</tr></thead>
+    ${dateHeaders}</tr></thead>
    ${dailyMetrics.map(([label,measure,unit])=>`<tbody>${campaigns.map(([id,name],index)=>`<tr>
     ${index===0?`<th scope="rowgroup" rowspan="${campaigns.length}"><span>${label}</span></th>`:''}
     <th scope="row" class="promotion-breakdown-campaign">${esc(name)}</th>
@@ -172,22 +182,17 @@ function dailyMarkup(groups,{summary,campaigns,source,notices,busy,grouped,campa
    ${note?`${note.time?`<small>${note.time} МСК</small>`:''}<span id="${noteId}">${esc(note.text)}</span>`:'＋ Заметка'}
   </button>`;
  };
- return `${summary.size?summaryMarkup(days,summary):''}
- ${campaignBreakdownMarkup(days,summary,campaigns)}
+ const dateHeaders=days.map(({day})=>`<th scope="col">${dayHeading(day,busy)}</th>`).join('');
+ return `${summary.size?summaryMarkup(days,summary,dateHeaders):''}
+ ${campaignBreakdownMarkup(days,summary,campaigns,dateHeaders)}
  ${summary.size?'<h2 class="promotion-table-title">Детализация по товарам</h2>':''}
  <p class="promotion-caption">${source?esc(source)+' · ':''}Данные за ${count} из ${days.length} дней · «—» означает, что показателя нет</p>
  ${notices.map(notice=>`<p class="analytics-status promotion-status">${esc(notice)}</p>`).join('')}
  ${visible.length?'':`<p class="analytics-empty">${campaignFiltered?'По выбранным кампаниям нет данных за этот период.':'Нет статистики и заметок за выбранный период.'}</p>`}
  <div class="analytics-cluster-results promotion-daily-scroll" role="region" aria-label="Оплата за клик по дням" tabindex="0">
-  <table class="analytics-cluster-table promotion-period-table promotion-daily-table">
-   <thead><tr><th scope="col">Показатель</th>${days.map(({day})=>{
-    const refreshLabel='Обновить статистику за '+dateLabel(day);
-    return `<th scope="col"><div class="promotion-day-heading">
-     <time datetime="${day}">${dateLabel(day)}</time>
-     <button type="button" class="icon-action" data-refresh-performance-day="${day}"
-      aria-label="${refreshLabel}" title="${refreshLabel}" ${busy?'disabled':''}>${actionIcon('refresh')}</button>
-    </div>${!grouped&&(!campaignFiltered||visible.length)?noteButton(day,groups[0],0):''}</th>`;
-   }).join('')}</tr></thead>
+  <table class="analytics-cluster-table promotion-period-table promotion-daily-table" data-promotion-table="products">
+   <thead><tr><th scope="col">Показатель</th>${!grouped&&(!campaignFiltered||visible.length)?
+    days.map(({day})=>`<th scope="col">${dayHeading(day,busy)}${noteButton(day,groups[0],0)}</th>`).join(''):dateHeaders}</tr></thead>
    ${visible.map((group,index)=>{
     const heading=grouped?`<tr class="promotion-campaign-row"><th scope="rowgroup" colspan="${days.length+1}">
      <span>${esc(group.campaignTitle||'Нет статистики за период')}</span></th></tr>`:'';
@@ -393,7 +398,9 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
     const summary=promotionSummaryDays(groups.flatMap(group=>group.rows.filter(inPeriod)));
     const campaignsWithData=new Set();
     for(const {campaigns} of summary.values())for(const id of campaigns.keys())campaignsWithData.add(id);
-    const campaigns=[...campaignOptions].filter(([id])=>campaignsWithData.has(id)&&(!campaignFiltered||selectedCampaigns.has(id)));
+    const campaigns=[...campaignsWithData].sort()
+     .filter(id=>!campaignFiltered||selectedCampaigns.has(id))
+     .map(id=>[id,names.get(id)?.trim()||'Без названия']);
     dailyResults.innerHTML=dailyMarkup(groups.map(({entry,rows,name})=>{
      const visibleRows=rows.filter(row=>inPeriod(row)&&(!campaignFiltered||selectedCampaigns.has(row.campaignId)));
      return {
@@ -601,7 +608,7 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
     const byArticle=await resolveOzonProductSkus(targets.map(target=>target.article),call);
     const matched=targets.filter(target=>byArticle.has(target.article))
      .map(({id,article,from})=>({id,from,skus:byArticle.get(article)}));
-    missing=targets.length-matched.length;
+    missing=matched.length<targets.length;
     if(!matched.length)throw Error(grouped?'По артикулам из «Себестоимости» карточки Ozon не найдены.':
      `Карточку Ozon по артикулу «${targets[0].article}» не нашли.`);
     const result=await loadOzonPerformanceByProduct(matched,end,access,ads,options);
@@ -614,7 +621,7 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
    }
    signal.throwIfAborted();
    const updates=[],unavailable=new Set();
-   let updated=0,preserved=false;
+   let updated=false,preserved=false;
    for(const target of targets){
     const received=reports.get(target.id);
     if(!received)continue;
@@ -626,14 +633,14 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
      continue;
     }
     updates.push({...entry,performance:mergeDailyReport(old,received,partial)});
-    if(received.rows.length)updated++;
+    updated||=received.rows.length>0;
    }
    if(updates.length&&(!await saveRecords(updates)||disposed))return;
    const problem=unavailable.size?`Часть статистики недоступна · кампании № ${[...unavailable].join(', ')}.`:'';
    if(grouped){
-    const outcome=updated?`Статистика Ozon${scope} обновлена · товаров ${updated} из ${targets.length}.`:
+    const outcome=updated?`Статистика Ozon${scope} обновлена.`:
      `За ${queryRange(period)} новых данных по товарам нет.`;
-    message([outcome,missing?`Карточки Ozon не найдены · товаров ${missing}.`:'',problem,
+    message([outcome,missing?'Некоторые карточки Ozon не найдены.':'',problem,
      preserved?'Ранее загруженная статистика сохранена.':''].filter(Boolean).join(' '));
     return;
    }
@@ -706,9 +713,10 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
   const refresh=event.target.closest('[data-refresh-performance-day]');
   if(refresh){
    const day=refresh.dataset.refreshPerformanceDay,wasFocused=doc.activeElement===refresh;
+   const table=refresh.closest('[data-promotion-table]').dataset.promotionTable;
    await fetchPerformance({day});
    if(wasFocused&&!disposed&&doc.activeElement===doc.body){
-    dailyResults.querySelector(`[data-refresh-performance-day="${day}"]`)?.focus({preventScroll:true});
+    dailyResults.querySelector(`[data-promotion-table="${table}"] [data-refresh-performance-day="${day}"]`)?.focus({preventScroll:true});
    }
    return;
   }
