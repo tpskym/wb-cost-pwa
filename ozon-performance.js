@@ -1,5 +1,5 @@
 import {dateRange,validDay} from './ozon-analytics.js?v=0.2.392';
-import {parseOzonPerformanceRows,parseOzonRecentPerformanceRows,shiftDay} from './ozon-promotion.js?v=0.2.430';
+import {parseOzonPerformanceRows,parseOzonRecentPerformanceRows,shiftDay} from './ozon-promotion.js?v=0.2.439';
 
 const extensionId='fboekfplfoifkgjkninefbfiffngmfdl';
 const storageKey='workshop-ozon-performance-v1';
@@ -185,7 +185,7 @@ async function readRecent(call,job,ids){
  };
 }
 
-export async function loadOzonPerformance(ids,period,credentials,request,{signal,onProgress=()=>{},wait=pause,today}={}){
+export async function loadOzonPerformance(ids,period,credentials,request,{signal,onProgress=()=>{},wait=pause,today,targetsBySku}={}){
  const {from,to}=period;
  const days=dateRange(from,to);
  if(validDay(today)&&to>today)throw Error('Дата окончания не может быть позже сегодняшней.');
@@ -219,10 +219,11 @@ export async function loadOzonPerformance(ids,period,credentials,request,{signal
    jobs.push({from:historicalDays[i],to:historicalDays[Math.min(i+61,historicalDays.length-1)],campaigns:available.slice(j,j+10).map(c=>c.id)});
   }
  }
- const rows=[],unavailable=new Set();
+ const rows=[],unavailable=new Set(),matches=new Map();
  const lookup={skus:ids,listed:all.length,clickCampaigns:clickCampaigns.length,requested:available.length,productRows:0,matchedRows:0};
  let completed=0,firstError;
- for(const [index,job] of jobs.entries()){
+ for(const [index,part] of jobs.entries()){
+  const job={...part,targetsBySku};
   onProgress(index+1,jobs.length);
   let result;
   if(job.recent){
@@ -251,15 +252,38 @@ export async function loadOzonPerformance(ids,period,credentials,request,{signal
   for(const report of result.reports){
    lookup.productRows+=report.productRows;
    lookup.matchedRows+=report.matchedRows;
+   if(report.matches)for(const [id,count] of report.matches)matches.set(id,(matches.get(id)??0)+count);
    rows.push(...report.rows);
   }
  }
  if(!completed&&firstError)throw firstError;
  lookup.unavailable=[...unavailable];
  const used=new Set(rows.map(row=>row.campaignId));
+ const summary=({id,title})=>({id,title:typeof title==='string'?title:''});
  return {
   from,to,client:credentials.id,rows,lookup,
-  campaigns:available.filter(c=>used.has(c.id)).map(c=>({id:c.id,title:typeof c.title==='string'?c.title:''})),
+  ...(targetsBySku?{matches,allCampaigns:clickCampaigns.filter(c=>c.state!=='CAMPAIGN_STATE_ARCHIVED').map(summary)}:{}),
+  campaigns:available.filter(c=>used.has(c.id)).map(summary),
   archived:candidates.length-available.length
  };
+}
+
+export async function loadOzonPerformanceByProduct(targets,to,credentials,request,options){
+ const targetsBySku=new Map();
+ for(const target of targets)for(const sku of target.skus){
+  if(!targetsBySku.has(sku))targetsBySku.set(sku,[]);
+  targetsBySku.get(sku).push(target);
+ }
+ const ids=[...targetsBySku.keys()];
+ const from=targets.reduce((earliest,target)=>target.from<earliest?target.from:earliest,to);
+ const report=await loadOzonPerformance(ids,{from,to},credentials,request,{...options,targetsBySku});
+ const grouped=new Map(targets.map(({id})=>[id,[]]));
+ for(const {productId,...row} of report.rows)grouped.get(productId).push(row);
+ const reports=new Map(targets.map(({id,skus,from})=>{
+  const rows=grouped.get(id),campaignIds=new Set(rows.map(row=>row.campaignId));
+  return [id,{from,to,client:report.client,rows,archived:report.archived,
+   campaigns:report.campaigns.filter(campaign=>campaignIds.has(campaign.id)),
+   lookup:{...report.lookup,skus,matchedRows:report.matches.get(id)??0}}];
+ }));
+ return {reports,campaigns:report.allCampaigns};
 }

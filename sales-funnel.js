@@ -56,13 +56,29 @@ export async function loadWbFunnel(filters,request,{onCards=()=>{}}={}){
   'WB не вернул полный отчёт по найденным карточкам за выбранный период.'};
 }
 
+export async function resolveOzonProductSkus(articles,request){
+ const unique=[...new Set(articles)],matched=new Map();
+ for(let offset=0;offset<unique.length;offset+=100){
+  const batch=unique.slice(offset,offset+100),wanted=new Set(batch);
+  const result=await request('info',{offer_id:batch,product_id:[],sku:[]});
+  const items=result.items??result.result?.items;
+  if(!Array.isArray(items))throw Error('Ozon вернул карточку в неожиданном формате.');
+  for(const item of items){
+   if(!wanted.has(item.offer_id))continue;
+   const ids=matched.get(item.offer_id)??new Set();
+   for(const value of [item.sku,...(item.sources??[]).map(source=>source.sku)]){
+    const id=numericId(value);
+    if(id)ids.add(id);
+   }
+   if(ids.size)matched.set(item.offer_id,ids);
+  }
+ }
+ return new Map([...matched].map(([article,ids])=>[article,[...ids]]));
+}
+
 export async function resolveOzonSkus(sku,request){
- const result=await request('info',{offer_id:[sku],product_id:[],sku:[]});
- const items=result.items??result.result?.items;
- if(!Array.isArray(items))throw Error('Ozon вернул карточку в неожиданном формате.');
- const ids=[...new Set(items.filter(item=>item.offer_id===sku)
-  .flatMap(item=>[item.sku,...(item.sources??[]).map(source=>source.sku)]).map(numericId).filter(Boolean))];
- if(!ids.length)throw Error('Карточку Ozon по артикулу «'+sku+'» не нашли.');
+ const ids=(await resolveOzonProductSkus([sku],request)).get(sku);
+ if(!ids)throw Error('Карточку Ozon по артикулу «'+sku+'» не нашли.');
  return ids;
 }
 
@@ -138,7 +154,7 @@ function reportMarkup(filters,results){
   </div>`;
 }
 
-export function openFunnelProductPicker({button,products,selectedId,hydrateProductImages,onSelect}){
+export function openFunnelProductPicker({button,products,selectedId,hydrateProductImages=()=>{},onSelect,allProducts=false}){
  const doc=button.ownerDocument;
  const groups=new Map();
  for(const product of products){
@@ -152,7 +168,9 @@ export function openFunnelProductPicker({button,products,selectedId,hydrateProdu
  dialog.innerHTML=`<form method="dialog">
   <div class="modal-head"><h2 id="funnel-product-picker-title">Выберите товар</h2></div>
   <input type="search" aria-label="Найти товар" placeholder="Название, артикул, вариант или группа" autofocus>
-  <div class="marketplace-profit-targets">${[...groups].map(([group,items])=>`<fieldset>
+  <div class="marketplace-profit-targets">${allProducts?`<label>
+   <input type="radio" name="target" value="" ${selectedId===''?'checked':''}><strong>Все товары</strong>
+  </label>`:''}${[...groups].map(([group,items])=>`<fieldset>
    <legend>${escape(group||'Без группы')} · ${items.length}</legend>
    ${items.map(product=>`<label>
     <input type="radio" name="target" value="${escape(product.id)}" ${product.id===selectedId?'checked':''}>

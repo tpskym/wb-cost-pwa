@@ -175,7 +175,7 @@ function sumMetrics(entries){
   entries.reduce((sum,row)=>sum+row[key],0):null]));
 }
 
-export function parseOzonPerformanceRows(report,{ids,campaignId,from,to}){
+export function parseOzonPerformanceRows(report,options){
  const headerRow=report.findIndex(row=>{
   const headers=row.map(headerKey);
   return headers.some(key=>skuHeader.test(key))&&
@@ -186,15 +186,15 @@ export function parseOzonPerformanceRows(report,{ids,campaignId,from,to}){
  const columns=Object.fromEntries(fieldKeys.map(key=>[key,headerIndex(headers,fields[key])]));
  columns.sku=headerIndex(headers,skuHeader);
  columns.date=headerIndex(headers,/^(?:дата|день|период|дата статистики|дата отчета|date)$/);
- return collectPerformanceRows(report.slice(headerRow+1),{ids,campaignId,from,to},(row,key)=>row[columns[key]]);
+ return collectPerformanceRows(report.slice(headerRow+1),options,(row,key)=>row[columns[key]]);
 }
 
 export function parseOzonRecentPerformanceRows(report,options){
  return collectPerformanceRows(report,options,(row,key)=>row?.[key==='cart'?'toCart':key]);
 }
 
-function collectPerformanceRows(report,{ids,campaignId,from,to},read){
- const wanted=new Set(ids),rows=new Map();
+function collectPerformanceRows(report,{ids,campaignId,from,to,targetsBySku},read){
+ const wanted=new Set(ids),groups=new Map(),matches=new Map(),defaultTarget=[{id:'',from}];
  let productRows=0,matchedRows=0;
  for(const row of report){
   const sku=skuId(read(row,'sku'));
@@ -205,15 +205,26 @@ function collectPerformanceRows(report,{ids,campaignId,from,to},read){
   const date=read(row,'date');
   const day=date==null&&from===to?from:dayFromCell(date);
   if(!day||day<from||day>to)throw Error('Даты в отчёте Ozon не совпали с запрошенным периодом.');
+  const targets=targetsBySku?.get(sku)??defaultTarget;
   const metrics=Object.fromEntries(fieldKeys.map(key=>{
    const value=numberValue(read(row,key));
    return [key,countFields.has(key)&&!Number.isSafeInteger(value)?null:value];
   }));
-  if(!Object.values(metrics).some(value=>value!==null))continue;
-  if(!rows.has(day))rows.set(day,[]);
-  rows.get(day).push(metrics);
+  const hasMetrics=Object.values(metrics).some(value=>value!==null);
+  for(const target of targets){
+   if(day<target.from)continue;
+   matches.set(target.id,(matches.get(target.id)??0)+1);
+   if(!hasMetrics)continue;
+   if(!groups.has(target.id))groups.set(target.id,new Map());
+   const days=groups.get(target.id);
+   if(!days.has(day))days.set(day,[]);
+   days.get(day).push(metrics);
+  }
  }
- return {productRows,matchedRows,rows:[...rows].map(([day,entries])=>({campaignId,day,...sumMetrics(entries)}))};
+ const rows=[...groups].flatMap(([productId,days])=>[...days].map(([day,entries])=>({
+  ...(targetsBySku?{productId}:{}),campaignId,day,...sumMetrics(entries)
+ })));
+ return {productRows,matchedRows,rows,...(targetsBySku?{matches}:{})};
 }
 
 export function promotionDays(rows,from,to,campaign=''){

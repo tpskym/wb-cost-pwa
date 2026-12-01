@@ -1192,6 +1192,13 @@ main[data-workspace="analytics"]{max-width:none;padding-inline:clamp(16px,2vw,28
 }
 .promotion-daily-table thead tr>:first-child{z-index:3;background:#eaf0e4}
 .promotion-daily-table td{white-space:nowrap;background:#fff}
+.promotion-daily-table .promotion-product-row th{
+ position:static;min-width:0;max-width:none;padding-block:12px;background:#dfead7;color:#304735;text-align:left;
+}
+.promotion-product-row th span{position:sticky;left:14px;display:inline-block;max-width:min(520px,calc(100vw - 90px))}
+.promotion-product-row small{display:block;margin-top:3px;color:#51634d;font-weight:400}
+.promotion-notes-row td{vertical-align:top}
+.promotion-notes-row .promotion-note{margin-top:0}
 .promotion-note{
  display:grid;gap:3px;align-content:center;width:100%;min-height:44px;margin-top:8px;padding:8px 10px;
  border:1px dashed #a0b596;border-radius:9px;background:#fff;color:#3d5940;text-align:left;font-size:14px;
