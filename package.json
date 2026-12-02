@@ -14,8 +14,9 @@
     "jsdom": "^26.1.0"
   },
   "dependencies": {
-    "pdfjs-dist": "^6.4.299",
     "fflate": "0.8.3",
+    "pdfjs-dist": "^6.4.299",
+    "read-excel-file": "6.0.3",
     "three": "^0.187.0"
   }
 }
