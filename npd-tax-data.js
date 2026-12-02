@@ -117,18 +117,37 @@ function pause(ms,signal) {
  });
 }
 
-export async function loadOzonNpdDocument(period,call,{signal,wait=pause}={}) {
+export async function selectOzonNpdReport(period,call,{signal,diagnostic}={}) {
  const nextDay=new Date(Date.parse(period.to)+86400000).toISOString().slice(0,10);
  const reports=new Map();
  let returned=0;
  const readList=async range=>{
-  const response=await call('ozon','npdRealizationList',range);
-  if(!Array.isArray(response?.reports))throw Error('Ozon вернул неизвестный формат списка отчётов.');
-  returned+=response.reports.length;
-  for(const entry of response.reports){
-   const number=typeof entry?.number==='string'?entry.number.trim():Number.isSafeInteger(entry?.number)?String(entry.number):'';
-   const from=ozonReportDay(entry?.from),to=ozonReportDay(entry?.to);
-   if(number&&from&&to&&from<=to)reports.set(number,{number,from,to});
+  const query={range,rows:[]};
+  diagnostic?.push(query);
+  try{
+   const response=await call('ozon','npdRealizationList',range);
+   if(!Array.isArray(response?.reports)){
+    query.fields=Object.keys(response??{});
+    throw Error('Ozon вернул неизвестный формат списка отчётов.');
+   }
+   returned+=response.reports.length;
+   for(const entry of response.reports){
+    const number=typeof entry?.number==='string'?entry.number.trim():Number.isSafeInteger(entry?.number)?String(entry.number):'';
+    const from=ozonReportDay(entry?.from),to=ozonReportDay(entry?.to);
+    const row={entry,number,from,to};
+    query.rows.push(row);
+    if(!number)row.decision='Пропущен: поле number пустое или имеет неподдерживаемый тип.';
+    else if(!from||!to)row.decision=`Пропущен: дата в поле ${!from&&!to?'from и to':!from?'from':'to'} отсутствует или не распознана.`;
+    else if(from>to)row.decision='Пропущен: начало периода позже окончания.';
+    else{
+     const previous=reports.get(number);
+     if(previous)previous.decision='Номер повторился. Для выбора использована последняя запись.';
+     reports.set(number,row);
+    }
+   }
+  }catch(error){
+   query.error=error.message;
+   throw error;
   }
  };
  const exact=()=>[...reports.values()].filter(report=>report.from===period.from&&report.to===period.to);
@@ -143,6 +162,14 @@ export async function loadOzonNpdDocument(period,call,{signal,wait=pause}={}) {
  }
  const fullMonth=exact();
  const candidates=fullMonth.length?fullMonth:monthEnd();
+ for(const row of reports.values()){
+  if(candidates.includes(row))row.decision=candidates.length>1?
+   'Подходит по датам. Найдено несколько подходящих номеров.' : fullMonth.length?
+    'Выбран: даты совпадают с выбранным месяцем.' : 'Выбран для проверки периода внутри XLSX.';
+  else if(row.from<period.from||row.from>period.to)row.decision='Пропущен: дата начала за пределами выбранного месяца.';
+  else if(row.to!==period.to&&row.to!==nextDay)row.decision=`Пропущен: ожидалась дата окончания ${period.to} или ${nextDay}.`;
+  else row.decision='Пропущен: приоритет у отчётов с точными границами месяца.';
+ }
  if(candidates.length!==1){
   const reason=candidates.length?'В Seller API найдено несколько подходящих номеров за месяц.':returned?
    'Seller API вернул список, но в нём нет подходящего отчёта за выбранный месяц.':
@@ -150,6 +177,11 @@ export async function loadOzonNpdDocument(period,call,{signal,wait=pause}={}) {
   throw Error(`Ozon · ${reason} Закрывающий XLSX из кабинета можно импортировать в «Документах и импорте».`);
  }
  const [{number}]=candidates;
+ return {number,verifyPeriod:!fullMonth.length};
+}
+
+export async function loadOzonNpdDocument(period,call,{signal,wait=pause}={}) {
+ const {number,verifyPeriod}=await selectOzonNpdReport(period,call,{signal});
  const {code}=await call('ozon','npdRealizationCreate',{number});
  if(typeof code!=='string'||!code)throw Error('Ozon ещё не сформировал закрывающий отчёт.');
  for(let attempt=0;attempt<24;attempt++){
@@ -158,7 +190,7 @@ export async function loadOzonNpdDocument(period,call,{signal,wait=pause}={}) {
   if(result?.status==='success'){
    const url=documentUrl(result.file);
    if(!url)throw Error('Ozon не вернул ссылку на отчёт.');
-   return fullMonth.length?{number,url}:{number,url,verifyPeriod:true};
+   return verifyPeriod?{number,url,verifyPeriod}:{number,url};
   }
   if(!['processing','waiting'].includes(result?.status))throw Error('Ozon не смог подготовить отчёт. Попробуйте импортировать XLSX из кабинета.');
  }

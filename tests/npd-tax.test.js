@@ -5,7 +5,7 @@ import {JSDOM} from 'jsdom';
 import {marketRequest} from '../marketplace-api.js';
 import {mountNpdTaxes} from '../npd-tax.js';
 import {loadOzonNpdDocument,loadWbNpdDocuments,loadWbNpdSales,npdAmounts,npdCents,npdMonth,
- parseOzonNpdSheet,parseWbBuyoutSheet,previousNpdMonth,readWbBuyoutNotice} from '../npd-tax-data.js';
+ parseOzonNpdSheet,parseWbBuyoutSheet,previousNpdMonth,readWbBuyoutNotice,selectOzonNpdReport} from '../npd-tax-data.js';
 
 const november=npdMonth('2026-11');
 const now=()=>new Date('2026-12-02T10:00:00Z');
@@ -155,6 +155,55 @@ test('Ozon searches the boundary of the next month and requires workbook validat
  await assert.rejects(loadOzonNpdDocument(november,async()=>({reports:[]})),/Seller API не вернул номера/);
  await assert.rejects(loadOzonNpdDocument(november,async()=>({reports:[{number:'1',...npdMonth('2026-10')}]})),
   /Seller API вернул список/);
+});
+
+test('Ozon diagnostics explain each rejected entry and record repeated numbers across requests',async()=>{
+ const diagnostic=[];
+ await assert.rejects(selectOzonNpdReport(november,async(_market,_operation,body)=>({reports:body.to===november.to?[
+  {number:'late-start',from:'2026-10-30',to:'2026-11-30'},
+  {number:'monthly-document',from:'2026-11-01',to:'2026-11-29'},
+  {report_number:'new-field',from:'2026-11-01',to:'2026-11-30'},
+  {number:'bad-date',from:'2026-11-01',to:'30.11.2026'}
+ ]:[{number:'monthly-document',from:'2026-11-01',to:'2026-11-28'}]}),{diagnostic}),/нет подходящего/);
+ assert.deepEqual(diagnostic.map(query=>query.range),[november,{from:'2026-11-01',to:'2026-12-01'}]);
+ const [first,second]=diagnostic;
+ assert.equal(first.rows.length,4);
+ assert.match(first.rows[0].decision,/начала за пределами/);
+ assert.match(first.rows[1].decision,/Номер повторился/);
+ assert.equal(first.rows[2].entry.report_number,'new-field');
+ assert.match(first.rows[2].decision,/поле number/);
+ assert.equal(first.rows[3].entry.to,'30.11.2026');
+ assert.match(first.rows[3].decision,/поле to/);
+ assert.match(second.rows[0].decision,/2026-11-30 или 2026-12-01/);
+});
+
+test('Ozon test mode shows the API records and reads only the report list',async()=>{
+ const dom=new JSDOM('<div id="root"></div>',{url:'https://example.test/'});
+ const root=dom.window.document.getElementById('root'),calls=[];
+ const dispose=mountNpdTaxes({root,databaseId:'test-ozon-report-list',getCredentials:()=>({ozonKey:'private-ozon-key'}),now,
+  request:async(market,operation,_credentials,body)=>{
+   calls.push([market,operation,body]);
+   return {reports:body.to===november.to?[
+    {number:'A-42',from:'2026-10-31T21:00:00Z',to:'2026-11-30T20:59:59Z'},
+    {number:'<img src=x>',from:'2026-11-02',to:'2026-11-15'},
+    {number:'private-ozon-key',from:'2026-11-01',to:'invalid'}
+   ]:[]};
+  }});
+ try{
+  const amount=root.querySelector('[data-npd-input="ozonSales.amount"]');
+  amount.value='123,45';amount.oninput();
+  await root.querySelector('[data-npd-ozon-test]').onclick();
+  const result=root.querySelector('[data-npd-ozon-test-result]');
+  assert.deepEqual(calls,[['ozon','npdRealizationList',november]]);
+  assert.equal(amount.value,'123,45');
+  assert.match(result.textContent,/Для загрузки выбран отчёт № A-42/);
+  assert.match(result.textContent,/2026-10-31T21:00:00Z/);
+  assert.match(result.textContent,/Период для сравнения 2026-11-01 — 2026-11-30/);
+  assert.match(result.textContent,/дата окончания/);
+  assert.match(result.textContent,/<img src=x>/);
+  assert.doesNotMatch(result.textContent,/private-ozon-key/);
+  assert.equal(result.querySelector('img'),null);
+ }finally{dispose();dom.window.close();}
 });
 
 test('Ozon supports two header rows, counts all SKU rows once, and rejects a different period',()=>{

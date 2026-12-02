@@ -2,7 +2,8 @@ import {marketRequest, redact} from './marketplace-api.js?v=0.2.448';
 import {dayKey} from './ozon-analytics.js?v=0.2.392';
 import {safeFilename} from './attachments.js?v=0.2.392';
 import {downloadWbNpdDocument, isWbBuyoutNotice, loadOzonNpdDocument, loadWbNpdDocuments, loadWbNpdSales,
- npdAmounts, npdCents, npdMonth, parseOzonNpdSheet, previousNpdMonth, readWbBuyoutNotice} from './npd-tax-data.js?v=0.2.451';
+ npdAmounts, npdCents, npdMonth, parseOzonNpdSheet, previousNpdMonth, readWbBuyoutNotice,
+ selectOzonNpdReport} from './npd-tax-data.js?v=0.2.452';
 
 const kinds=[
  {id:'wbSales',label:'Wildberries · продажи',rate:4,basis:'«Всего стоимость реализованного товара» в основном отчёте.',
@@ -40,6 +41,12 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
    <button type="submit" class="primary">Загрузить из WB и Ozon</button>
   </form>
   <div class="npd-platforms" role="status" data-npd-status></div>
+  <details class="npd-documents npd-ozon-test">
+   <summary>Тестовый режим Ozon</summary>
+   <p>Проверяет список отчётов Seller API за выбранный месяц.</p>
+   <button type="button" data-npd-ozon-test>Проверить список Ozon</button>
+   <div class="npd-ozon-test-result" data-npd-ozon-test-result aria-live="polite"></div>
+  </details>
   <details class="npd-documents">
    <summary>Документы и импорт</summary>
    <div data-npd-documents></div>
@@ -78,6 +85,7 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
  const buyouts=root.querySelector('[data-npd-buyouts]');
  const inputs=[...root.querySelectorAll('[data-npd-input]')],result=root.querySelector('[data-npd-result]');
  const fileInput=root.querySelector('[data-npd-ozon-file]');
+ const ozonTestButton=root.querySelector('[data-npd-ozon-test]'),ozonTestResult=root.querySelector('[data-npd-ozon-test-result]');
  let selected=month.value,draft=monthDraft();
  function monthDraft(){
   const saved=drafts[selected];
@@ -107,9 +115,28 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
    input.value=draft[id]?.[field]??'';
   }
  }
+ function drawOzonTest(test){
+  if(!test){ozonTestResult.replaceChildren();return;}
+  const credentials=getCredentials();
+  const safe=value=>esc(redact(String(value),credentials));
+  const field=value=>value===undefined?'—':safe(JSON.stringify(value));
+  ozonTestResult.innerHTML=`<p><strong>${safe(test.message)}</strong></p>${test.queries.map((query,index)=>`
+   <section><h3>Запрос ${index+1} · ${esc(query.range.from)} — ${esc(query.range.to)}</h3>
+    ${query.error?`<p>${safe(query.error)}${query.fields?.length?` · Поля ответа: ${safe(query.fields.join(', '))}`:''}</p>`:
+     `<p>Получено записей: ${query.rows.length}</p>`}
+    ${query.rows.length?`<ol>${query.rows.map(row=>`<li>
+     <p><code>number</code> ${field(row.entry?.number)}</p>
+     <p><code>from</code> ${field(row.entry?.from)} · <code>to</code> ${field(row.entry?.to)}</p>
+     ${row.from&&row.to&&(row.from!==row.entry?.from||row.to!==row.entry?.to)?`<p>Период для сравнения ${row.from} — ${row.to}</p>`:''}
+     ${(!row.number||!row.from||!row.to)&&row.entry&&typeof row.entry==='object'?
+      `<p>Поля записи: ${safe(Object.keys(row.entry).join(', ')||'—')}</p>`:''}
+     <p><strong>${esc(row.decision??'Сравнение прервано ошибкой запроса.')}</strong></p>
+    </li>`).join('')}</ol>`:''}</section>`).join('')}`;
+ }
  function draw(){
   const current=state();
-  for(const element of [month,form.querySelector('button'),fileInput,...inputs])element.disabled=!!pending;
+  for(const element of [month,form.querySelector('button'),fileInput,ozonTestButton,...inputs])element.disabled=!!pending;
+  drawOzonTest(current.ozonTest);
   status.innerHTML=[current.wbMessage,current.docsMessage,current.ozonMessage,current.actionMessage]
    .filter(Boolean).map(message=>`<p>${esc(message)}</p>`).join('');
   const wbSales=(current.wbReports??[]).filter(report=>report.type===1).sort((a,b)=>b.from.localeCompare(a.from));
@@ -188,6 +215,20 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
   if(file.size>maxWorkbookSize)throw Error('XLSX больше 30 МБ. Сверьте итоговую сумму по файлу и введите её вручную.');
   return parseOzonNpdSheet(await readWorkbook(file),period,{periodVerified:verified});
  }
+ ozonTestButton.onclick=()=>{
+  if(!form.reportValidity())return;
+  return run(async(current,call,signal)=>{
+   const period=selectedPeriod(),queries=[];
+   const test=current.ozonTest={message:'Запрашиваем список отчётов…',queries};
+   drawOzonTest(test);
+   try{
+    const report=await selectOzonNpdReport(period,call,{signal,diagnostic:queries});
+    test.message=`Для загрузки выбран отчёт № ${report.number}.`;
+   }catch(error){
+    if(!signal.aborted)test.message=error.message;
+   }
+  });
+ };
  function applyOzon(current,data){
   setAmount('ozonSales',data.amount);
   current.ozonMessage='Ozon · Реализовано '+money(data.sales)+' · Возвращено '+money(data.returns);
