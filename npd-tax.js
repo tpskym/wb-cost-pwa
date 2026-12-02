@@ -1,13 +1,13 @@
 import {marketRequest, redact} from './marketplace-api.js?v=0.2.448';
 import {dayKey} from './ozon-analytics.js?v=0.2.392';
 import {safeFilename} from './attachments.js?v=0.2.392';
-import {loadOzonNpdDocument, loadWbNpdDocuments, loadWbNpdSales, npdAmounts, npdCents, npdMonth,
- parseOzonNpdSheet, previousNpdMonth} from './npd-tax-data.js?v=0.2.448';
+import {downloadWbNpdDocument, isWbBuyoutNotice, loadOzonNpdDocument, loadWbNpdDocuments, loadWbNpdSales,
+ npdAmounts, npdCents, npdMonth, parseOzonNpdSheet, previousNpdMonth, readWbBuyoutNotice} from './npd-tax-data.js?v=0.2.449';
 
 const kinds=[
  {id:'wbSales',label:'Wildberries · продажи',rate:4,basis:'«Всего стоимость реализованного товара» в основном отчёте.',
   description:'Продажа товаров собственного производства через Wildberries'},
- {id:'wbBuyouts',label:'Wildberries · выкуп',rate:6,basis:'Сумма «Итого» из уведомлений о выкупе. Укажите 0, если выкупов за месяц не было.',
+ {id:'wbBuyouts',label:'Wildberries · выкуп',rate:6,basis:'Сумма выкупов, оплаченных WB в выбранном месяце.',
   description:'Выкуп товаров собственного производства Wildberries'},
  {id:'ozonSales',label:'Ozon · продажи',rate:4,basis:'«Реализовано на сумму» минус «Возвращено на сумму» из закрывающего отчёта.',
   description:'Продажа товаров собственного производства через Ozon'}
@@ -53,6 +53,7 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
   <div class="npd-income-grid">${kinds.map(({id,label,rate,basis})=>`<section class="npd-income">
    <h2>${label} <small>${rate}%</small></h2>
    <p>${basis}</p>
+   ${id==='wbBuyouts'?'<div class="npd-buyouts" data-npd-buyouts></div>':''}
    <label>Доход по документам, ₽<input type="text" inputmode="decimal" maxlength="28" data-npd-input="${id}.amount"></label>
    <details><summary>Возвраты и учтённые чеки</summary>
     <label>Уже вычтенные возвраты по продажам прошлых месяцев, ₽
@@ -74,6 +75,7 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
  </section>`;
  const form=root.querySelector('form'),month=form.elements.month;
  const status=root.querySelector('[data-npd-status]'),documents=root.querySelector('[data-npd-documents]');
+ const buyouts=root.querySelector('[data-npd-buyouts]');
  const inputs=[...root.querySelectorAll('[data-npd-input]')],result=root.querySelector('[data-npd-result]');
  const fileInput=root.querySelector('[data-npd-ozon-file]');
  let selected=month.value,draft=monthDraft();
@@ -83,7 +85,7 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
   return drafts[selected]={};
  }
  function state(){
-  if(!reports.has(selected))reports.set(selected,{});
+  if(!reports.has(selected))reports.set(selected,{buyoutTotals:new Map(),chosenBuyouts:new Set()});
   return reports.get(selected);
  }
  function persist(){
@@ -116,6 +118,17 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
     <ul>${current.wbDocuments.map((item,index)=>`<li><span>${esc(item.category||'Документ WB')} · ${esc(item.creationTime?.slice(0,10)??'')}</span>
      <button type="button" data-npd-wb-document="${index}" ${pending?'disabled':''}>Скачать</button></li>`).join('')}</ul>`:''}
    ${current.ozonDocument?`<a href="${esc(current.ozonDocument.url)}" target="_blank" rel="noopener noreferrer">Скачать отчёт Ozon № ${esc(current.ozonDocument.number)} ↗</a>`:''}`;
+  const notices=current.wbDocuments?.filter(isWbBuyoutNotice)??[];
+  buyouts.innerHTML=notices.length?`<p>Отметьте уведомления, оплаченные в этом месяце.</p>
+   <ul>${notices.map(item=>{
+    const id=item.serviceName,amount=current.buyoutTotals.get(id);
+    const number=id.match(/\d+$/u)?.[0],date=dateLabel(item.creationTime.slice(0,10));
+    const title=(number?`№ ${number} · `:'Уведомление · ')+date;
+    if(amount===undefined)return `<li>${esc(title)} · ${pending?'Загружаем…':'Сверьте сумму в документе'}</li>`;
+    return `<li><label class="npd-buyout-choice"><input type="checkbox" data-npd-notice="${esc(id)}"
+     ${current.chosenBuyouts.has(id)?'checked':''} ${pending?'disabled':''}>
+     <span>${esc(title)}<strong>${money(amount)}</strong></span></label></li>`;
+   }).join('')}</ul><button type="button" data-npd-apply-buyouts ${pending||!current.chosenBuyouts.size?'disabled':''}>Подставить сумму выбранных</button>`:'';
   drawResult();
  }
  function drawResult(){
@@ -203,7 +216,29 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
      const list=await loadWbNpdDocuments(period,call,dayKey(now()));
      signal.throwIfAborted();
      current.wbDocuments=list;
+     const notices=list.filter(isWbBuyoutNotice);
+     const ids=new Set(notices.map(item=>item.serviceName));
+     for(const id of current.chosenBuyouts)if(!ids.has(id))current.chosenBuyouts.delete(id);
      current.docsMessage=list.length?'WB · Документы доступны для скачивания.':'WB · Документы за даты выгрузки не найдены.';
+     if(!notices.length)return;
+     draw();
+     let loaded=0;
+     for(const item of notices){
+      try{
+       if(!current.buyoutTotals.has(item.serviceName)){
+        const document=await downloadWbNpdDocument(item,call);
+        const amount=await readWbBuyoutNotice(document,readWorkbook);
+        signal.throwIfAborted();
+        current.buyoutTotals.set(item.serviceName,amount);
+       }
+       loaded++;
+      }catch(error){
+       signal.throwIfAborted();
+       if(error.status===429)break;
+      }
+     }
+     current.docsMessage=loaded===notices.length?'WB · Суммы из уведомлений загружены в карточку «Wildberries · выкуп».':
+      `WB · Прочитано уведомлений о выкупе ${loaded} из ${notices.length}. Остальные можно сверить в «Документах и импорте».`;
     }),
     load('ozonMessage',async()=>{
      const report=await loadOzonNpdDocument(period,call,{signal});
@@ -252,15 +287,25 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
   const record=state().wbDocuments?.[button.dataset.npdWbDocument];
   if(!record)return;
   return run(async(current,call,signal)=>{
-   const extension=record.extensions.find(value=>value==='zip')??record.extensions[0];
-   if(typeof extension!=='string')throw Error('У документа WB нет доступного формата.');
-   const {data}=await call('wb','npdDocument',{serviceName:record.serviceName,extension});
+   const document=await downloadWbNpdDocument(record,call);
    signal.throwIfAborted();
-   if(typeof data?.document!=='string'||!data.document)throw Error('WB не вернул файл документа.');
-   const bytes=Uint8Array.from(atob(data.document),letter=>letter.charCodeAt(0));
-   download(new Blob([bytes]),data.fileName||'Документ WB.'+extension);
+   download(new Blob([document.bytes]),document.name);
    current.actionMessage='Документ WB скачан.';
   });
+ };
+ buyouts.onchange=event=>{
+  const id=event.target.dataset.npdNotice,current=state();
+  if(pending||!current.buyoutTotals.has(id))return;
+  if(event.target.checked)current.chosenBuyouts.add(id);
+  else current.chosenBuyouts.delete(id);
+  buyouts.querySelector('[data-npd-apply-buyouts]').disabled=!current.chosenBuyouts.size;
+ };
+ buyouts.onclick=event=>{
+  if(!event.target.matches('[data-npd-apply-buyouts]')||pending)return;
+  const {chosenBuyouts,buyoutTotals}=state();
+  if(!chosenBuyouts.size)return;
+  setAmount('wbBuyouts',[...chosenBuyouts].reduce((sum,id)=>sum+buyoutTotals.get(id),0));
+  drawResult();
  };
  month.onchange=()=>{
   try{selectedPeriod();}catch{drawResult();return;}

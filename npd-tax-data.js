@@ -85,8 +85,20 @@ export async function loadWbNpdDocuments(period,call,today) {
   if(page.length<docLimit)break;
   if(documents.size===previous)throw Error('WB повторил страницу документов.');
  }
- return [...documents.values()].filter(item=>item.name==='redeem-notification'||
-  /уведомлен.*выкуп|отч[её]т.*реализац/iu.test(item.category??''));
+ return [...documents.values()].filter(item=>isWbBuyoutNotice(item)||/отч[её]т.*реализац/iu.test(item.category??''));
+}
+
+export function isWbBuyoutNotice(item) {
+ return item.name==='redeem-notification'||/^уведомление\s+о\s+выкупе(?=$|[\s:№])/iu.test(item.category??'');
+}
+
+export async function downloadWbNpdDocument(record,call) {
+ const extension=record.extensions.find(value=>value==='zip')??record.extensions[0];
+ if(typeof extension!=='string')throw Error('У документа WB нет доступного формата.');
+ const {data}=await call('wb','npdDocument',{serviceName:record.serviceName,extension});
+ if(typeof data?.document!=='string'||!data.document)throw Error('WB не вернул файл документа.');
+ return {bytes:Uint8Array.from(atob(data.document),letter=>letter.charCodeAt(0)),
+  extension,name:data.fileName||'Документ WB.'+extension};
 }
 
 function documentUrl(file) {
@@ -131,6 +143,40 @@ export async function loadOzonNpdDocument(period,call,{signal,wait=pause}={}) {
 
 function workbookCell(value) {
  return String(value??'').toLocaleLowerCase('ru').replace(/ё/g,'е').replace(/\s+/g,' ').trim();
+}
+
+export function parseWbBuyoutSheet(rows) {
+ const totals=[];
+ let amountColumn=-1;
+ for(const row of rows){
+  const cells=row.map(workbookCell);
+  const column=cells.findIndex(text=>/^(?:сумма выкупа|стоимость товара с ндс)(?:$|\s*,?\s*(?:руб|₽))/u.test(text));
+  if(column>=0)amountColumn=column;
+  if(amountColumn>=0&&cells.slice(0,amountColumn).some(text=>/^итого\s*:?$/u.test(text))){
+   const amount=npdCents(row[amountColumn]);
+   if(amount!==null&&amount>=0)totals.push(amount);
+  }
+ }
+ if(totals.length!==1)throw Error('Не удалось однозначно прочитать «Итого» в столбце суммы выкупа.');
+ return totals[0];
+}
+
+export async function readWbBuyoutNotice({bytes,extension},readWorkbook) {
+ const maxSize=30*1024*1024;
+ if(bytes.length>maxSize)throw Error('Файл уведомления WB больше 30 МБ.');
+ if(extension==='xlsx')return parseWbBuyoutSheet(await readWorkbook(new Blob([bytes])));
+ if(extension!=='zip')throw Error('Для уведомления WB нужен XLSX или ZIP с XLSX.');
+ const {unzipSync}=await import('./ozon-report-zip.js?v=0.2.422');
+ let size=0;
+ const files=unzipSync(bytes,{filter:file=>{
+  if(!/\.xlsx$/iu.test(file.name))return false;
+  size+=file.originalSize;
+  if(size>maxSize)throw Error('Распакованный файл уведомления WB больше 30 МБ.');
+  return true;
+ }});
+ const workbooks=Object.values(files);
+ if(workbooks.length!==1)throw Error('В архиве уведомления WB должен быть один XLSX.');
+ return parseWbBuyoutSheet(await readWorkbook(new Blob(workbooks)));
 }
 
 function workbookAmount(value) {

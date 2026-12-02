@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {zipSync,strToU8} from 'fflate';
 import {JSDOM} from 'jsdom';
 import {marketRequest} from '../marketplace-api.js';
 import {mountNpdTaxes} from '../npd-tax.js';
 import {loadOzonNpdDocument,loadWbNpdDocuments,loadWbNpdSales,npdAmounts,npdCents,npdMonth,
- parseOzonNpdSheet,previousNpdMonth} from '../npd-tax-data.js';
+ parseOzonNpdSheet,parseWbBuyoutSheet,previousNpdMonth,readWbBuyoutNotice} from '../npd-tax-data.js';
 
 const november=npdMonth('2026-11');
 const now=()=>new Date('2026-12-02T10:00:00Z');
@@ -17,6 +18,11 @@ const workbook=[
  [6035112693,1200,-52.05],[6035112693,'460,20',-100],
  ['Итого',1660.20,-152.05]
 ];
+const buyoutWorkbook=[['Уведомление о выкупе № 1001 от 30.11.2026'],
+ ['№ п/п','Артикул','Наименование','Количество','Сумма выкупа, руб. (вкл. НДС)','Сумма НДС, руб.'],
+ [1,'test','Товар',1,'127,68','—'],['Итого:',null,null,1,'127,68','—']];
+const signedBuyout=zipSync({'Уведомление о выкупе.xlsx':strToU8('sheet'),
+ 'Уведомление о выкупе.xlsx.sig':strToU8('signature'),'mchd.zip':strToU8('other')});
 
 test('NPD uses Moscow month boundaries, kopecks, and preserves taxes on already registered income',()=>{
  assert.equal(previousNpdMonth(new Date('2026-11-30T21:00:00Z')),'2026-11');
@@ -67,6 +73,50 @@ test('WB documents include realization and buyouts by issue date and omit unrela
    return new Response(JSON.stringify({data:{documents:docs}}));
   }),'2026-12-12');
  assert.deepEqual(result,docs.slice(0,2));
+});
+
+test('WB reads the buyout total from the signed ZIP and ignores quantity and VAT columns',async()=>{
+ assert.equal(parseWbBuyoutSheet(buyoutWorkbook),12768);
+ assert.equal(await readWbBuyoutNotice({bytes:signedBuyout,extension:'zip'},async file=>{
+  assert.equal(await file.text(),'sheet');
+  return buyoutWorkbook;
+ }),12768);
+ assert.throws(()=>parseWbBuyoutSheet([...buyoutWorkbook,['Итого',null,null,1,'13,20','—']]),/однозначно/);
+ assert.throws(()=>parseWbBuyoutSheet([['Количество','Сумма НДС, руб.'],['Итого',127.68]]),/однозначно/);
+});
+
+test('WB buyout notices are shown separately and only selected payments replace the saved monthly amount',async()=>{
+ const dom=new JSDOM('<div id="root"></div>',{url:'https://example.test/'});
+ const root=dom.window.document.getElementById('root');
+ const notices=['redeem-notification-1001','redeem-notification-1002'].map(serviceName=>({serviceName,
+  name:'redeem-notification',category:'Уведомление о выкупе',creationTime:'2026-11-30',extensions:['zip']}));
+ const requests=[];
+ const dispose=mountNpdTaxes({root,databaseId:'test-buyouts',getCredentials:()=>({}),now,readWorkbook:async()=>buyoutWorkbook,
+  request:async(_market,operation,_credentials,body)=>{
+   if(operation==='npdDocument'){
+    requests.push(body.serviceName);
+    return {data:{document:Buffer.from(signedBuyout).toString('base64'),fileName:'buyout.zip'}};
+   }
+   return {npdSalesReports:[row(4)],npdDocuments:{data:{documents:notices}},npdRealizationList:{reports:[]}}[operation];
+  }});
+ try{
+  const field=root.querySelector('[data-npd-input="wbBuyouts.amount"]');
+  field.value='99,01';field.oninput();
+  const submit=()=>root.querySelector('form').onsubmit({preventDefault(){}});
+  await submit();
+  assert.deepEqual(requests,notices.map(notice=>notice.serviceName));
+  assert.match(root.querySelector('[data-npd-buyouts]').textContent,/127,68/);
+  assert.equal(field.value,'99,01');
+  const first=root.querySelector('[data-npd-notice]'),apply=root.querySelector('[data-npd-apply-buyouts]');
+  assert.equal(apply.disabled,true);
+  first.click();
+  apply.click();
+  assert.equal(field.value,'127,68');
+  assert.match(root.querySelector('[data-npd-result] tbody tr:nth-child(2)').textContent,/127,68/);
+  await submit();
+  assert.equal(requests.length,2);
+  assert.equal(field.value,'127,68');
+ }finally{dispose();dom.window.close();}
 });
 
 test('Ozon fetches the exact closing report, polls its status, and validates its download URL',async()=>{
