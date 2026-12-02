@@ -38,17 +38,15 @@ function reportDay(value) {
  return typeof value==='string'?value.slice(0,10):'';
 }
 
-export async function loadWbNpdSales(period,call,frequency='daily') {
- const weekly=frequency==='weekly';
- const start=weekly?new Date(Date.parse(period.from)-7*86400000).toISOString().slice(0,10):period.from;
+export async function loadWbNpdSales(period,call) {
  const reports=new Map();
  for(let offset=0;;offset+=wbLimit){
-  const page=await call('wb','npdSalesReports',{dateFrom:start,dateTo:period.to,period:frequency,limit:wbLimit,offset});
+  const page=await call('wb','npdSalesReports',{dateFrom:period.from,dateTo:period.to,period:'daily',limit:wbLimit,offset});
   if(!Array.isArray(page))throw Error('WB вернул неизвестный формат списка отчётов.');
   const before=reports.size;
   for(const item of page){
    const from=reportDay(item.dateFrom),to=reportDay(item.dateTo);
-   if(!validDay(from)||!validDay(to)||from>to||(!weekly&&(from!==to||from<period.from||to>period.to))){
+   if(!validDay(from)||!validDay(to)||from!==to||from<period.from||to>period.to){
     throw Error('WB вернул отчёт за другой период. Сверьте даты в кабинете.');
    }
    if(!['1','2'].includes(String(item.reportType)))throw Error('WB вернул неизвестный тип отчёта. Сверьте его в кабинете.');
@@ -67,31 +65,6 @@ export async function loadWbNpdSales(period,call,frequency='daily') {
  }
  const primary=[...reports.values()].filter(item=>item.type===1);
  return {amount:primary.length?primary.reduce((total,item)=>total+item.amount,0):null,reports:[...reports.values()]};
-}
-
-export function reconcileWbNpdSales(daily,weekly,documents) {
- const reports=weekly.filter(report=>report.type===1);
- const byNumber=new Map(reports.map(report=>[report.id,{...report,counted:null}]));
- const remaining=[];
- for(const day of daily.filter(report=>report.type===1)){
-  const covering=reports.filter(report=>report.from<=day.from&&day.to<=report.to);
-  if(covering.length!==1){remaining.push(day);continue;}
-  const report=byNumber.get(covering[0].id);
-  report.counted=(report.counted??0)+day.amount;
- }
- const matches=new Map();
- const candidates=new Map();
- for(const item of documents){
-  if(isWbBuyoutNotice(item))continue;
-  const number=String(item.serviceName).match(/(?:^|[-_])(\d+)$/u)?.[1];
-  if(byNumber.has(number)){
-   if(!candidates.has(number))candidates.set(number,[]);
-   candidates.get(number).push(item.serviceName);
-  }
- }
- for(const [number,ids] of candidates)if(ids.length===1)matches.set(ids[0],byNumber.get(number));
- const matchedNumbers=new Set([...matches.values()].map(report=>report.id));
- return {matches,unmatched:[...byNumber.values()].filter(report=>!matchedNumbers.has(report.id)),remaining};
 }
 
 export async function loadWbNpdDocuments(period,call,today) {
@@ -144,24 +117,39 @@ function pause(ms,signal) {
  });
 }
 
-export async function loadWbNpdWeeklySales(period,call,{signal,wait=pause}={}) {
- try{return (await loadWbNpdSales(period,call,'weekly')).reports;}
- catch(error){
-  if(error.status!==429)throw error;
-  await wait(error.retryAfterMs??60000,signal);
-  return (await loadWbNpdSales(period,call,'weekly')).reports;
- }
-}
-
 export async function loadOzonNpdDocument(period,call,{signal,wait=pause}={}) {
- const {reports}=await call('ozon','npdRealizationList',period);
- if(!Array.isArray(reports))throw Error('Ozon вернул неизвестный формат списка отчётов.');
- const matching=new Set(reports.filter(report=>reportDay(report.from)===period.from&&reportDay(report.to)===period.to)
-  .map(report=>report.number).filter(number=>typeof number==='string'&&number.trim()));
- if(matching.size!==1)throw Error(matching.size?
-  'За месяц найдено несколько отчётов. Выберите закрывающий XLSX в кабинете Ozon и импортируйте его.':
-  'Закрывающий отчёт Ozon за весь месяц пока не найден.');
- const [number]=matching;
+ const nextDay=new Date(Date.parse(period.to)+86400000).toISOString().slice(0,10);
+ const reports=new Map();
+ let returned=0;
+ const readList=async range=>{
+  const response=await call('ozon','npdRealizationList',range);
+  if(!Array.isArray(response?.reports))throw Error('Ozon вернул неизвестный формат списка отчётов.');
+  returned+=response.reports.length;
+  for(const entry of response.reports){
+   const number=typeof entry?.number==='string'?entry.number.trim():Number.isSafeInteger(entry?.number)?String(entry.number):'';
+   const from=ozonReportDay(entry?.from),to=ozonReportDay(entry?.to);
+   if(number&&from&&to&&from<=to)reports.set(number,{number,from,to});
+  }
+ };
+ const exact=()=>[...reports.values()].filter(report=>report.from===period.from&&report.to===period.to);
+ const monthEnd=()=>[...reports.values()].filter(report=>report.from>=period.from&&report.from<=period.to&&
+  (report.to===period.to||report.to===nextDay));
+ await readList(period);
+ if(!exact().length&&!monthEnd().some(report=>report.from===period.from)){
+  // The list accepts at most 31 dates, including both boundaries.
+  const start=new Date(Date.parse(nextDay)-30*86400000).toISOString().slice(0,10);
+  try{await readList({from:start>period.from?start:period.from,to:nextDay});}
+  catch(error){if(signal?.aborted||!monthEnd().length)throw error;}
+ }
+ const fullMonth=exact();
+ const candidates=fullMonth.length?fullMonth:monthEnd();
+ if(candidates.length!==1){
+  const reason=candidates.length?'В Seller API найдено несколько подходящих номеров за месяц.':returned?
+   'Seller API вернул список, но в нём нет подходящего отчёта за выбранный месяц.':
+   'Seller API не вернул номера отчётов за эти даты.';
+  throw Error(`Ozon · ${reason} Закрывающий XLSX из кабинета можно импортировать в «Документах и импорте».`);
+ }
+ const [{number}]=candidates;
  const {code}=await call('ozon','npdRealizationCreate',{number});
  if(typeof code!=='string'||!code)throw Error('Ozon ещё не сформировал закрывающий отчёт.');
  for(let attempt=0;attempt<24;attempt++){
@@ -170,11 +158,22 @@ export async function loadOzonNpdDocument(period,call,{signal,wait=pause}={}) {
   if(result?.status==='success'){
    const url=documentUrl(result.file);
    if(!url)throw Error('Ozon не вернул ссылку на отчёт.');
-   return {number,url};
+   return fullMonth.length?{number,url}:{number,url,verifyPeriod:true};
   }
   if(!['processing','waiting'].includes(result?.status))throw Error('Ozon не смог подготовить отчёт. Попробуйте импортировать XLSX из кабинета.');
  }
  throw Error('Ozon ещё подготавливает отчёт. Повторите загрузку позже.');
+}
+
+function ozonReportDay(value) {
+ if(typeof value!=='string')return null;
+ const date=reportDay(value);
+ if(!validDay(date))return null;
+ if(/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/iu.test(value)){
+  const timestamp=new Date(value);
+  return Number.isFinite(timestamp.getTime())?dayKey(timestamp):null;
+ }
+ return date;
 }
 
 function workbookCell(value) {
@@ -226,15 +225,27 @@ function reportDate(date) {
  return date.includes('.')?date.split('.').reverse().join('-'):date;
 }
 
+const monthNames=[/январ[ья]/u,/феврал[ья]/u,/март[а]?/u,/апрел[ья]/u,/ма[йя]/u,/июн[ья]/u,/июл[ья]/u,
+ /август[а]?/u,/сентябр[ья]/u,/октябр[ья]/u,/ноябр[ья]/u,/декабр[ья]/u];
+
+function ozonWorkbookPeriod(rows) {
+ const text=rows.flat().filter(value=>typeof value==='string').join(' ');
+ const dates=text.match(/(?:с\s+)?(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})\s*(?:по|[–—])\s*(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})/iu);
+ if(dates)return {from:reportDate(dates[1]),to:reportDate(dates[2])};
+ const month=workbookCell(text).match(/реализац[а-я]+\s+(?:товар[а-я]*\s+)?за\s+([а-я]+)\s+(\d{4})/u);
+ if(!month)return null;
+ const index=monthNames.findIndex(name=>name.test(month[1]));
+ return index<0?null:npdMonth(`${month[2]}-${String(index+1).padStart(2,'0')}`);
+}
+
 export function parseOzonNpdSheet(rows,period,{periodVerified=false}={}) {
  const header=rows.findIndex(row=>{
   const cells=row.map(workbookCell);
   return cells.some(text=>/^реализовано на сумму/.test(text))&&cells.some(text=>/^возвращено на сумму/.test(text));
  });
  if(header<0)throw Error('В XLSX нет колонок «Реализовано на сумму» и «Возвращено на сумму». Нужен закрывающий отчёт о реализации Ozon.');
- const dates=rows.slice(0,header).flat().filter(value=>typeof value==='string').join(' ')
-  .match(/с\s+(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})\s+по\s+(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})/iu);
- if(dates&&(reportDate(dates[1])!==period.from||reportDate(dates[2])!==period.to)){
+ const dates=ozonWorkbookPeriod(rows.slice(0,header));
+ if(dates&&(dates.from!==period.from||dates.to!==period.to)){
   throw Error('Даты в XLSX не совпадают с выбранным месяцем.');
  }
  if(!dates&&!periodVerified)throw Error('В XLSX не удалось подтвердить даты. Сверьте период и введите суммы из отчёта вручную.');

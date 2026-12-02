@@ -2,8 +2,7 @@ import {marketRequest, redact} from './marketplace-api.js?v=0.2.448';
 import {dayKey} from './ozon-analytics.js?v=0.2.392';
 import {safeFilename} from './attachments.js?v=0.2.392';
 import {downloadWbNpdDocument, isWbBuyoutNotice, loadOzonNpdDocument, loadWbNpdDocuments, loadWbNpdSales,
- loadWbNpdWeeklySales, npdAmounts, npdCents, npdMonth, parseOzonNpdSheet, previousNpdMonth, readWbBuyoutNotice,
- reconcileWbNpdSales} from './npd-tax-data.js?v=0.2.450';
+ npdAmounts, npdCents, npdMonth, parseOzonNpdSheet, previousNpdMonth, readWbBuyoutNotice} from './npd-tax-data.js?v=0.2.451';
 
 const kinds=[
  {id:'wbSales',label:'Wildberries · продажи',rate:4,basis:'«Всего стоимость реализованного товара» в основном отчёте.',
@@ -31,7 +30,7 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
   if(saved&&typeof saved==='object'&&!Array.isArray(saved))drafts=saved;
  }catch{}
  const reports=new Map();
- let pending,weeklyRequest,disposed=false;
+ let pending,disposed=false;
  root.innerHTML=`<section class="panel npd-panel">
   <div class="analytics-heading"><div><h1>Налоги</h1><p>ИП на НПД · Wildberries и Ozon</p></div>
    <button type="button" data-npd-api>API и доступы</button></div>
@@ -108,39 +107,21 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
    input.value=draft[id]?.[field]??'';
   }
  }
- function drawDocuments(current){
-  const {matches,unmatched,remaining}=reconcileWbNpdSales(current.wbReports??[],current.wbWeeklyReports??[],current.wbDocuments??[]);
-  const {from,to}=npdMonth(selected);
-  const amounts=report=>{
-   if(!report)return current.wbWeeklyPending?'Сверяем сумму…':'Сумма по этому файлу недоступна';
-   if(report.to<from||report.from>to)return `По отчёту ${money(report.amount)} · за пределами месяца`;
-   if(report.counted===null)return `По отчёту ${money(report.amount)}`;
-   const counted=`В расчёте ${money(report.counted)}`;
-   return report.counted===report.amount?counted:`${counted} · по отчёту ${money(report.amount)}`;
-  };
-  const periodLabel=report=>report.from===report.to?dateLabel(report.from):`${dateLabel(report.from)} — ${dateLabel(report.to)}`;
-  documents.innerHTML=`${current.wbReports?.length?`<p>WB · Финансовые отчёты за месяц</p>
-   <button type="button" data-npd-wb-json ${pending?'disabled':''}>Скачать данные отчётов WB</button>`:''}
-   ${current.wbDocuments?.length?`<p>Документы WB по дате формирования. Сумма «В расчёте» учитывает дни выбранного месяца.</p>
-    <ul>${current.wbDocuments.map((item,index)=>{
-     const report=matches.get(item.serviceName),label=esc(item.category||'Документ WB');
-     const date=esc(item.creationTime.slice(0,10));
-     return `<li><span>${label} · ${date}${report?` · № ${report.id}`:''}</span>
-      <button type="button" data-npd-wb-document="${index}" ${pending?'disabled':''}>Скачать</button>
-      ${isWbBuyoutNotice(item)?'':`<strong class="npd-document-amount">${amounts(report)}</strong>`}</li>`;
-    }).join('')}</ul>`:''}
-   ${unmatched.length||remaining.length?`<details data-npd-wb-breakdown ${documents.querySelector('[data-npd-wb-breakdown]')?.open?'open':''}>
-    <summary>Суммы WB без привязки к файлам</summary><ul>
-    ${unmatched.map(report=>`<li>Отчёт № ${report.id} · ${periodLabel(report)} · <strong>${amounts(report)}</strong></li>`).join('')}
-    ${remaining.map(report=>`<li>${periodLabel(report)} · <strong>В расчёте ${money(report.amount)}</strong></li>`).join('')}</ul></details>`:''}
-   ${current.ozonDocument?`<a href="${esc(current.ozonDocument.url)}" target="_blank" rel="noopener noreferrer">Скачать отчёт Ozon № ${esc(current.ozonDocument.number)} ↗</a>`:''}`;
- }
  function draw(){
   const current=state();
   for(const element of [month,form.querySelector('button'),fileInput,...inputs])element.disabled=!!pending;
   status.innerHTML=[current.wbMessage,current.docsMessage,current.ozonMessage,current.actionMessage]
    .filter(Boolean).map(message=>`<p>${esc(message)}</p>`).join('');
-  drawDocuments(current);
+  const wbSales=(current.wbReports??[]).filter(report=>report.type===1).sort((a,b)=>b.from.localeCompare(a.from));
+  documents.innerHTML=`${wbSales.length?`<details data-npd-wb-sales ${documents.querySelector('[data-npd-wb-sales]')?.open?'open':''}>
+   <summary>Суммы реализации из API WB</summary><ul>
+   ${wbSales.map(report=>`<li><span>${dateLabel(report.from)} · № ${report.id}</span>
+    <strong class="npd-document-amount">${money(report.amount)}</strong></li>`).join('')}</ul>
+   <button type="button" data-npd-wb-json ${pending?'disabled':''}>Скачать данные отчётов WB</button></details>`:''}
+   ${current.wbDocuments?.length?`<p>Документы WB по дате формирования. Период указан внутри файла.</p>
+    <ul>${current.wbDocuments.map((item,index)=>`<li><span>${esc(item.category||'Документ WB')} · ${esc(item.creationTime?.slice(0,10)??'')}</span>
+     <button type="button" data-npd-wb-document="${index}" ${pending?'disabled':''}>Скачать</button></li>`).join('')}</ul>`:''}
+   ${current.ozonDocument?`<a href="${esc(current.ozonDocument.url)}" target="_blank" rel="noopener noreferrer">Скачать отчёт Ozon № ${esc(current.ozonDocument.number)} ↗</a>`:''}`;
   const notices=current.wbDocuments?.filter(isWbBuyoutNotice)??[];
   buyouts.innerHTML=notices.length?`<p>Отметьте уведомления, оплаченные в этом месяце.</p>
    <ul>${notices.map(item=>{
@@ -185,40 +166,18 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
    <p>Для выкупа WB сверяйте реквизиты с уведомлением. Если оплат несколько, укажите каждую по её дате.</p>
    <a class="file-button" href="https://lknpd.nalog.ru/" target="_blank" rel="noopener noreferrer">Открыть «Мой налог» ↗</a>`;
  }
- function makeCall(signal,credentials){
-  return (market,operation,body)=>{
-   signal.throwIfAborted();
-   return request(market,operation,credentials,body,(url,options)=>fetcher(url,{
-    ...options,signal:AbortSignal.any([signal,options?.signal].filter(Boolean))
-   }));
-  };
- }
- async function loadWeekly(period,current){
-  const controller=new AbortController(),{signal}=controller;
-  weeklyRequest=controller;
-  current.wbWeeklyPending=true;
-  drawDocuments(current);
-  try{
-   const weekly=await loadWbNpdWeeklySales(period,makeCall(signal,getCredentials()),{signal});
-   signal.throwIfAborted();
-   current.wbWeeklyReports=weekly;
-  }catch{
-   // Daily amounts and the downloadable originals are available independently.
-  }finally{
-   if(weeklyRequest===controller){
-    weeklyRequest=null;
-    current.wbWeeklyPending=false;
-    if(!disposed&&state()===current)drawDocuments(current);
-   }
-  }
- }
  async function run(task){
   if(disposed||pending)return;
   const controller=new AbortController();
   pending=controller;
   const {signal}=controller,credentials=getCredentials();
   const current=state();
-  const call=makeCall(signal,credentials);
+  const call=(market,operation,body)=>{
+   signal.throwIfAborted();
+   return request(market,operation,credentials,body,(url,options)=>fetcher(url,{
+    ...options,signal:AbortSignal.any([signal,options?.signal].filter(Boolean))
+   }));
+  };
   current.actionMessage='';
   draw();
   try{await task(current,call,signal);}
@@ -237,7 +196,6 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
   event.preventDefault();
   if(!form.reportValidity())return;
   return run(async(current,call,signal)=>{
-   weeklyRequest?.abort();
    const period=selectedPeriod();
    const load=async(key,task)=>{
     try{await task();}
@@ -287,6 +245,10 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
       `WB · Прочитано уведомлений о выкупе ${loaded} из ${notices.length}. Остальные можно сверить в «Документах и импорте».`;
     }),
     load('ozonMessage',async()=>{
+     if(period.to>dayKey(now())){
+      current.ozonMessage='Ozon · Закрывающий отчёт можно загрузить после окончания месяца.';
+      return;
+     }
      const report=await loadOzonNpdDocument(period,call,{signal});
      signal.throwIfAborted();
      current.ozonDocument=report;
@@ -300,12 +262,11 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
       signal.throwIfAborted();
       throw Error('Ozon сформировал отчёт. Скачайте его в «Документах» и импортируйте XLSX, чтобы получить суммы.');
      }
-     const data=await readOzon(file,period,true);
+     const data=await readOzon(file,period,!report.verifyPeriod);
      signal.throwIfAborted();
      applyOzon(current,data);
     })
    ]);
-   if(!signal.aborted&&current.wbDocuments?.some(item=>!isWbBuyoutNotice(item)))void loadWeekly(period,current);
   });
  };
  fileInput.onchange=()=>{
@@ -356,7 +317,6 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
  };
  month.onchange=()=>{
   try{selectedPeriod();}catch{drawResult();return;}
-  weeklyRequest?.abort();
   selected=month.value;
   draft=monthDraft();
   syncInputs();
@@ -371,5 +331,5 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
  root.querySelector('[data-npd-api]').onclick=onOpenApi;
  syncInputs();
  draw();
- return ()=>{disposed=true;pending?.abort();weeklyRequest?.abort();};
+ return ()=>{disposed=true;pending?.abort();};
 }
