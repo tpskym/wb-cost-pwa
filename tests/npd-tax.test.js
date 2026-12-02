@@ -234,6 +234,7 @@ test('Ozon supports two header rows, counts all SKU rows once, and rejects a dif
  assert.throws(()=>parseOzonNpdSheet(workbook.slice(1),november),/подтвердить даты/);
  assert.equal(parseOzonNpdSheet(workbook.slice(1),november,{periodVerified:true}).amount,150815);
  assert.equal(parseOzonNpdSheet([['Отчёт о реализации товара за ноябрь 2026 г.'],...workbook.slice(1)],november).amount,150815);
+ assert.equal(parseOzonNpdSheet([['Реализация товаров с 1.9.2026 по 30.9.2026'],...workbook.slice(1)],npdMonth('2026-09')).amount,150815);
 });
 
 test('WB shows daily API amounts and Ozon imports a closed XLSX with an unpadded report date',async()=>{

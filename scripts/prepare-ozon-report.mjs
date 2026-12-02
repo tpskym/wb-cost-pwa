@@ -11,7 +11,7 @@ await build({
 });
 const workbookLicense=await readFile(new URL('../node_modules/read-excel-file/LICENSE',import.meta.url),'utf8');
 await build({
- absWorkingDir:project,stdin:{contents:"export {default as readSheet} from 'read-excel-file';",resolveDir:project},
+ absWorkingDir:project,entryPoints:['scripts/ozon-workbook-entry.mjs'],
  outfile:'ozon-workbook-runtime.js',bundle:true,format:'esm',minify:true,target:'es2022',legalComments:'eof',
  banner:{js:'/*! read-excel-file\n'+workbookLicense.trim()+'\n*/\n/*! fflate\n'+license.trim()+'\n*/'}
 });

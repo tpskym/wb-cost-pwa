@@ -244,7 +244,7 @@ function workbookAmount(value) {
 }
 
 function reportDate(date) {
- return date.includes('.')?date.split('.').reverse().join('-'):date;
+ return ozonReportDay(date.includes('.')?date.split('.').reverse().join('-'):date);
 }
 
 const monthNames=[/январ[ья]/u,/феврал[ья]/u,/март[а]?/u,/апрел[ья]/u,/ма[йя]/u,/июн[ья]/u,/июл[ья]/u,
@@ -252,7 +252,7 @@ const monthNames=[/январ[ья]/u,/феврал[ья]/u,/март[а]?/u,/а
 
 function ozonWorkbookPeriod(rows) {
  const text=rows.flat().filter(value=>typeof value==='string').join(' ');
- const dates=text.match(/(?:с\s+)?(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})\s*(?:по|[–—])\s*(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})/iu);
+ const dates=text.match(/(?:с\s+)?(\d{1,2}\.\d{1,2}\.\d{4}|\d{4}-\d{1,2}-\d{1,2})\s*(?:по|[–—])\s*(\d{1,2}\.\d{1,2}\.\d{4}|\d{4}-\d{1,2}-\d{1,2})/iu);
  if(dates)return {from:reportDate(dates[1]),to:reportDate(dates[2])};
  const month=workbookCell(text).match(/реализац[а-я]+\s+(?:товар[а-я]*\s+)?за\s+([а-я]+)\s+(\d{4})/u);
  if(!month)return null;

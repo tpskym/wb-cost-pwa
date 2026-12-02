@@ -3,7 +3,7 @@ import {dayKey} from './ozon-analytics.js?v=0.2.392';
 import {safeFilename} from './attachments.js?v=0.2.392';
 import {downloadWbNpdDocument, isWbBuyoutNotice, loadOzonNpdDocument, loadWbNpdDocuments, loadWbNpdSales,
  npdAmounts, npdCents, npdMonth, parseOzonNpdSheet, previousNpdMonth, readWbBuyoutNotice,
- selectOzonNpdReport} from './npd-tax-data.js?v=0.2.453';
+ selectOzonNpdReport} from './npd-tax-data.js?v=0.2.454';
 
 const kinds=[
  {id:'wbSales',label:'Wildberries · продажи',rate:4,basis:'«Всего стоимость реализованного товара» в основном отчёте.',
@@ -19,7 +19,10 @@ const inputAmount=cents=>cents===null?'':(cents/100).toFixed(2).replace('.',',')
 const dateLabel=date=>date.split('-').reverse().join('.');
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const maxWorkbookSize=30*1024*1024;
-const parseWorkbook=async file=>(await import('./ozon-workbook-runtime.js?v=0.2.448')).readSheet(file);
+const parseWorkbook=async(file,market)=>{
+ const {readSheet,readOzonSheet}=await import('./ozon-workbook-runtime.js?v=0.2.454');
+ return (market==='ozon'?readOzonSheet:readSheet)(file);
+};
 
 export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=marketRequest,fetcher=fetch,
  readWorkbook=parseWorkbook,now=()=>new Date()}){
@@ -213,7 +216,7 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
  }
  async function readOzon(file,period,verified){
   if(file.size>maxWorkbookSize)throw Error('XLSX больше 30 МБ. Сверьте итоговую сумму по файлу и введите её вручную.');
-  return parseOzonNpdSheet(await readWorkbook(file),period,{periodVerified:verified});
+  return parseOzonNpdSheet(await readWorkbook(file,'ozon'),period,{periodVerified:verified});
  }
  ozonTestButton.onclick=()=>{
   if(!form.reportValidity())return;
