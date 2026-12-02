@@ -1044,6 +1044,20 @@ main[data-workspace="taxes"] :is(.cost-only,.cards-only,.product-files,.mobile-p
 .npd-estimate>strong{font-size:clamp(24px,4vw,36px);font-variant-numeric:tabular-nums}
 .npd-result .finance-table{max-width:100%;border:1px solid #dfe5d8;border-radius:10px}
 .npd-result .finance-table small{margin-top:4px}
+.npd-receipt-open{margin-top:8px;white-space:nowrap}
+.npd-receipt{width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:clamp(16px,4vw,24px)}
+.npd-receipt .modal-head{align-items:center;gap:12px}
+.npd-receipt .modal-head h2{margin:0;font-size:20px}
+.npd-receipt .modal-head button{min-width:44px}
+.npd-receipt-period{margin:6px 0 16px;color:#687660}
+.npd-receipt-fields{margin:0}
+.npd-receipt-fields>div{padding:10px 0;border-top:1px solid #dfe5d8}
+.npd-receipt-fields dt{margin-bottom:4px;color:#526751;font-size:13px;font-weight:600}
+.npd-receipt-fields dd{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:0}
+.npd-receipt-value{flex:1 1 8rem;min-width:0;overflow-wrap:anywhere;font-weight:600;user-select:text}
+.npd-receipt-value small{display:block;color:#687660;font-weight:400}
+.npd-receipt-fields button{flex-shrink:0}
+.npd-receipt-feedback{min-height:1.55em;margin:4px 0 12px;color:#405f48}
 @media(max-width:600px){.npd-controls label{grid-column:1/-1;max-width:none}}
 .finance-panel{padding:clamp(16px,3vw,24px)}
 .finance-panel .orders-chart-types{justify-content:flex-start;flex-wrap:wrap;margin:20px 0}

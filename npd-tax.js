@@ -9,10 +9,15 @@ const kinds=[
  {id:'wbSales',label:'Wildberries · продажи',rate:4,basis:'«Всего стоимость реализованного товара» в основном отчёте.',
   description:'Продажа товаров собственного производства через Wildberries'},
  {id:'wbBuyouts',label:'Wildberries · выкуп',rate:6,basis:'Сумма выкупов, оплаченных WB в выбранном месяце.',
-  description:'Выкуп товаров собственного производства Wildberries'},
+  description:'Выкуп товаров собственного производства Wildberries',
+  buyer:{type:'Юридическое лицо или ИП',name:'ООО «РВБ»',inn:'9714053621'}},
  {id:'ozonSales',label:'Ozon · продажи',rate:4,basis:'«Реализовано на сумму» минус «Возвращено на сумму» из закрывающего отчёта.',
   description:'Продажа товаров собственного производства через Ozon'}
 ];
+const individualBuyer='Физическое лицо';
+const paymentDate='Дата оплаты по выписке';
+const taxCabinetLink='<a class="file-button" href="https://lknpd.nalog.ru/" target="_blank" rel="noopener noreferrer">Открыть «Мой налог» ↗</a>';
+const receiptMonth=new Intl.DateTimeFormat('ru-RU',{year:'numeric',month:'long',timeZone:'UTC'});
 const currency=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'});
 const money=cents=>cents===null?'—':currency.format(cents/100);
 const inputAmount=cents=>cents===null?'':(cents/100).toFixed(2).replace('.',',');
@@ -73,6 +78,7 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
    </details>
   </section>`).join('')}</div>
   <section class="npd-result" data-npd-result aria-live="polite"></section>
+  <dialog class="npd-receipt" aria-labelledby="npd-receipt-title"></dialog>
   <details class="npd-method">
    <summary>Как проверить расчёт</summary>
    <p>Сверьте период и суммы с закрывающими документами. Удержания площадок входят в доход. Если отчёт вычел возврат продажи прошлого месяца, укажите сумму такого возврата для расчёта текущего месяца и скорректируйте первоначальный чек в «Моём налоге».</p>
@@ -87,6 +93,7 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
  const status=root.querySelector('[data-npd-status]'),documents=root.querySelector('[data-npd-documents]');
  const buyouts=root.querySelector('[data-npd-buyouts]');
  const inputs=[...root.querySelectorAll('[data-npd-input]')],result=root.querySelector('[data-npd-result]');
+ const receiptDialog=root.querySelector('.npd-receipt');
  const fileInput=root.querySelector('[data-npd-ozon-file]');
  const ozonTestButton=root.querySelector('[data-npd-ozon-test]'),ozonTestResult=root.querySelector('[data-npd-ozon-test-result]');
  let selected=month.value,draft=monthDraft();
@@ -186,16 +193,63 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
     <thead><tr><th scope="col">Доход</th><th scope="col">База</th><th scope="col">К внесению после сверки</th><th scope="col">Дата расчёта</th></tr></thead>
     <tbody>${kinds.map((kind,index)=>{
      const line=lines[index],value=values[index];
-     const buyer=kind.rate===6?'Юридическое лицо или ИП · ООО «РВБ», ИНН 9714053621':'Физическое лицо';
-     const date=kind.rate===6?'Дата оплаты по выписке':dateLabel(period.to);
-     const due=value.invalid?'Проверьте суммы':line.base!==null&&(line.base<0||value.reported>line.base)?
+     const buyer=kind.buyer;
+     const date=buyer?paymentDate:dateLabel(period.to);
+     const needsReview=line.base!==null&&(line.base<0||value.reported>line.base);
+     const due=value.invalid?'Проверьте суммы':needsReview?
       'Сверьте ранее оформленные чеки':money(line.toEnter);
-     return `<tr><th scope="row">${kind.label} · ${kind.rate}%<small>${buyer}</small><small>${kind.description}</small></th>
+     return `<tr><th scope="row">${kind.label} · ${kind.rate}%<small>${buyer?
+      `${buyer.type} · ${buyer.name}, ИНН ${buyer.inn}`:individualBuyer}</small><small>${kind.description}</small>
+      <button type="button" class="npd-receipt-open" data-npd-receipt="${kind.id}"
+       data-npd-amount="${esc(inputAmount(line.toEnter))}" ${pending||needsReview||!(line.toEnter>0)?'disabled':''}>Данные для чека</button></th>
       <td>${money(line.base)}</td><td><strong>${due}</strong></td><td>${date}</td></tr>`;
     }).join('')}</tbody></table></div>
    <p>Для выкупа WB сверяйте реквизиты с уведомлением. Если оплат несколько, укажите каждую по её дате.</p>
-   <a class="file-button" href="https://lknpd.nalog.ru/" target="_blank" rel="noopener noreferrer">Открыть «Мой налог» ↗</a>`;
+   ${taxCabinetLink}`;
  }
+ result.onclick=event=>{
+  const button=event.target.closest('[data-npd-receipt]');
+  if(!button||button.disabled||receiptDialog.open)return;
+  const kind=kinds.find(item=>item.id===button.dataset.npdReceipt);
+  const period=selectedPeriod(),buyer=kind.buyer;
+  const fields=[
+   {label:'Сумма',value:button.dataset.npdAmount,copy:'Копировать сумму'},
+   {label:'Наименование товара',value:buyer?kind.description:
+    `${kind.description} за ${receiptMonth.format(new Date(period.from))}`,copy:'Копировать описание'},
+   buyer?{label:'Дата расчёта',value:paymentDate}:{label:'Дата расчёта',value:dateLabel(period.to),copy:'Копировать дату'},
+   {label:'Тип покупателя',value:buyer?.type??individualBuyer}
+  ];
+  if(buyer)fields.push({label:'ИНН покупателя',value:buyer.inn,copy:'Копировать ИНН',hint:buyer.name});
+  receiptDialog.innerHTML=`
+   <div class="modal-head"><h2 id="npd-receipt-title">Данные для чека</h2>
+    <button type="button" data-npd-receipt-close aria-label="Закрыть" autofocus>×</button></div>
+   <p class="npd-receipt-period">${kind.label} · ${receiptMonth.format(new Date(period.from))}</p>
+   <dl class="npd-receipt-fields">${fields.map(({label,value,copy,hint})=>`
+    <div><dt>${label}</dt><dd><span class="npd-receipt-value">${esc(value)}${hint?`<small>${esc(hint)}</small>`:''}</span>
+     ${copy?`<button type="button" data-npd-copy="${esc(value)}">${copy}</button>`:''}</dd></div>`).join('')}</dl>
+   ${buyer?'<p>Если оплат было несколько, оформите каждую по сумме и дате из выписки.</p>':''}
+   <p class="npd-receipt-feedback" role="status"></p>
+   ${taxCabinetLink}`;
+  receiptDialog.showModal();
+ };
+ receiptDialog.onclick=async event=>{
+  const close=event.target.closest('[data-npd-receipt-close]');
+  if(close){receiptDialog.close();return;}
+  const copy=event.target.closest('[data-npd-copy]');
+  if(!copy)return;
+  const feedback=receiptDialog.querySelector('[role="status"]');
+  try{
+   await win.navigator.clipboard.writeText(copy.dataset.npdCopy);
+   feedback.textContent='Скопировано в буфер обмена.';
+  }catch{
+   if(!receiptDialog.open||!copy.isConnected)return;
+   const selection=win.getSelection(),range=doc.createRange();
+   range.selectNodeContents(copy.previousElementSibling.firstChild);
+   selection.removeAllRanges();
+   selection.addRange(range);
+   feedback.textContent='Текст выделен. Нажмите ⌘C или Ctrl+C.';
+  }
+ };
  async function run(task){
   if(disposed||pending)return;
   const controller=new AbortController();
@@ -376,5 +430,5 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
  root.querySelector('[data-npd-api]').onclick=onOpenApi;
  syncInputs();
  draw();
- return ()=>{disposed=true;pending?.abort();};
+ return ()=>{disposed=true;pending?.abort();if(receiptDialog.open)receiptDialog.close();};
 }

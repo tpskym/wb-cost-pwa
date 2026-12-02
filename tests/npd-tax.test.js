@@ -345,3 +345,44 @@ test('NPD screen loads month documents and keeps saved amounts after a failed re
   assert.equal(reported.value,'1000');
  }finally{dispose();dom.window.close();}
 });
+
+test('NPD receipt card copies the remaining income and the fields for each buyer',async()=>{
+ const dom=new JSDOM('<div id="root"></div>',{url:'https://example.test/'});
+ const {window}=dom,root=window.document.getElementById('root'),copied=[];
+ Object.defineProperty(window.navigator,'clipboard',{value:{writeText:async text=>{copied.push(text);}}});
+ const dispose=mountNpdTaxes({root,databaseId:'test-receipts',getCredentials:()=>({}),now});
+ const receipt=id=>root.querySelector(`[data-npd-receipt="${id}"]`);
+ const field=(name,value)=>{
+  const input=root.querySelector(`[data-npd-input="${name}"]`);
+  input.value=value;
+  input.oninput();
+ };
+ const dialog=root.querySelector('dialog');
+ dialog.showModal=()=>{dialog.open=true;};
+ dialog.close=()=>{dialog.open=false;};
+ const copyFields=async()=>{
+  for(const button of dialog.querySelectorAll('[data-npd-copy]'))await dialog.onclick({target:button});
+ };
+ try{
+  assert.equal(receipt('ozonSales').disabled,true);
+  field('ozonSales.amount','11676,11');
+  field('ozonSales.previousReturns','100');
+  field('ozonSales.reported','500');
+  receipt('ozonSales').click();
+  assert.equal(dialog.open,true);
+  assert.match(dialog.textContent,/Физическое лицо/);
+  assert.equal(dialog.querySelector('a').href,'https://lknpd.nalog.ru/');
+  await copyFields();
+  assert.deepEqual(copied.splice(0),['11276,11','Продажа товаров собственного производства через Ozon за ноябрь 2026 г.','30.11.2026']);
+  dialog.querySelector('[data-npd-receipt-close]').click();
+  assert.equal(dialog.open,false);
+  field('ozonSales.reported','11776,11');
+  assert.equal(receipt('ozonSales').disabled,true);
+  field('wbBuyouts.amount','127,68');
+  receipt('wbBuyouts').click();
+  assert.match(dialog.textContent,/Юридическое лицо или ИП/);
+  assert.match(dialog.textContent,/Дата оплаты по выписке/);
+  await copyFields();
+  assert.deepEqual(copied,['127,68','Выкуп товаров собственного производства Wildberries','9714053621']);
+ }finally{dispose();window.close();}
+});
