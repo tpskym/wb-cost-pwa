@@ -3,7 +3,7 @@ import {dayKey} from './ozon-analytics.js?v=0.2.392';
 import {safeFilename} from './attachments.js?v=0.2.392';
 import {downloadWbNpdDocument, isWbBuyoutNotice, loadOzonNpdDocument, loadWbNpdDocuments, loadWbNpdSales,
  npdAmounts, npdCents, npdMonth, parseOzonNpdSheet, previousNpdMonth, readWbBuyoutNotice,
- selectOzonNpdReport} from './npd-tax-data.js?v=0.2.452';
+ selectOzonNpdReport} from './npd-tax-data.js?v=0.2.453';
 
 const kinds=[
  {id:'wbSales',label:'Wildberries · продажи',rate:4,basis:'«Всего стоимость реализованного товара» в основном отчёте.',
@@ -222,7 +222,7 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
    const test=current.ozonTest={message:'Запрашиваем список отчётов…',queries};
    drawOzonTest(test);
    try{
-    const report=await selectOzonNpdReport(period,call,{signal,diagnostic:queries});
+    const report=await selectOzonNpdReport(period,call,{diagnostic:queries});
     test.message=`Для загрузки выбран отчёт № ${report.number}.`;
    }catch(error){
     if(!signal.aborted)test.message=error.message;

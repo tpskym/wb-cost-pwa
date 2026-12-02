@@ -117,51 +117,38 @@ function pause(ms,signal) {
  });
 }
 
-export async function selectOzonNpdReport(period,call,{signal,diagnostic}={}) {
+export async function selectOzonNpdReport(period,call,{diagnostic}={}) {
  const nextDay=new Date(Date.parse(period.to)+86400000).toISOString().slice(0,10);
  const reports=new Map();
- let returned=0;
- const readList=async range=>{
-  const query={range,rows:[]};
-  diagnostic?.push(query);
-  try{
-   const response=await call('ozon','npdRealizationList',range);
-   if(!Array.isArray(response?.reports)){
-    query.fields=Object.keys(response??{});
-    throw Error('Ozon вернул неизвестный формат списка отчётов.');
-   }
-   returned+=response.reports.length;
-   for(const entry of response.reports){
-    const number=typeof entry?.number==='string'?entry.number.trim():Number.isSafeInteger(entry?.number)?String(entry.number):'';
-    const from=ozonReportDay(entry?.from),to=ozonReportDay(entry?.to);
-    const row={entry,number,from,to};
-    query.rows.push(row);
-    if(!number)row.decision='Пропущен: поле number пустое или имеет неподдерживаемый тип.';
-    else if(!from||!to)row.decision=`Пропущен: дата в поле ${!from&&!to?'from и to':!from?'from':'to'} отсутствует или не распознана.`;
-    else if(from>to)row.decision='Пропущен: начало периода позже окончания.';
-    else{
-     const previous=reports.get(number);
-     if(previous)previous.decision='Номер повторился. Для выбора использована последняя запись.';
-     reports.set(number,row);
-    }
-   }
-  }catch(error){
-   query.error=error.message;
-   throw error;
+ const query={range:period,rows:[]};
+ diagnostic?.push(query);
+ try{
+  const response=await call('ozon','npdRealizationList',period);
+  if(!Array.isArray(response?.reports)){
+   query.fields=Object.keys(response??{});
+   throw Error('Ozon вернул неизвестный формат списка отчётов.');
   }
- };
- const exact=()=>[...reports.values()].filter(report=>report.from===period.from&&report.to===period.to);
- const monthEnd=()=>[...reports.values()].filter(report=>report.from>=period.from&&report.from<=period.to&&
-  (report.to===period.to||report.to===nextDay));
- await readList(period);
- if(!exact().length&&!monthEnd().some(report=>report.from===period.from)){
-  // The list accepts at most 31 dates, including both boundaries.
-  const start=new Date(Date.parse(nextDay)-30*86400000).toISOString().slice(0,10);
-  try{await readList({from:start>period.from?start:period.from,to:nextDay});}
-  catch(error){if(signal?.aborted||!monthEnd().length)throw error;}
+  for(const entry of response.reports){
+   const number=typeof entry?.number==='string'?entry.number.trim():Number.isSafeInteger(entry?.number)?String(entry.number):'';
+   const from=ozonReportDay(entry?.from),to=ozonReportDay(entry?.to);
+   const row={entry,number,from,to};
+   query.rows.push(row);
+   if(!number)row.decision='Пропущен: поле number пустое или имеет неподдерживаемый тип.';
+   else if(!from||!to)row.decision=`Пропущен: дата в поле ${!from&&!to?'from и to':!from?'from':'to'} отсутствует или не распознана.`;
+   else if(from>to)row.decision='Пропущен: начало периода позже окончания.';
+   else{
+    const previous=reports.get(number);
+    if(previous)previous.decision='Номер повторился. Для выбора использована последняя запись.';
+    reports.set(number,row);
+   }
+  }
+ }catch(error){
+  query.error=error.message;
+  throw error;
  }
- const fullMonth=exact();
- const candidates=fullMonth.length?fullMonth:monthEnd();
+ const fullMonth=[...reports.values()].filter(report=>report.from===period.from&&report.to===period.to);
+ const candidates=fullMonth.length?fullMonth:[...reports.values()].filter(report=>
+  report.from>=period.from&&report.from<=period.to&&(report.to===period.to||report.to===nextDay));
  for(const row of reports.values()){
   if(candidates.includes(row))row.decision=candidates.length>1?
    'Подходит по датам. Найдено несколько подходящих номеров.' : fullMonth.length?
@@ -171,7 +158,7 @@ export async function selectOzonNpdReport(period,call,{signal,diagnostic}={}) {
   else row.decision='Пропущен: приоритет у отчётов с точными границами месяца.';
  }
  if(candidates.length!==1){
-  const reason=candidates.length?'В Seller API найдено несколько подходящих номеров за месяц.':returned?
+  const reason=candidates.length?'В Seller API найдено несколько подходящих номеров за месяц.':query.rows.length?
    'Seller API вернул список, но в нём нет подходящего отчёта за выбранный месяц.':
    'Seller API не вернул номера отчётов за эти даты.';
   throw Error(`Ozon · ${reason} Закрывающий XLSX из кабинета можно импортировать в «Документах и импорте».`);
@@ -181,7 +168,7 @@ export async function selectOzonNpdReport(period,call,{signal,diagnostic}={}) {
 }
 
 export async function loadOzonNpdDocument(period,call,{signal,wait=pause}={}) {
- const {number,verifyPeriod}=await selectOzonNpdReport(period,call,{signal});
+ const {number,verifyPeriod}=await selectOzonNpdReport(period,call);
  const {code}=await call('ozon','npdRealizationCreate',{number});
  if(typeof code!=='string'||!code)throw Error('Ozon ещё не сформировал закрывающий отчёт.');
  for(let attempt=0;attempt<24;attempt++){
@@ -199,10 +186,13 @@ export async function loadOzonNpdDocument(period,call,{signal,wait=pause}={}) {
 
 function ozonReportDay(value) {
  if(typeof value!=='string')return null;
- const date=reportDay(value);
+ const parts=/^(\d{4})-(\d{1,2})-(\d{1,2})(T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/iu.exec(value.trim());
+ if(!parts)return null;
+ const [,year,month,day,time]=parts;
+ const date=`${year}-${month.padStart(2,'0')}-${day.padStart(2,'0')}`;
  if(!validDay(date))return null;
- if(/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/iu.test(value)){
-  const timestamp=new Date(value);
+ if(time&&/(?:Z|[+-]\d{2}:\d{2})$/iu.test(time)){
+  const timestamp=new Date(date+time);
   return Number.isFinite(timestamp.getTime())?dayKey(timestamp):null;
  }
  return date;
