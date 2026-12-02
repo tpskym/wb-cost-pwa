@@ -4,8 +4,8 @@ import {zipSync,strToU8} from 'fflate';
 import {JSDOM} from 'jsdom';
 import {marketRequest} from '../marketplace-api.js';
 import {mountNpdTaxes} from '../npd-tax.js';
-import {loadOzonNpdDocument,loadWbNpdDocuments,loadWbNpdSales,npdAmounts,npdCents,npdMonth,
- parseOzonNpdSheet,parseWbBuyoutSheet,previousNpdMonth,readOzonNpdCsv,readWbBuyoutNotice,selectOzonNpdReport} from '../npd-tax-data.js';
+import {loadOzonNpdDocument,loadWbNpdDocuments,loadWbNpdSales,matchWbBuyoutPaymentDates,npdAmounts,npdCents,npdMonth,
+ parseOzonNpdSheet,parseWbBuyoutSheet,previousNpdMonth,readOzonNpdCsv,readWbBuyoutNotice,readWbBuyoutPayments,selectOzonNpdReport} from '../npd-tax-data.js';
 
 const november=npdMonth('2026-11');
 const now=()=>new Date('2026-12-02T10:00:00Z');
@@ -28,6 +28,10 @@ const buyoutWorkbook=[['Уведомление о выкупе № 1001 от 30.
  [1,'test','Товар',1,'127,68','—'],['Итого:',null,null,1,'127,68','—']];
 const signedBuyout=zipSync({'Уведомление о выкупе.xlsx':strToU8('sheet'),
  'Уведомление о выкупе.xlsx.sig':strToU8('signature'),'mchd.zip':strToU8('other')});
+const bankItem=({date='17.11.2026',amount='127.68',purpose='Оплата за выкупленный товар',inn='9714053621'}={})=>
+ ['СекцияДокумент=Платежное поручение','Дата=15.11.2026',`ДатаПоступило=${date}`,`Сумма=${amount}`,
+  `ПлательщикИНН=${inn}`,`НазначениеПлатежа=${purpose}`,'КонецДокумента'].join('\r\n');
+const bankStatement=(...items)=>['1CClientBankExchange','ВерсияФормата=1.03','Кодировка=Windows',...items,'КонецФайла'].join('\r\n');
 
 test('NPD uses Moscow month boundaries, kopecks, and preserves taxes on already registered income',()=>{
  assert.equal(previousNpdMonth(new Date('2026-11-30T21:00:00Z')),'2026-11');
@@ -82,12 +86,31 @@ test('WB documents include realization and buyouts by issue date and omit unrela
 
 test('WB reads the buyout total from the signed ZIP and ignores quantity and VAT columns',async()=>{
  assert.equal(parseWbBuyoutSheet(buyoutWorkbook),12768);
- assert.equal(await readWbBuyoutNotice({bytes:signedBuyout,extension:'zip'},async file=>{
+ assert.deepEqual(await readWbBuyoutNotice({bytes:signedBuyout,extension:'zip'},async file=>{
   assert.equal(await file.text(),'sheet');
   return buyoutWorkbook;
- }),12768);
+ }),{amount:12768,number:'1001'});
  assert.throws(()=>parseWbBuyoutSheet([...buyoutWorkbook,['Итого',null,null,1,'13,20','—']]),/однозначно/);
  assert.throws(()=>parseWbBuyoutSheet([['Количество','Сумма НДС, руб.'],['Итого',127.68]]),/однозначно/);
+});
+
+test('WB statement reads the credited date and matches the buyout number or a unique amount',async()=>{
+ const file=new Blob([bankStatement(
+  bankItem({purpose:'Оплата по уведомлению о выкупе N 1001'}),
+  bankItem({date:'20.11.2026',purpose:'Оплата по уведомлению о выкупе N 1002'}),
+  bankItem({date:'22.11.2026',amount:'88.88'}),
+  bankItem({date:'24.11.2026',amount:'99.99',purpose:'Перечисление по договору реализации'}),
+  bankItem({date:'25.11.2026',amount:'99.99',inn:'1111111111'}),
+  bankItem({date:'01.12.2026',amount:'99.99'}),
+  bankItem({date:'',amount:'99.99'})
+ )]);
+ const payments=await readWbBuyoutPayments(file,november,'9714053621');
+ assert.deepEqual(matchWbBuyoutPaymentDates([
+  {amount:12768,number:'1001'},{amount:12768,number:'1002'},{amount:8888,number:''},{amount:9999,number:''}
+ ],payments),['2026-11-17','2026-11-20','2026-11-22',null]);
+ assert.deepEqual(matchWbBuyoutPaymentDates([{amount:8888},{amount:8888}],payments),[null,null]);
+ assert.deepEqual(matchWbBuyoutPaymentDates([{amount:8888}], [...payments,{date:'2026-11-26',amount:8888,numbers:[]}]),[null]);
+ await assert.rejects(readWbBuyoutPayments(new Blob(['другой файл']),november,'9714053621'),/формате 1С/);
 });
 
 test('WB buyout notices are shown separately and only selected payments replace the saved monthly amount',async()=>{
@@ -114,6 +137,8 @@ test('WB buyout notices are shown separately and only selected payments replace 
   field.value='99,01';field.oninput();
   const submit=()=>root.querySelector('form').onsubmit({preventDefault(){}});
   await submit();
+  assert.equal(root.querySelector('[data-npd-document-panel]').open,true);
+  assert.equal(root.querySelectorAll('[data-npd-wb-document]').length,notices.length);
   assert.deepEqual(requests,notices.map(notice=>notice.serviceName));
   assert.match(root.querySelector('[data-npd-buyouts]').textContent,/127,68/);
   assert.equal(field.value,'99,01');
@@ -422,8 +447,11 @@ test('NPD receipt card copies the remaining income and the fields for each buyer
   assert.match(dialog.textContent,/Юридическое лицо или ИП/);
   assert.match(dialog.textContent,/Дата оплаты по выписке/);
   const date=dialog.querySelector('[data-npd-payment-date]');
-  date.value='2026-11-17';
-  date.dispatchEvent(new window.Event('input',{bubbles:true}));
+  const file=dialog.querySelector('[data-npd-statement]');
+  Object.defineProperty(file,'files',{value:[new Blob([bankStatement(bankItem())])]});
+  await dialog.onchange({target:file});
+  assert.equal(date.value,'2026-11-17');
+  assert.match(dialog.querySelector('[data-npd-statement-status]').textContent,/Даты подставлены по выписке/);
   await copyFields();
   assert.deepEqual(copied,['127,68','17.11.2026','Выкуп товаров собственного производства Wildberries','9714053621','ООО «РВБ»']);
  }finally{dispose();window.close();}

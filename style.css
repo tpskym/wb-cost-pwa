@@ -1034,10 +1034,10 @@ main[data-workspace="taxes"] :is(.cost-only,.cards-only,.product-files,.mobile-p
 .npd-ozon-test-result li p:last-child{margin-bottom:0}
 .npd-documents .sync-actions{margin-top:12px}
 .npd-panel :is(button,.file-button){min-height:44px;font-size:14px}
-.npd-documents label.file-button{position:relative;display:inline-flex;align-items:center;cursor:pointer}
-.npd-documents input[type="file"]{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:inherit}
-.npd-documents .file-button:has(input:disabled){opacity:.55;cursor:default}
-.npd-documents .file-button:focus-within{outline:2px solid #739460;outline-offset:2px}
+.npd-panel label.file-button{position:relative;display:inline-flex;align-items:center;cursor:pointer}
+.npd-panel .file-button input[type="file"]{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:inherit}
+.npd-panel .file-button:has(input:disabled){opacity:.55;cursor:default}
+.npd-panel .file-button:focus-within{outline:2px solid #739460;outline-offset:2px}
 .npd-estimate{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;
  padding:18px;margin:0 0 24px;border:1px solid #b8cba2;border-radius:12px;background:#edf3e3;color:#405b34}
 .npd-estimate p{margin:0}
@@ -1060,6 +1060,9 @@ main[data-workspace="taxes"] :is(.cost-only,.cards-only,.product-files,.mobile-p
 .npd-receipt-fields dt label{color:inherit;font:inherit}
 .npd-receipt-payments h3{margin:0 0 10px;font-size:15px}
 .npd-receipt-payments dl+dl{margin-top:10px}
+.npd-receipt .npd-statement-button{margin-bottom:10px}
+.npd-statement-status{margin:0 0 12px;color:#405f48}
+.npd-statement-status:empty{margin:0}
 .npd-receipt-feedback{min-height:1.55em;margin:4px 0 12px;color:#405f48}
 @media(max-width:600px){.npd-controls label{grid-column:1/-1;max-width:none}}
 .finance-panel{padding:clamp(16px,3vw,24px)}

@@ -221,19 +221,73 @@ export function parseWbBuyoutSheet(rows) {
 export async function readWbBuyoutNotice({bytes,extension},readWorkbook) {
  const maxSize=30*1024*1024;
  if(bytes.length>maxSize)throw Error('Файл уведомления WB больше 30 МБ.');
- if(extension==='xlsx')return parseWbBuyoutSheet(await readWorkbook(new Blob([bytes])));
- if(extension!=='zip')throw Error('Для уведомления WB нужен XLSX или ZIP с XLSX.');
- const {unzipSync}=await import('./ozon-report-zip.js?v=0.2.422');
- let size=0;
- const files=unzipSync(bytes,{filter:file=>{
-  if(!/\.xlsx$/iu.test(file.name))return false;
-  size+=file.originalSize;
-  if(size>maxSize)throw Error('Распакованный файл уведомления WB больше 30 МБ.');
-  return true;
- }});
- const workbooks=Object.values(files);
- if(workbooks.length!==1)throw Error('В архиве уведомления WB должен быть один XLSX.');
- return parseWbBuyoutSheet(await readWorkbook(new Blob(workbooks)));
+ let workbook=bytes;
+ if(extension==='zip'){
+  const {unzipSync}=await import('./ozon-report-zip.js?v=0.2.422');
+  let size=0;
+  const files=unzipSync(bytes,{filter:file=>{
+   if(!/\.xlsx$/iu.test(file.name))return false;
+   size+=file.originalSize;
+   if(size>maxSize)throw Error('Распакованный файл уведомления WB больше 30 МБ.');
+   return true;
+  }});
+  const workbooks=Object.values(files);
+  if(workbooks.length!==1)throw Error('В архиве уведомления WB должен быть один XLSX.');
+  [workbook]=workbooks;
+ }else if(extension!=='xlsx')throw Error('Для уведомления WB нужен XLSX или ZIP с XLSX.');
+ const rows=await readWorkbook(new Blob([workbook]));
+ const heading=workbookCell(rows.slice(0,12).flat().join(' '));
+ const number=/уведомление\s+о\s+выкупе(?:\s+товар(?:а|ов))?(?:\s+от\s+\d{1,2}\.\d{1,2}\.\d{4})?\s*(?:№|номер|n)\s*(\d+)/iu.exec(heading)?.[1];
+ return {amount:parseWbBuyoutSheet(rows),number};
+}
+
+export async function readWbBuyoutPayments(file,{from,to},payerInn) {
+ if(file.size>10*1024*1024)throw Error('Выписка больше 10 МБ. Выгрузите её за выбранный месяц.');
+ const bytes=await file.arrayBuffer();
+ let text;
+ try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}
+ catch{
+  const dosHeader=new TextDecoder('ibm866').decode(bytes.slice(0,512));
+  const encoding=/^Кодировка=DOS\s*$/mu.test(dosHeader)?'ibm866':'windows-1251';
+  text=new TextDecoder(encoding).decode(bytes);
+ }
+ const lines=text.trim().split(/\r\n|\n|\r/u);
+ if(lines[0]!=='1CClientBankExchange'||lines.at(-1)!=='КонецФайла'){
+  throw Error('Выберите банковскую выписку в формате 1С (.txt).');
+ }
+ const payments=[];
+ let document=null;
+ for(const line of lines){
+  if(line.startsWith('СекцияДокумент=')){
+   if(document)throw Error('В выписке не закончена запись о платеже.');
+   document=new Map();
+  }else if(line==='КонецДокумента'&&document){
+   const date=reportDate(document.get('ДатаПоступило')??'');
+   const amount=npdCents(document.get('Сумма'));
+   const purpose=workbookCell(document.get('НазначениеПлатежа')??Array.from({length:6},(_,index)=>
+    document.get(`НазначениеПлатежа${index+1}`)??'').join(' '));
+   if(document.get('ПлательщикИНН')===payerInn&&date&&date>=from&&date<=to&&amount>0&&/(?:^|[^\p{L}])выкуп\p{L}*/u.test(purpose)){
+    const numbers=[...purpose.matchAll(/уведомлен\p{L}*\s+(?:о\s+выкупе(?:\s+товар(?:а|ов))?\s+)?(?:№|n(?:o|°)?\.?)\s*(\d+)/giu)].map(match=>match[1]);
+    payments.push({date,amount,numbers});
+   }
+   document=null;
+  }else if(document){
+   const separator=line.indexOf('=');
+   if(separator>0)document.set(line.slice(0,separator),line.slice(separator+1).trim());
+  }
+ }
+ if(document)throw Error('В выписке не закончена запись о платеже.');
+ return payments;
+}
+
+export function matchWbBuyoutPaymentDates(receipts,payments) {
+ const counts=new Map();
+ for(const {amount} of receipts)counts.set(amount,(counts.get(amount)??0)+1);
+ const candidates=receipts.map(({amount,number})=>payments.filter(payment=>
+  payment.amount===amount&&(payment.numbers.length?
+   payment.numbers.length===1&&payment.numbers[0]===number:counts.get(amount)===1)));
+ return candidates.map(matches=>matches.length===1&&candidates.filter(set=>set.includes(matches[0])).length===1?
+  matches[0].date:null);
 }
 
 function workbookAmount(value) {
