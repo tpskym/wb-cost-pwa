@@ -1025,6 +1025,7 @@ main[data-workspace="taxes"] :is(.cost-only,.cards-only,.product-files,.mobile-p
 .npd-documents,.npd-method{margin-top:16px;border-top:1px solid #dfe5d8}
 .npd-documents ul{display:grid;gap:6px;padding:0;list-style:none}
 .npd-documents li,.npd-documents .sync-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.npd-document-amount{color:#405f48;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .npd-documents .sync-actions{margin-top:12px}
 .npd-panel :is(button,.file-button){min-height:44px;font-size:14px}
 .npd-documents label.file-button{position:relative;display:inline-flex;align-items:center;cursor:pointer}

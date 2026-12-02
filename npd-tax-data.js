@@ -38,15 +38,17 @@ function reportDay(value) {
  return typeof value==='string'?value.slice(0,10):'';
 }
 
-export async function loadWbNpdSales(period,call) {
+export async function loadWbNpdSales(period,call,frequency='daily') {
+ const weekly=frequency==='weekly';
+ const start=weekly?new Date(Date.parse(period.from)-7*86400000).toISOString().slice(0,10):period.from;
  const reports=new Map();
  for(let offset=0;;offset+=wbLimit){
-  const page=await call('wb','npdSalesReports',{dateFrom:period.from,dateTo:period.to,period:'daily',limit:wbLimit,offset});
+  const page=await call('wb','npdSalesReports',{dateFrom:start,dateTo:period.to,period:frequency,limit:wbLimit,offset});
   if(!Array.isArray(page))throw Error('WB вернул неизвестный формат списка отчётов.');
   const before=reports.size;
   for(const item of page){
    const from=reportDay(item.dateFrom),to=reportDay(item.dateTo);
-   if(!validDay(from)||!validDay(to)||from!==to||from<period.from||to>period.to){
+   if(!validDay(from)||!validDay(to)||from>to||(!weekly&&(from!==to||from<period.from||to>period.to))){
     throw Error('WB вернул отчёт за другой период. Сверьте даты в кабинете.');
    }
    if(!['1','2'].includes(String(item.reportType)))throw Error('WB вернул неизвестный тип отчёта. Сверьте его в кабинете.');
@@ -65,6 +67,31 @@ export async function loadWbNpdSales(period,call) {
  }
  const primary=[...reports.values()].filter(item=>item.type===1);
  return {amount:primary.length?primary.reduce((total,item)=>total+item.amount,0):null,reports:[...reports.values()]};
+}
+
+export function reconcileWbNpdSales(daily,weekly,documents) {
+ const reports=weekly.filter(report=>report.type===1);
+ const byNumber=new Map(reports.map(report=>[report.id,{...report,counted:null}]));
+ const remaining=[];
+ for(const day of daily.filter(report=>report.type===1)){
+  const covering=reports.filter(report=>report.from<=day.from&&day.to<=report.to);
+  if(covering.length!==1){remaining.push(day);continue;}
+  const report=byNumber.get(covering[0].id);
+  report.counted=(report.counted??0)+day.amount;
+ }
+ const matches=new Map();
+ const candidates=new Map();
+ for(const item of documents){
+  if(isWbBuyoutNotice(item))continue;
+  const number=String(item.serviceName).match(/(?:^|[-_])(\d+)$/u)?.[1];
+  if(byNumber.has(number)){
+   if(!candidates.has(number))candidates.set(number,[]);
+   candidates.get(number).push(item.serviceName);
+  }
+ }
+ for(const [number,ids] of candidates)if(ids.length===1)matches.set(ids[0],byNumber.get(number));
+ const matchedNumbers=new Set([...matches.values()].map(report=>report.id));
+ return {matches,unmatched:[...byNumber.values()].filter(report=>!matchedNumbers.has(report.id)),remaining};
 }
 
 export async function loadWbNpdDocuments(period,call,today) {
@@ -115,6 +142,15 @@ function pause(ms,signal) {
   signal?.addEventListener('abort',abort,{once:true});
   if(signal?.aborted)abort();
  });
+}
+
+export async function loadWbNpdWeeklySales(period,call,{signal,wait=pause}={}) {
+ try{return (await loadWbNpdSales(period,call,'weekly')).reports;}
+ catch(error){
+  if(error.status!==429)throw error;
+  await wait(error.retryAfterMs??60000,signal);
+  return (await loadWbNpdSales(period,call,'weekly')).reports;
+ }
 }
 
 export async function loadOzonNpdDocument(period,call,{signal,wait=pause}={}) {

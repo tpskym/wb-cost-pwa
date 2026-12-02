@@ -4,8 +4,8 @@ import {zipSync,strToU8} from 'fflate';
 import {JSDOM} from 'jsdom';
 import {marketRequest} from '../marketplace-api.js';
 import {mountNpdTaxes} from '../npd-tax.js';
-import {loadOzonNpdDocument,loadWbNpdDocuments,loadWbNpdSales,npdAmounts,npdCents,npdMonth,
- parseOzonNpdSheet,parseWbBuyoutSheet,previousNpdMonth,readWbBuyoutNotice} from '../npd-tax-data.js';
+import {loadOzonNpdDocument,loadWbNpdDocuments,loadWbNpdSales,loadWbNpdWeeklySales,npdAmounts,npdCents,npdMonth,
+ parseOzonNpdSheet,parseWbBuyoutSheet,previousNpdMonth,readWbBuyoutNotice,reconcileWbNpdSales} from '../npd-tax-data.js';
 
 const november=npdMonth('2026-11');
 const now=()=>new Date('2026-12-02T10:00:00Z');
@@ -73,6 +73,57 @@ test('WB documents include realization and buyouts by issue date and omit unrela
    return new Response(JSON.stringify({data:{documents:docs}}));
   }),'2026-12-12');
  assert.deepEqual(result,docs.slice(0,2));
+});
+
+test('WB matches weekly documents by report number and apportions the daily amounts only once',()=>{
+ const weekly=[{id:'100',from:'2026-10-26',to:'2026-10-31',type:1,amount:90000},
+  {id:'101',from:'2026-11-01',to:'2026-11-04',type:1,amount:10001},
+  {id:'102',from:'2026-11-04',to:'2026-11-08',type:1,amount:20002},
+  {id:'103',from:'2026-11-01',to:'2026-11-04',type:2}];
+ const daily=[{id:'11',from:'2026-11-01',to:'2026-11-01',type:1,amount:8100},
+  {id:'14',from:'2026-11-04',to:'2026-11-04',type:1,amount:4200},
+  {id:'18',from:'2026-11-08',to:'2026-11-08',type:1,amount:0}];
+ const docs=['100','101','102'].map(id=>({serviceName:`weekly-report-${id}`,creationTime:'2026-11-03'}));
+ docs.push({serviceName:'redeem-notification-101',name:'redeem-notification'});
+ const result=reconcileWbNpdSales(daily,weekly,docs);
+ assert.deepEqual([...result.matches.values()].map(item=>item.counted),[null,8100,0]);
+ assert.deepEqual(result.unmatched,[]);
+ assert.deepEqual(result.remaining,[daily[1]]);
+ assert.equal(reconcileWbNpdSales(daily,weekly,[...docs,{serviceName:'second-copy-101'}]).matches.has('weekly-report-101'),false);
+});
+
+test('WB weekly reconciliation requests bordering reports and retries once after the rate limit',async()=>{
+ let calls=0;
+ const reports=await loadWbNpdWeeklySales(november,async(market,operation,query)=>{
+  assert.deepEqual([market,operation,query],['wb','npdSalesReports',{
+   dateFrom:'2026-10-25',dateTo:'2026-11-30',period:'weekly',limit:1000,offset:0}]);
+  if(calls++===0)throw Object.assign(Error('limited'),{status:429,retryAfterMs:2000});
+  return [row(100,{dateFrom:'2026-10-26',dateTo:'2026-10-31'})];
+ },{wait:async delay=>assert.equal(delay,2000)});
+ assert.equal(calls,2);
+ assert.deepEqual(reports,[{id:'100',from:'2026-10-26',to:'2026-10-31',type:1,amount:102423}]);
+});
+
+test('WB document rows show counted sums and exclude a neighboring month without changing the amount in the tax form',async()=>{
+ const dom=new JSDOM('<div id="root"></div>',{url:'https://example.test/'});
+ const root=dom.window.document.getElementById('root');
+ const dispose=mountNpdTaxes({root,databaseId:'test-reconciliation',getCredentials:()=>({}),now,
+  request:async(_market,operation,_credentials,body)=>{
+   if(operation==='npdSalesReports')return body.period==='daily'?[row(1)]:[
+    row(100,{dateFrom:'2026-10-26',dateTo:'2026-10-31',retailAmountSum:'400'}),
+    row(101,{dateFrom:'2026-11-01',dateTo:'2026-11-01'})];
+   if(operation==='npdDocuments')return {data:{documents:['100','101'].map(id=>({serviceName:`weekly-report-${id}`,
+    category:'Еженедельный отчёт реализации',creationTime:'2026-11-03',extensions:['zip']}))}};
+   return {reports:[]};
+  }});
+ try{
+  await root.querySelector('form').onsubmit({preventDefault(){}});
+  await new Promise(resolve=>setImmediate(resolve));
+  const amounts=[...root.querySelectorAll('.npd-document-amount')].map(element=>element.textContent);
+  assert.match(amounts[0],/400,00.*за пределами месяца/);
+  assert.match(amounts[1],/В расчёте 1\s024,23/);
+  assert.equal(root.querySelector('[data-npd-input="wbSales.amount"]').value,'1024,23');
+ }finally{dispose();dom.window.close();}
 });
 
 test('WB reads the buyout total from the signed ZIP and ignores quantity and VAT columns',async()=>{
