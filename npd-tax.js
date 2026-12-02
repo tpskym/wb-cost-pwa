@@ -1,5 +1,5 @@
 import {marketRequest, redact} from './marketplace-api.js?v=0.2.448';
-import {dayKey} from './ozon-analytics.js?v=0.2.392';
+import {dayKey, validDay} from './ozon-analytics.js?v=0.2.392';
 import {safeFilename} from './attachments.js?v=0.2.392';
 import {downloadWbNpdDocument, isWbBuyoutNotice, loadOzonNpdDocument, loadWbNpdDocuments, loadWbNpdSales,
  npdAmounts, npdCents, npdMonth, parseOzonNpdSheet, previousNpdMonth, readOzonNpdCsv, readWbBuyoutNotice,
@@ -23,6 +23,9 @@ const money=cents=>cents===null?'—':currency.format(cents/100);
 const inputAmount=cents=>cents===null?'':(cents/100).toFixed(2).replace('.',',');
 const dateLabel=date=>date.split('-').reverse().join('.');
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+const receiptField=({label,value,copy})=>`
+ <div><dt>${label}</dt><dd><span class="npd-receipt-value">${esc(value)}</span>
+  ${copy?`<button type="button" data-npd-copy="${esc(value)}">${copy}</button>`:''}</dd></div>`;
 const maxWorkbookSize=30*1024*1024;
 const parseWorkbook=async(file,market)=>{
  const {readSheet,readOzonSheet}=await import('./ozon-workbook-runtime.js?v=0.2.455');
@@ -207,47 +210,90 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
    <p>Для выкупа WB сверяйте реквизиты с уведомлением. Если оплат несколько, укажите каждую по её дате.</p>
    ${taxCabinetLink}`;
  }
+ function buyoutReceiptPayments(amount,period){
+  const {amount:documentAmount,receiptNotices=[],paymentDates={}}=draft.wbBuyouts;
+  const noticeTotal=receiptNotices.reduce((sum,notice)=>sum+notice.amount,0);
+  const due=npdCents(amount);
+  const notices=receiptNotices.length&&noticeTotal===npdCents(documentAmount)?receiptNotices:[];
+  const split=notices.length>1;
+  const needsAllocation=split&&noticeTotal!==due;
+  const payments=split?notices:[{id:notices[0]?.id??`manual:${amount}`,amount:due}];
+  const today=dayKey(now()),maxDate=today<period.to?today:period.to;
+  return `<section class="npd-receipt-payments" aria-label="Оплаты по выписке">
+   ${split?'<h3>Оплаты по выписке</h3>':''}
+   ${needsAllocation?`<p>К внесению после сверки ${money(due)}. Сверьте сумму каждого платежа с уже учтёнными чеками и возвратами.</p>`:''}
+   ${payments.map((payment,index)=>{
+    const key=`payment:${payment.id}`,savedDate=paymentDates[key];
+    const date=validDay(savedDate)&&savedDate>=period.from&&savedDate<=maxDate?savedDate:'';
+    const dateId=`npd-payment-date-${index}`;
+    const number=payment.id.match(/\d+$/u)?.[0];
+    return `<dl class="npd-receipt-fields">
+     ${receiptField({label:split?(number?`Сумма по уведомлению № ${number}`:`Оплата ${index+1}`):'Сумма',
+      value:inputAmount(payment.amount),copy:needsAllocation?'':'Копировать сумму'})}
+     <div><dt><label for="${dateId}">Дата оплаты по выписке</label></dt><dd>
+      <input id="${dateId}" type="date" data-npd-payment-date="${esc(key)}" min="${period.from}" max="${maxDate}" value="${esc(date)}">
+      <button type="button" data-npd-copy="${date?dateLabel(date):''}" ${date?'':'disabled'}>Копировать дату</button>
+     </dd></div>
+    </dl>`;
+   }).join('')}
+  </section>`;
+ }
  result.onclick=event=>{
   const button=event.target.closest('[data-npd-receipt]');
   if(!button||button.disabled||receiptDialog.open)return;
   const kind=kinds.find(item=>item.id===button.dataset.npdReceipt);
   const period=selectedPeriod(),buyer=kind.buyer;
-  const fields=[
+  const description={label:'Наименование товара',value:buyer?kind.description:
+   `${kind.description} за ${receiptMonth.format(new Date(period.from))}`,copy:'Копировать описание'};
+  const fields=buyer?[description,{label:'Тип покупателя',value:buyer.type},
+   {label:'ИНН покупателя',value:buyer.inn,copy:'Копировать ИНН'},
+   {label:'Название организации',value:buyer.name,copy:'Копировать название'}]:[
    {label:'Сумма',value:button.dataset.npdAmount,copy:'Копировать сумму'},
-   {label:'Наименование товара',value:buyer?kind.description:
-    `${kind.description} за ${receiptMonth.format(new Date(period.from))}`,copy:'Копировать описание'},
-   buyer?{label:'Дата расчёта',value:paymentDate}:{label:'Дата расчёта',value:dateLabel(period.to),copy:'Копировать дату'},
-   {label:'Тип покупателя',value:buyer?.type??individualBuyer}
+   description,{label:'Дата расчёта',value:dateLabel(period.to),copy:'Копировать дату'},
+   {label:'Тип покупателя',value:individualBuyer}
   ];
-  if(buyer)fields.push({label:'ИНН покупателя',value:buyer.inn,copy:'Копировать ИНН',hint:buyer.name});
   receiptDialog.innerHTML=`
    <div class="modal-head"><h2 id="npd-receipt-title">Данные для чека</h2>
     <button type="button" data-npd-receipt-close aria-label="Закрыть" autofocus>×</button></div>
    <p class="npd-receipt-period">${kind.label} · ${receiptMonth.format(new Date(period.from))}</p>
-   <dl class="npd-receipt-fields">${fields.map(({label,value,copy,hint})=>`
-    <div><dt>${label}</dt><dd><span class="npd-receipt-value">${esc(value)}${hint?`<small>${esc(hint)}</small>`:''}</span>
-     ${copy?`<button type="button" data-npd-copy="${esc(value)}">${copy}</button>`:''}</dd></div>`).join('')}</dl>
-   ${buyer?'<p>Если оплат было несколько, оформите каждую по сумме и дате из выписки.</p>':''}
+   ${buyer?buyoutReceiptPayments(button.dataset.npdAmount,period):''}
+   <dl class="npd-receipt-fields">${fields.map(receiptField).join('')}</dl>
    <p class="npd-receipt-feedback" role="status"></p>
    ${taxCabinetLink}`;
   receiptDialog.showModal();
+ };
+ receiptDialog.oninput=event=>{
+  const date=event.target;
+  if(!date.matches('[data-npd-payment-date]'))return;
+  const copy=date.nextElementSibling;
+  copy.disabled=!date.value||!date.validity.valid;
+  copy.dataset.npdCopy=copy.disabled?'':dateLabel(date.value);
+  if(!date.validity.valid)return;
+  (draft.wbBuyouts.paymentDates??={})[date.dataset.npdPaymentDate]=date.value;
+  persist();
  };
  receiptDialog.onclick=async event=>{
   const close=event.target.closest('[data-npd-receipt-close]');
   if(close){receiptDialog.close();return;}
   const copy=event.target.closest('[data-npd-copy]');
-  if(!copy)return;
+  if(!copy||copy.disabled)return;
+  const value=copy.dataset.npdCopy,field=copy.previousElementSibling;
   const feedback=receiptDialog.querySelector('[role="status"]');
   try{
-   await win.navigator.clipboard.writeText(copy.dataset.npdCopy);
+   await win.navigator.clipboard.writeText(value);
    feedback.textContent='Скопировано в буфер обмена.';
   }catch{
    if(!receiptDialog.open||!copy.isConnected)return;
    const selection=win.getSelection(),range=doc.createRange();
-   range.selectNodeContents(copy.previousElementSibling.firstChild);
+   if(field.matches('[data-npd-payment-date]')){
+    feedback.innerHTML=`Скопируйте дату <strong>${esc(value)}</strong> с помощью ⌘C или Ctrl+C.`;
+    range.selectNodeContents(feedback.querySelector('strong'));
+   }else{
+    range.selectNodeContents(field);
+    feedback.textContent='Текст выделен. Нажмите ⌘C или Ctrl+C.';
+   }
    selection.removeAllRanges();
    selection.addRange(range);
-   feedback.textContent='Текст выделен. Нажмите ⌘C или Ctrl+C.';
   }
  };
  async function run(task){
@@ -411,7 +457,9 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
   if(!event.target.matches('[data-npd-apply-buyouts]')||pending)return;
   const {chosenBuyouts,buyoutTotals}=state();
   if(!chosenBuyouts.size)return;
-  setAmount('wbBuyouts',[...chosenBuyouts].reduce((sum,id)=>sum+buyoutTotals.get(id),0));
+  const receiptNotices=[...chosenBuyouts].map(id=>({id,amount:buyoutTotals.get(id)}));
+  (draft.wbBuyouts??={}).receiptNotices=receiptNotices;
+  setAmount('wbBuyouts',receiptNotices.reduce((sum,notice)=>sum+notice.amount,0));
   drawResult();
  };
  month.onchange=()=>{

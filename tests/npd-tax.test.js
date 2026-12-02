@@ -96,7 +96,7 @@ test('WB buyout notices are shown separately and only selected payments replace 
  const notices=['redeem-notification-1001','redeem-notification-1002'].map(serviceName=>({serviceName,
   name:'redeem-notification',category:'Уведомление о выкупе',creationTime:'2026-11-30',extensions:['zip']}));
  const requests=[];
- const dispose=mountNpdTaxes({root,databaseId:'test-buyouts',getCredentials:()=>({}),now,readWorkbook:async()=>buyoutWorkbook,
+ const mount=()=>mountNpdTaxes({root,databaseId:'test-buyouts',getCredentials:()=>({}),now,readWorkbook:async()=>buyoutWorkbook,
   request:async(_market,operation,_credentials,body)=>{
    if(operation==='npdDocument'){
     requests.push(body.serviceName);
@@ -104,6 +104,11 @@ test('WB buyout notices are shown separately and only selected payments replace 
    }
    return {npdSalesReports:[row(4)],npdDocuments:{data:{documents:notices}},npdRealizationList:{reports:[]}}[operation];
   }});
+ const {window}=dom,copied=[];
+ Object.defineProperty(window.navigator,'clipboard',{value:{writeText:async text=>{copied.push(text);}}});
+ window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ window.HTMLDialogElement.prototype.close=function(){this.open=false;};
+ let dispose=mount();
  try{
   const field=root.querySelector('[data-npd-input="wbBuyouts.amount"]');
   field.value='99,01';field.oninput();
@@ -121,6 +126,40 @@ test('WB buyout notices are shown separately and only selected payments replace 
   await submit();
   assert.equal(requests.length,2);
   assert.equal(field.value,'127,68');
+  root.querySelectorAll('[data-npd-notice]')[1].click();
+  root.querySelector('[data-npd-apply-buyouts]').click();
+  assert.equal(field.value,'255,36');
+  const openReceipt=()=>{
+   root.querySelector('[data-npd-receipt="wbBuyouts"]').click();
+   return root.querySelector('dialog');
+  };
+  let dialog=openReceipt();
+  const dates=[...dialog.querySelectorAll('[data-npd-payment-date]')];
+  assert.equal(dates.length,2);
+  for(const [index,date] of dates.entries()){
+   assert.equal(date.value,'');
+   assert.equal(date.nextElementSibling.disabled,true);
+   date.value=['2026-11-18','2026-11-26'][index];
+   date.dispatchEvent(new window.Event('input',{bubbles:true}));
+   await dialog.onclick({target:date.nextElementSibling});
+  }
+  assert.deepEqual(copied,['18.11.2026','26.11.2026']);
+  dates[0].value='2026-12-01';
+  dates[0].dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.equal(dates[0].nextElementSibling.disabled,true);
+  dispose();
+  dispose=mount();
+  dialog=openReceipt();
+  assert.deepEqual([...dialog.querySelectorAll('[data-npd-payment-date]')].map(date=>date.value),['2026-11-18','2026-11-26']);
+  assert.deepEqual([...dialog.querySelectorAll('.npd-receipt-payments button')].map(button=>button.dataset.npdCopy),
+   ['127,68','18.11.2026','127,68','26.11.2026']);
+  dialog.close();
+  const reported=root.querySelector('[data-npd-input="wbBuyouts.reported"]');
+  reported.value='127,68';reported.oninput();
+  dialog=openReceipt();
+  assert.match(dialog.textContent,/К внесению после сверки 127,68/);
+  assert.deepEqual([...dialog.querySelectorAll('.npd-receipt-payments button')].map(button=>button.dataset.npdCopy),
+   ['18.11.2026','26.11.2026']);
  }finally{dispose();dom.window.close();}
 });
 
@@ -382,7 +421,10 @@ test('NPD receipt card copies the remaining income and the fields for each buyer
   receipt('wbBuyouts').click();
   assert.match(dialog.textContent,/Юридическое лицо или ИП/);
   assert.match(dialog.textContent,/Дата оплаты по выписке/);
+  const date=dialog.querySelector('[data-npd-payment-date]');
+  date.value='2026-11-17';
+  date.dispatchEvent(new window.Event('input',{bubbles:true}));
   await copyFields();
-  assert.deepEqual(copied,['127,68','Выкуп товаров собственного производства Wildberries','9714053621']);
+  assert.deepEqual(copied,['127,68','17.11.2026','Выкуп товаров собственного производства Wildberries','9714053621','ООО «РВБ»']);
  }finally{dispose();window.close();}
 });

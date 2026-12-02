@@ -1055,8 +1055,11 @@ main[data-workspace="taxes"] :is(.cost-only,.cards-only,.product-files,.mobile-p
 .npd-receipt-fields dt{margin-bottom:4px;color:#526751;font-size:13px;font-weight:600}
 .npd-receipt-fields dd{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:0}
 .npd-receipt-value{flex:1 1 8rem;min-width:0;overflow-wrap:anywhere;font-weight:600;user-select:text}
-.npd-receipt-value small{display:block;color:#687660;font-weight:400}
 .npd-receipt-fields button{flex-shrink:0}
+.npd-receipt-fields input[type="date"]{flex:1 1 8rem;min-width:min(100%,8rem);min-height:44px;margin:0;font:inherit}
+.npd-receipt-fields dt label{color:inherit;font:inherit}
+.npd-receipt-payments h3{margin:0 0 10px;font-size:15px}
+.npd-receipt-payments dl+dl{margin-top:10px}
 .npd-receipt-feedback{min-height:1.55em;margin:4px 0 12px;color:#405f48}
 @media(max-width:600px){.npd-controls label{grid-column:1/-1;max-width:none}}
 .finance-panel{padding:clamp(16px,3vw,24px)}
