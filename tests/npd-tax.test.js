@@ -5,7 +5,7 @@ import {JSDOM} from 'jsdom';
 import {marketRequest} from '../marketplace-api.js';
 import {mountNpdTaxes} from '../npd-tax.js';
 import {loadOzonNpdDocument,loadWbNpdDocuments,loadWbNpdSales,npdAmounts,npdCents,npdMonth,
- parseOzonNpdSheet,parseWbBuyoutSheet,previousNpdMonth,readWbBuyoutNotice,selectOzonNpdReport} from '../npd-tax-data.js';
+ parseOzonNpdSheet,parseWbBuyoutSheet,previousNpdMonth,readOzonNpdCsv,readWbBuyoutNotice,selectOzonNpdReport} from '../npd-tax-data.js';
 
 const november=npdMonth('2026-11');
 const now=()=>new Date('2026-12-02T10:00:00Z');
@@ -18,6 +18,11 @@ const workbook=[
  [6035112693,1200,-52.05],[6035112693,'460,20',-100],
  ['Итого',1660.20,-152.05]
 ];
+const ozonCsv=[
+ 'row_number,item_sku,item_name,delivery_commission_amount,return_commission_amount,delivery_commission_total',
+ '1,1001,"Товар, \"\"белый\"\"",1200.000000,52.050000,900.00',
+ '2,1001,"Вариант\nтовара",460.200000,100.000000,400.00'
+].join('\r\n');
 const buyoutWorkbook=[['Уведомление о выкупе № 1001 от 30.11.2026'],
  ['№ п/п','Артикул','Наименование','Количество','Сумма выкупа, руб. (вкл. НДС)','Сумма НДС, руб.'],
  [1,'test','Товар',1,'127,68','—'],['Итого:',null,null,1,'127,68','—']];
@@ -235,6 +240,48 @@ test('Ozon supports two header rows, counts all SKU rows once, and rejects a dif
  assert.equal(parseOzonNpdSheet(workbook.slice(1),november,{periodVerified:true}).amount,150815);
  assert.equal(parseOzonNpdSheet([['Отчёт о реализации товара за ноябрь 2026 г.'],...workbook.slice(1)],november).amount,150815);
  assert.equal(parseOzonNpdSheet([['Реализация товаров с 1.9.2026 по 30.9.2026'],...workbook.slice(1)],npdMonth('2026-09')).amount,150815);
+});
+
+test('Ozon CSV matches the workbook totals and the workbook skips its numbered column legend',async()=>{
+ const numbered=[
+  workbook[0],
+  ['№ п/п','Название товара','SKU','Реализовано','Возвращено клиентом'],
+  [null,null,null,...workbook[2].slice(1)],
+  [null,'1','2','3','4'],
+  [1,'Товар',1001,1200,52.05],
+  [2,'Вариант',1001,460.20,100],
+  [null,null,null,1660.20,152.05]
+ ];
+ const totals=await readOzonNpdCsv(new Blob(['\ufeff',ozonCsv]),{periodVerified:true});
+ assert.deepEqual(totals,{amount:150815,sales:166020,returns:15205});
+ assert.deepEqual(parseOzonNpdSheet(numbered,november),totals);
+ await assert.rejects(readOzonNpdCsv(new Blob([ozonCsv]),{periodVerified:false}),/подтвердить месяц отчёта CSV/);
+ await assert.rejects(readOzonNpdCsv(new Blob([ozonCsv+'\n3,1001,Товар,99']),{periodVerified:true}),/неполная/);
+ await assert.rejects(readOzonNpdCsv(new Blob([ozonCsv+'\n3,1001,"Товар,99']),{periodVerified:true}),/прочитать поля/);
+});
+
+test('Ozon tax refresh imports a Seller API CSV and preserves the amount on a damaged report',async()=>{
+ const dom=new JSDOM('<div id="root"></div>',{url:'https://example.test/'});
+ const root=dom.window.document.getElementById('root');
+ let response=ozonCsv;
+ const dispose=mountNpdTaxes({root,databaseId:'test-ozon-csv',getCredentials:()=>({}),now,
+  fetcher:async()=>new Response(response,{headers:{'Content-Type':'application/octet-stream'}}),
+  readWorkbook:async()=>assert.fail('The CSV must not be sent to the XLSX reader'),
+  request:async(_market,operation)=>({
+   npdSalesReports:[],npdDocuments:{data:{documents:[]}},
+   npdRealizationList:{reports:[{number:'1',...november}]},npdRealizationCreate:{code:'1'},
+   npdRealizationInfo:{result:{status:'success',file:'https://ir.ozone.ru/realization.csv'}}
+  })[operation]});
+ try{
+  const submit=()=>root.querySelector('form').onsubmit({preventDefault(){}});
+  const amount=root.querySelector('[data-npd-input="ozonSales.amount"]');
+  await submit();
+  assert.equal(amount.value,'1508,15');
+  response=ozonCsv.replace('52.050000','unreadable');
+  await submit();
+  assert.equal(amount.value,'1508,15');
+  assert.match(root.querySelector('[data-npd-status]').textContent,/некорректная строка товара/);
+ }finally{dispose();dom.window.close();}
 });
 
 test('WB shows daily API amounts and Ozon imports a closed XLSX with an unpadded report date',async()=>{

@@ -152,7 +152,7 @@ export async function selectOzonNpdReport(period,call,{diagnostic}={}) {
  for(const row of reports.values()){
   if(candidates.includes(row))row.decision=candidates.length>1?
    'Подходит по датам. Найдено несколько подходящих номеров.' : fullMonth.length?
-    'Выбран: даты совпадают с выбранным месяцем.' : 'Выбран для проверки периода внутри XLSX.';
+    'Выбран: даты совпадают с выбранным месяцем.' : 'Выбран для проверки периода внутри файла.';
   else if(row.from<period.from||row.from>period.to)row.decision='Пропущен: дата начала за пределами выбранного месяца.';
   else if(row.to!==period.to&&row.to!==nextDay)row.decision=`Пропущен: ожидалась дата окончания ${period.to} или ${nextDay}.`;
   else row.decision='Пропущен: приоритет у отчётов с точными границами месяца.';
@@ -243,6 +243,53 @@ function workbookAmount(value) {
  return cents;
 }
 
+function ozonRealizationTotals(rows,salesColumn,returnsColumn) {
+ if(!rows.length)throw Error('В отчёте Ozon не найдены строки товаров. Сверьте сумму в закрывающем документе.');
+ let sales=0,returns=0;
+ for(const row of rows){
+  sales+=workbookAmount(row[salesColumn]);
+  returns+=workbookAmount(row[returnsColumn]);
+ }
+ if(!Number.isSafeInteger(sales)||!Number.isSafeInteger(returns)||!Number.isSafeInteger(sales-Math.abs(returns))){
+  throw Error('Итоговая сумма в отчёте Ozon выходит за допустимые пределы.');
+ }
+ returns=Math.abs(returns);
+ return {amount:sales-returns,sales,returns};
+}
+
+export async function readOzonNpdCsv(file,{periodVerified}) {
+ const prefix=await file.slice(0,512).text();
+ if(!/^(?:"row_number"|row_number),/u.test(prefix))return null;
+ if(!periodVerified)throw Error('По списку Seller API не удалось подтвердить месяц отчёта CSV. Импортируйте закрывающий XLSX из кабинета.');
+ const source=await file.text();
+ const cell=/(?:"((?:[^"]|"")*)"|([^",\r\n]*))(,|\r\n?|\n|$)/y;
+ const rows=[];
+ let row=[];
+ for(let offset=0;offset<source.length||row.length;){
+  cell.lastIndex=offset;
+  const field=cell.exec(source);
+  if(!field)throw Error('Не удалось прочитать поля отчёта CSV Ozon.');
+  row.push(field[1]===undefined?field[2]:field[1].replaceAll('""','"'));
+  offset=cell.lastIndex;
+  if(field[3]===',')continue;
+  if(row.length>1||row[0]!=='')rows.push(row);
+  row=[];
+ }
+ const [columns,...data]=rows;
+ // Match the merchandise amounts in XLSX. The *_total columns are Ozon's net settlements.
+ const skuColumn=columns.indexOf('item_sku');
+ const salesColumn=columns.indexOf('delivery_commission_amount');
+ const returnsColumn=columns.indexOf('return_commission_amount');
+ if([skuColumn,salesColumn,returnsColumn].some(column=>column<0)||new Set(columns).size!==columns.length){
+  throw Error('В CSV Ozon не найдены однозначные колонки SKU, суммы реализации и суммы возврата.');
+ }
+ if(data.some(row=>row.length!==columns.length||!/^\d+$/u.test(row[skuColumn])||
+  npdCents(row[salesColumn])===null||npdCents(row[returnsColumn])===null)){
+  throw Error('В отчёте CSV Ozon есть неполная или некорректная строка товара.');
+ }
+ return ozonRealizationTotals(data,salesColumn,returnsColumn);
+}
+
 function reportDate(date) {
  return ozonReportDay(date.includes('.')?date.split('.').reverse().join('-'):date);
 }
@@ -274,19 +321,14 @@ export function parseOzonNpdSheet(rows,period,{periodVerified=false}={}) {
  const columns=rows[header].map(workbookCell);
  const salesColumn=columns.findIndex(text=>/^реализовано на сумму/.test(text));
  const returnsColumn=columns.findIndex(text=>/^возвращено на сумму/.test(text));
- let skuColumn=-1;
+ let skuColumn=-1,numberColumn=-1;
  for(let row=header;row>=Math.max(0,header-2)&&skuColumn<0;row--){
-  skuColumn=rows[row].map(workbookCell).findIndex(text=>/^sku(?: ozon| товара)?$/.test(text));
+  const labels=rows[row].map(workbookCell);
+  skuColumn=labels.findIndex(text=>/^sku(?: ozon| товара)?$/.test(text));
+  if(skuColumn>=0)numberColumn=labels.indexOf('№ п/п');
  }
  if(skuColumn<0)throw Error('В отчёте Ozon не найден столбец SKU.');
- let sales=0,returns=0,count=0;
- for(const row of rows.slice(header+1)){
-  if(!/^\d+$/.test(String(row[skuColumn]??'').trim()))continue;
-  sales+=workbookAmount(row[salesColumn]);
-  returns+=workbookAmount(row[returnsColumn]);
-  count++;
- }
- if(!count)throw Error('В отчёте Ozon не найдены строки товаров. Сверьте сумму в закрывающем документе.');
- returns=Math.abs(returns);
- return {amount:sales-returns,sales,returns};
+ const products=rows.slice(header+1).filter(row=>/^\d+$/u.test(String(row[skuColumn]??'').trim())&&
+  (numberColumn<0||/^[1-9]\d*$/u.test(String(row[numberColumn]??'').trim())));
+ return ozonRealizationTotals(products,salesColumn,returnsColumn);
 }

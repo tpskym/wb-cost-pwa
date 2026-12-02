@@ -2,8 +2,8 @@ import {marketRequest, redact} from './marketplace-api.js?v=0.2.448';
 import {dayKey} from './ozon-analytics.js?v=0.2.392';
 import {safeFilename} from './attachments.js?v=0.2.392';
 import {downloadWbNpdDocument, isWbBuyoutNotice, loadOzonNpdDocument, loadWbNpdDocuments, loadWbNpdSales,
- npdAmounts, npdCents, npdMonth, parseOzonNpdSheet, previousNpdMonth, readWbBuyoutNotice,
- selectOzonNpdReport} from './npd-tax-data.js?v=0.2.454';
+ npdAmounts, npdCents, npdMonth, parseOzonNpdSheet, previousNpdMonth, readOzonNpdCsv, readWbBuyoutNotice,
+ selectOzonNpdReport} from './npd-tax-data.js?v=0.2.455';
 
 const kinds=[
  {id:'wbSales',label:'Wildberries · продажи',rate:4,basis:'«Всего стоимость реализованного товара» в основном отчёте.',
@@ -20,7 +20,7 @@ const dateLabel=date=>date.split('-').reverse().join('.');
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const maxWorkbookSize=30*1024*1024;
 const parseWorkbook=async(file,market)=>{
- const {readSheet,readOzonSheet}=await import('./ozon-workbook-runtime.js?v=0.2.454');
+ const {readSheet,readOzonSheet}=await import('./ozon-workbook-runtime.js?v=0.2.455');
  return (market==='ozon'?readOzonSheet:readSheet)(file);
 };
 
@@ -214,9 +214,10 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
   catch(error){if(!signal.aborted)current.actionMessage=redact(error.message,credentials);}
   finally{pending=null;if(!disposed)draw();}
  }
- async function readOzon(file,period,verified){
-  if(file.size>maxWorkbookSize)throw Error('XLSX больше 30 МБ. Сверьте итоговую сумму по файлу и введите её вручную.');
-  return parseOzonNpdSheet(await readWorkbook(file,'ozon'),period,{periodVerified:verified});
+ async function readOzon(file,period,{periodVerified=false,fromApi=false}={}){
+  if(file.size>maxWorkbookSize)throw Error('Отчёт больше 30 МБ. Сверьте итоговую сумму по файлу и введите её вручную.');
+  const csv=fromApi?await readOzonNpdCsv(file,{periodVerified}):null;
+  return csv??parseOzonNpdSheet(await readWorkbook(file,'ozon'),period,{periodVerified});
  }
  ozonTestButton.onclick=()=>{
   if(!form.reportValidity())return;
@@ -304,9 +305,9 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
       file=await response.blob();
      }catch{
       signal.throwIfAborted();
-      throw Error('Ozon сформировал отчёт. Скачайте его в «Документах» и импортируйте XLSX, чтобы получить суммы.');
+      throw Error('Ozon сформировал отчёт, но скачать его автоматически не удалось. Закрывающий XLSX из кабинета можно импортировать в «Документах и импорте».');
      }
-     const data=await readOzon(file,period,!report.verifyPeriod);
+     const data=await readOzon(file,period,{periodVerified:!report.verifyPeriod,fromApi:true});
      signal.throwIfAborted();
      applyOzon(current,data);
     })
@@ -318,7 +319,7 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
   fileInput.value='';
   if(!file)return;
   return run(async(current,_call,signal)=>{
-   const data=await readOzon(file,selectedPeriod(),false);
+   const data=await readOzon(file,selectedPeriod());
    signal.throwIfAborted();
    applyOzon(current,data);
   });
