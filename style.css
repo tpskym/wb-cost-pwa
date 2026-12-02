@@ -1195,14 +1195,16 @@ main[data-workspace="analytics"]{max-width:none;padding-inline:clamp(16px,2vw,28
 .promotion-day-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .promotion-day-heading time{white-space:nowrap}
 .promotion-day-heading .icon-action{width:44px;min-width:44px;height:44px;margin:0;border-radius:10px}
-.promotion-period-table tr>:first-child:not(.promotion-breakdown-campaign){
+.promotion-period-table tr>:first-child:where(:not(.promotion-breakdown-campaign)){
  position:sticky;left:0;z-index:1;min-width:var(--promotion-metric-width);max-width:var(--promotion-metric-width);background:#f4f7f0;
 }
 .promotion-period-table thead tr>:first-child{z-index:3;background:#eaf0e4}
 .promotion-period-table td{white-space:nowrap;background:#fff}
 .promotion-summary-table td{font-weight:650}
+.promotion-period-table .promotion-period-total{background:#edf3e6;border-left:1px solid #d5decf;font-weight:700}
+.promotion-period-table th.promotion-period-total{min-width:94px}
 .promotion-breakdown-table{
- table-layout:fixed;width:max(100%,calc(var(--promotion-metric-width) + var(--promotion-campaign-width) + var(--promotion-days) * var(--promotion-day-width)));
+ table-layout:fixed;width:max(100%,calc(var(--promotion-metric-width) + var(--promotion-campaign-width) + var(--promotion-value-columns) * var(--promotion-day-width)));
 }
 .promotion-breakdown-table col:first-child{width:var(--promotion-metric-width)}
 .promotion-breakdown-table col:nth-child(2){width:var(--promotion-campaign-width)}

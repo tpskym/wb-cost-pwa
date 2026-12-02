@@ -131,22 +131,35 @@ function dayHeading(day,busy){
  </div>`;
 }
 
+function aggregateMetricValues(values,aggregation){
+ const available=values.filter(value=>value!=null);
+ if(!available.length)return null;
+ const sum=available.reduce((total,value)=>total+value,0);
+ return aggregation==='average'?sum/available.length:sum;
+}
+
+const periodTotalHeader='<th scope="col" class="promotion-period-total" title="Итого за выбранные даты">Итого</th>';
+
+function metricCells(values,unit,aggregation){
+ const title=aggregation==='average'?'Среднее по дням':'Сумма по дням';
+ return values.map(value=>`<td>${display(value,unit)}</td>`).join('')+
+  `<td class="promotion-period-total" title="${title}">${display(aggregateMetricValues(values,aggregation),unit)}</td>`;
+}
+
 function summaryMarkup(days,summary,dateHeaders){
- const average=(campaigns,measure)=>{
-  const values=Array.from(campaigns.values(),measure).filter(value=>value!==null);
-  return ratio(values.reduce((sum,value)=>sum+value,0),values.length);
- };
  return `<h2 class="promotion-table-title" id="promotion-summary-title">Итого по всем кампаниям</h2>
  <p class="promotion-caption">Суммы по доступным данным. Средние по кампаниям учитывают нулевые значения.</p>
  <div class="analytics-cluster-results promotion-summary-scroll" role="region" aria-labelledby="promotion-summary-title" tabindex="0">
   <table class="analytics-cluster-table promotion-period-table promotion-summary-table" data-promotion-table="summary">
-   <thead><tr><th scope="col">Показатель</th>${dateHeaders}</tr></thead>
-   <tbody>${dailyMetrics.map(([label,measure,unit,aggregation])=>`<tr><th scope="row">${label}</th>
-    ${days.map(({day})=>{
+   <thead><tr><th scope="col">Показатель</th>${dateHeaders}${periodTotalHeader}</tr></thead>
+   <tbody>${dailyMetrics.map(([label,measure,unit,aggregation])=>{
+    const values=days.map(({day})=>{
      const data=summary.get(day);
-     const value=data?(aggregation==='average'?average(data.campaigns,measure):measure(data.totals)):null;
-     return `<td>${display(value,unit)}</td>`;
-    }).join('')}</tr>`).join('')}</tbody>
+     if(!data)return null;
+     return aggregation==='average'?aggregateMetricValues(Array.from(data.campaigns.values(),measure),aggregation):measure(data.totals);
+    });
+    return `<tr><th scope="row">${label}</th>${metricCells(values,unit,aggregation)}</tr>`;
+   }).join('')}</tbody>
   </table>
  </div>`;
 }
@@ -155,17 +168,17 @@ function campaignBreakdownMarkup(days,summary,campaigns,dateHeaders){
  if(!campaigns.length)return '';
  return `<h2 class="promotion-table-title" id="promotion-breakdown-title">По кампаниям</h2>
  <div class="analytics-cluster-results promotion-breakdown-scroll" role="region" aria-labelledby="promotion-breakdown-title" tabindex="0">
-  <table class="analytics-cluster-table promotion-period-table promotion-breakdown-table" data-promotion-table="campaigns" style="--promotion-days:${days.length}">
-   <colgroup><col><col><col span="${days.length}"></colgroup>
+  <table class="analytics-cluster-table promotion-period-table promotion-breakdown-table" data-promotion-table="campaigns" style="--promotion-value-columns:${days.length+1}">
+   <colgroup><col><col><col span="${days.length+1}"></colgroup>
    <thead><tr><th scope="col">Показатель</th><th scope="col" class="promotion-breakdown-campaign">Кампания</th>
-    ${dateHeaders}</tr></thead>
-   ${dailyMetrics.map(([label,measure,unit])=>`<tbody>${campaigns.map(([id,name],index)=>`<tr>
+    ${dateHeaders}${periodTotalHeader}</tr></thead>
+   ${dailyMetrics.map(([label,measure,unit,aggregation])=>`<tbody>${campaigns.map(([id,name],index)=>`<tr>
     ${index===0?`<th scope="rowgroup" rowspan="${campaigns.length}"><span>${label}</span></th>`:''}
     <th scope="row" class="promotion-breakdown-campaign">${esc(name)}</th>
-    ${days.map(({day})=>{
+    ${metricCells(days.map(({day})=>{
      const metrics=summary.get(day)?.campaigns.get(id);
-     return `<td>${display(metrics?measure(metrics):null,unit)}</td>`;
-    }).join('')}</tr>`).join('')}</tbody>`).join('')}
+     return metrics?measure(metrics):null;
+    }),unit,aggregation)}</tr>`).join('')}</tbody>`).join('')}
   </table>
  </div>`;
 }
@@ -192,14 +205,15 @@ function dailyMarkup(groups,{summary,campaigns,source,notices,busy,grouped,campa
  <div class="analytics-cluster-results promotion-daily-scroll" role="region" aria-label="Оплата за клик по дням" tabindex="0">
   <table class="analytics-cluster-table promotion-period-table promotion-daily-table" data-promotion-table="products">
    <thead><tr><th scope="col">Показатель</th>${!grouped&&(!campaignFiltered||visible.length)?
-    days.map(({day})=>`<th scope="col">${dayHeading(day,busy)}${noteButton(day,groups[0],0)}</th>`).join(''):dateHeaders}</tr></thead>
+    days.map(({day})=>`<th scope="col">${dayHeading(day,busy)}${noteButton(day,groups[0],0)}</th>`).join(''):dateHeaders}${periodTotalHeader}</tr></thead>
    ${visible.map((group,index)=>{
-    const heading=grouped?`<tr class="promotion-campaign-row"><th scope="rowgroup" colspan="${days.length+1}">
+    const heading=grouped?`<tr class="promotion-campaign-row"><th scope="rowgroup" colspan="${days.length+2}">
      <span>${esc(group.campaignTitle||'Нет статистики за период')}</span></th></tr>`:'';
     return `<tbody data-promotion-rows="${esc(group.id)}">${heading}
-     ${grouped?`<tr class="promotion-notes-row"><th scope="row">Заметки</th>${days.map(({day})=>`<td>${noteButton(day,group,index)}</td>`).join('')}</tr>`:''}
-     ${group.hasData?dailyMetrics.map(([label,measure,unit])=>`<tr><th scope="row">${label}</th>
-      ${group.days.map(({metrics})=>`<td>${display(metrics?measure(metrics):null,unit)}</td>`).join('')}</tr>`).join(''):''}</tbody>`;
+     ${grouped?`<tr class="promotion-notes-row"><th scope="row">Заметки</th>
+      ${days.map(({day})=>`<td>${noteButton(day,group,index)}</td>`).join('')}<td class="promotion-period-total"></td></tr>`:''}
+     ${group.hasData?dailyMetrics.map(([label,measure,unit,aggregation])=>`<tr><th scope="row">${label}</th>
+      ${metricCells(group.days.map(({metrics})=>metrics?measure(metrics):null),unit,aggregation)}</tr>`).join(''):''}</tbody>`;
    }).join('')}
   </table>
  </div>`;
