@@ -8,8 +8,8 @@ const from=new Date(Date.now()-5*86400000).toISOString().slice(0,10),to=new Date
 const posting=(status='delivered')=>({posting_number:'123-1',status,substatus:'posting_received',created_at:date(),products:[{offer_id:'AW',sku:44,name:'Подставка',quantity:2,price:{amount:'395.50',currency:'RUB'},is_marketplace_buyout:false}]});
 test('orders network has a closed read-only allowlist and uses current Ozon APIs',async()=>{
  const credentials={wbToken:'wb-test',ozonKey:'oz-test',ozonClient:'client'};let calls=0;
- for(const [op,path] of [['ozonFbs','/v4/posting/fbs/list'],['ozonFbo','/v3/posting/fbo/list'],['wbStatuses','/api/v3/orders/status'],['wbOrders','/api/v3/orders']])await orderRequest(op,credentials,{limit:100},async(url,options)=>{calls++;assert.equal(new URL(url).pathname,path);assert.equal(options.credentials,'omit');assert.equal(options.redirect,'error');assert.ok(['GET','POST'].includes(options.method));return Response.json({});});
- await assert.rejects(()=>orderRequest('cancel',credentials,{},()=>{calls++;}),/Недопустимая/);assert.equal(calls,4);await assert.rejects(()=>orderRequest('ozonFbs',{},{}),/API и доступы/);
+ for(const [op,path] of [['ozonFbs','/v4/posting/fbs/list'],['ozonFbsGet','/v3/posting/fbs/get'],['ozonFbo','/v3/posting/fbo/list'],['wbStatuses','/api/v3/orders/status'],['wbOrders','/api/v3/orders']])await orderRequest(op,credentials,{limit:100},async(url,options)=>{calls++;assert.equal(new URL(url).pathname,path);assert.equal(options.credentials,'omit');assert.equal(options.redirect,'error');assert.ok(['GET','POST'].includes(options.method));return Response.json({});});
+ await assert.rejects(()=>orderRequest('cancel',credentials,{},()=>{calls++;}),/Недопустимая/);assert.equal(calls,5);await assert.rejects(()=>orderRequest('ozonFbs',{},{}),/API и доступы/);
 });
 test('order network errors distinguish an unavailable host from a response timeout',async()=>{
  const credentials={wbToken:'wb-test'};
@@ -122,6 +122,58 @@ test('a failed save keeps the existing order coverage and resumes from it again'
  assert.deepEqual(requests,[['ozonFbo','2026-11-09T21:00:00.000Z'],['ozonFbo','2026-11-09T21:00:00.000Z']]);
  assert.equal(database.orderSnapshots[0].to,'2026-11-11');
  dispose();dom.window.close();
+});
+
+test('FBS refresh checks older open Ozon postings and both graphs include the loaded empty day',async()=>{
+ const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
+ const post=(number,day,status='awaiting_deliver')=>({...posting(status),posting_number:number,
+  created_at:`2026-12-${day}T08:00:00Z`,substatus:''});
+ const older=post('older','01'),unknown=post('unknown','02'),recent=post('recent','03');
+ const multiLine={...older,products:[...older.products,{...older.products[0],sku:45}]};
+ const snapshot={source:'ozon-fbs',from:'2026-11-28',to:'2026-12-03',
+  rows:normalizeOzonPostings([multiLine,unknown,recent],'ozon-fbs')};
+ const database={products:[],orderSnapshots:[snapshot]},checked=[];
+ let statusAvailable=false;
+ const dispose=mountMarketplaceOrders({
+  root,database,now:()=>new Date('2026-12-04T08:00:00Z'),save:()=>true,
+  requester:async(operation,body)=>{
+   if(operation==='ozonFbs'){
+    assert.ok(['2026-12-02T21:00:00.000Z','2026-12-03T21:00:00.000Z'].includes(body.filter.since));
+    return {postings:statusAvailable?[]:[recent,post('pack','03','awaiting_packaging')],has_next:false};
+   }
+   assert.equal(operation,'ozonFbsGet');
+   checked.push(body.posting_number);
+   if(body.posting_number==='unknown'&&!statusAvailable)throw Error('HTTP 503');
+   if(body.posting_number==='recent')return {result:recent};
+   if(body.posting_number==='pack')return {result:post('pack','03','awaiting_packaging')};
+   return {result:post(body.posting_number,'01','delivering')};
+  }
+ });
+ try{
+  const $=selector=>root.querySelector(selector);
+  $('#orders-source').value='ozon-fbs';
+  $('#orders-source').oninput();
+  const range=()=>$('#orders-chart-range').textContent;
+  assert.match(range(),/03\.12\.2026$/);
+  $('#orders-attention').click();
+  await $('#orders-refresh').onclick();
+  assert.deepEqual(checked,['older','unknown']);
+  assert.match($('#orders-progress').textContent,/не удалось сверить статусы · отправлений 1/);
+  assert.equal($('[data-attention-ozon]').textContent,'3');
+  assert.equal($('[data-attention-ozon-ready]').textContent,'2');
+  assert.equal(root.querySelectorAll('.stock-item-row').length,3);
+  assert.match(range(),/04\.12\.2026$/);
+  assert.match($('#orders-chart [data-chart-day]:last-child').dataset.chartLabel,/04\.12\.2026.*Всего: 0/);
+  assert.match($('#orders-moving-chart [data-rolling-date]').textContent,/04\.12\.2026/);
+  assert.ok(database.orderSnapshots[0].rows.filter(row=>row.orderId==='older')
+   .every(row=>row.status==='Доставляется'&&row.orderedAt===older.created_at));
+  statusAvailable=true;
+  await $('#orders-refresh').onclick();
+  assert.deepEqual(checked,['older','unknown','unknown','recent','pack']);
+  assert.equal($('[data-attention-ozon]').textContent,'2');
+  assert.equal($('[data-attention-ozon-ready]').textContent,'1');
+  assert.equal(root.querySelectorAll('.stock-item-row').length,2);
+ }finally{dispose();dom.window.close();}
 });
 
 test('orders appear before slower hosts respond, and cancelled loads retain old snapshots',async()=>{

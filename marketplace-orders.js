@@ -6,7 +6,15 @@ import {tableProductPhoto,bindTablePhotos,enrichRowPhotos} from './marketplace-m
 import {redact} from './marketplace-api.js?v=0.2.392';
 import {dayKey,validDay} from './ozon-analytics.js?v=0.2.392';
 export const orderSources={'wb-fbs':'WB · FBS','wb-fbw':'WB · FBW','ozon-fbs':'Ozon · FBS','ozon-fbo':'Ozon · FBO'};
-const routes={wbOrders:['wb','GET','https://marketplace-api.wildberries.ru/api/v3/orders','Маркетплейс'],wbStatuses:['wb','POST','https://marketplace-api.wildberries.ru/api/v3/orders/status','Маркетплейс'],wbReportOrders:['wb','GET','https://statistics-api.wildberries.ru/api/v1/supplier/orders','Статистика'],wbReportSales:['wb','GET','https://statistics-api.wildberries.ru/api/v1/supplier/sales','Статистика'],ozonFbs:['ozon','POST','https://api-seller.ozon.ru/v4/posting/fbs/list','Posting FBS read-only'],ozonFbo:['ozon','POST','https://api-seller.ozon.ru/v3/posting/fbo/list','Posting FBO']};
+const routes={
+ wbOrders:['wb','GET','https://marketplace-api.wildberries.ru/api/v3/orders','Маркетплейс'],
+ wbStatuses:['wb','POST','https://marketplace-api.wildberries.ru/api/v3/orders/status','Маркетплейс'],
+ wbReportOrders:['wb','GET','https://statistics-api.wildberries.ru/api/v1/supplier/orders','Статистика'],
+ wbReportSales:['wb','GET','https://statistics-api.wildberries.ru/api/v1/supplier/sales','Статистика'],
+ ozonFbs:['ozon','POST','https://api-seller.ozon.ru/v4/posting/fbs/list','Posting FBS read-only'],
+ ozonFbsGet:['ozon','POST','https://api-seller.ozon.ru/v3/posting/fbs/get','Posting FBS read-only'],
+ ozonFbo:['ozon','POST','https://api-seller.ozon.ru/v3/posting/fbo/list','Posting FBO']
+};
 const lastRequest=new Map();
 export async function orderRequest(operation,credentials,body={},fetcher=fetch){
  const route=routes[operation];if(!route)throw Error('Недопустимая операция чтения заказов');const [market,method,address,role]=route,key=market==='wb'?credentials.wbToken:credentials.ozonKey;if(!key||(market==='ozon'&&!credentials.ozonClient))throw Error('Введите ключи в «API и доступы». Для '+market.toUpperCase()+' нужен доступ «'+role+'».');
@@ -46,7 +54,15 @@ const wbStatuses={sold:'Получен покупателем / выкуплен
 const supplierStatuses={new:'Заказан · ожидает сборки',confirm:'На сборке · ожидает отгрузки',complete:'В доставке',cancel:'Отменён продавцом',cancel_carrier:'Отменён перевозчиком'};
 const ozonStatuses={awaiting_registration:'Ожидает регистрации',acceptance_in_progress:'Приёмка',awaiting_approve:'Ожидает подтверждения',awaiting_packaging:'Ожидает сборки',awaiting_deliver:'Ожидает отгрузки',arbitration:'Спор',client_arbitration:'Спор покупателя',delivering:'Доставляется',driver_pickup:'У курьера',delivered:'Доставлен',cancelled:'Отменён',not_accepted:'Не принят',sent_by_seller:'Отправлен продавцом'};
 const ozonSubstatuses={posting_created:'Создан',posting_packing:'На упаковке',posting_transferring_to_delivery:'Передаётся в доставку',posting_on_way_to_city:'В пути в город доставки',posting_on_way_to_pickup_point:'В пути в ПВЗ',posting_in_pickup_point:'Ожидает получения в ПВЗ',posting_received:'Получен в ПВЗ',posting_delivered:'Доставлен курьером',posting_returned_to_warehouse:'Возвращён на склад',posting_canceled:'Отменён'};
-export function normalizeOzonPostings(postings,source){return postings.flatMap(posting=>(posting.products||[]).map((product,index)=>{const price=amount(product.price);return {id:source+':'+posting.posting_number+':'+(product.sku||product.offer_id||index),source,orderId:String(posting.posting_number),sku:String(product.offer_id||''),name:String(product.name||product.offer_id||''),orderedAt:posting.created_at||posting.in_process_at||'',dateLabel:posting.created_at?'Создано':'Начало обработки',eventAt:'',shipmentAt:posting.shipment_date||'',quantity:Number(product.quantity)||1,price,currency:product.price?.currency||product.currency_code||'RUB',status:ozonStatuses[posting.status]||'Неизвестный статус: '+posting.status,substatus:ozonSubstatuses[posting.substatus]||posting.substatus||'',rawStatus:[posting.status,posting.substatus].filter(Boolean).join(' / '),buyoutByMarketplace:product.is_marketplace_buyout===true};}));}
+function ozonPostingState(posting){
+ return {
+  shipmentAt:posting.shipment_date||'',
+  status:ozonStatuses[posting.status]||'Неизвестный статус: '+posting.status,
+  substatus:ozonSubstatuses[posting.substatus]||posting.substatus||'',
+  rawStatus:[posting.status,posting.substatus].filter(Boolean).join(' / ')
+ };
+}
+export function normalizeOzonPostings(postings,source){return postings.flatMap(posting=>(posting.products||[]).map((product,index)=>{const price=amount(product.price);return {id:source+':'+posting.posting_number+':'+(product.sku||product.offer_id||index),source,orderId:String(posting.posting_number),sku:String(product.offer_id||''),name:String(product.name||product.offer_id||''),orderedAt:posting.created_at||posting.in_process_at||'',dateLabel:posting.created_at?'Создано':'Начало обработки',eventAt:'',...ozonPostingState(posting),quantity:Number(product.quantity)||1,price,currency:product.price?.currency||product.currency_code||'RUB',buyoutByMarketplace:product.is_marketplace_buyout===true};}));}
 export function normalizeWBFbs(orders,statuses){const map=new Map(statuses.map(row=>[String(row.id),row]));return orders.map(order=>{const state=map.get(String(order.id)),code=state?.wbStatus,supplier=state?.supplierStatus;return {id:'wb-fbs:'+order.id,source:'wb-fbs',orderId:String(order.id),sku:String(order.article||''),name:String(order.article||order.nmId||''),orderedAt:order.createdAt||'',eventAt:'',shipmentAt:'',quantity:1,price:amount(order.convertedPrice??order.price)===null?null:amount(order.convertedPrice??order.price)/100,currency:Number(order.convertedCurrencyCode??order.currencyCode)===643?'RUB':String(order.convertedCurrencyCode??order.currencyCode??''),status:!state?'Статус не получен':code&&code!=='waiting'?(wbStatuses[code]||'Неизвестный статус: '+code):(supplierStatuses[supplier]||wbStatuses[code]||'Статус не получен'),substatus:supplierStatuses[supplier]||'',rawStatus:state?[supplier,code].filter(Boolean).join(' / '):'unknown'};});}
 export function normalizeWBReports(orders,sales){const map=new Map();for(const row of orders){if(!row.srid||/продавца/i.test(row.warehouseType||''))continue;map.set(row.srid,{id:'wb-fbw:'+row.srid,source:'wb-fbw',orderId:row.srid,sku:row.supplierArticle||'',name:row.subject||row.supplierArticle||'',orderedAt:row.date||'',eventAt:row.isCancel?row.cancelDate||'':'',shipmentAt:'',quantity:1,price:amount(row.finishedPrice),currency:'RUB',status:row.isCancel?'Отменён':'Заказан · этап доставки API не сообщает',substatus:row.warehouseType?'':'Схема склада в отчёте WB не указана',rawStatus:row.isCancel?'isCancel=true':'order',warehouseType:row.warehouseType||'Не указан'});}for(const sale of [...sales].sort((a,b)=>(a.date||'').localeCompare(b.date||''))){if(!sale.srid||/продавца/i.test(sale.warehouseType||''))continue;const row=map.get(sale.srid)||{id:'wb-fbw:'+sale.srid,source:'wb-fbw',orderId:sale.srid,sku:sale.supplierArticle||'',name:sale.subject||sale.supplierArticle||'',orderedAt:'',shipmentAt:'',quantity:1,price:amount(sale.finishedPrice),currency:'RUB',substatus:'',warehouseType:sale.warehouseType||'Не указан'};row.eventAt=sale.date||'';row.status=String(sale.saleID).startsWith('R')?'Возврат':String(sale.saleID).startsWith('S')?'Выкуплен':'Событие из отчёта продаж · тип не определён';row.rawStatus='saleID='+sale.saleID;map.set(sale.srid,row);}return [...map.values()];}
 export async function* readOzonPostingPages(source,period,request,{financialData=false,onProgress=()=>{},pause=ms=>new Promise(resolve=>setTimeout(resolve,ms)),signal}={}){
@@ -87,14 +103,38 @@ const orderStatusRank=status=>/отмен/i.test(status)?6:/возврат/i.tes
 export function sortOrderRows(rows){return [...rows].sort((a,b)=>Number(a.source.startsWith('ozon'))-Number(b.source.startsWith('ozon'))||orderStatusRank(a.status)-orderStatusRank(b.status)||a.status.localeCompare(b.status,'ru')||(b.orderedAt||b.eventAt).localeCompare(a.orderedAt||a.eventAt)||a.sku.localeCompare(b.sku,'ru'));}
 export function renderOrderTables(rows,products,formatDate=value=>value||'—'){const bySku=new Map(products.map(p=>[p.sku,p]));const bodies=['wb','ozon'].map(market=>{const items=rows.filter(row=>row.source.startsWith(market));if(!items.length)return '';const statuses=new Map();for(const row of items){if(!statuses.has(row.status))statuses.set(row.status,[]);statuses.get(row.status).push(row);}return `<tbody class="stock-market-group" data-market="${market}"><tr class="stock-platform-heading"><th colspan="7" scope="rowgroup"><span class="stock-market-badge">${market==='wb'?'WB':'OZ'}</span><strong>${market==='wb'?'Wildberries':'Ozon'}</strong><small>На этой странице: заказов ${new Set(items.map(row=>row.orderId)).size} · позиций ${items.length}</small></th></tr>${[...statuses].map(([status,group])=>`<tr class="stock-group-heading order-status-group"><th colspan="7" scope="rowgroup"><span class="order-status-dot" data-tone="${orderStatusRank(status)}"></span>${escape(status)}<span>Заказов: ${new Set(group.map(row=>row.orderId)).size} · позиций: ${group.length}</span></th></tr>${group.map(row=>{const product=bySku.get(row.sku),name=product?.name||row.name;return `<tr class="stock-item-row"><th scope="row" class="stock-product-cell"><div class="table-product-with-photo">${tableProductPhoto(row,product,market)}<span class="table-product-copy"><span class="sku-with-copy"><strong class="stock-sku">${escape(row.sku||'Артикул не получен')}</strong>${skuCopyButton(row.sku)}</span><small class="stock-product-name" title="${escape(name)}">${escape(name)}</small><button type="button" class="order-label-action" data-order-label-sku="${escape(row.sku||'')}" ${product?.labelPdf?.data?.startsWith('data:application/pdf;base64,')?'':'disabled'} title="${product?.labelPdf?.data?'Открыть этикетку этого товара':'Прикрепите PDF этикетки в карточке товара'}">${product?.labelPdf?.data?.startsWith('data:application/pdf;base64,')?'Открыть этикетку':'Нет этикетки'}</button></span></div></th><td class="order-id-cell">${escape(row.orderId)}<small class="stock-scheme">${orderSources[row.source]}</small></td><td class="order-date-cell">${escape(formatDate(row.orderedAt))}${row.dateLabel?'<small>'+escape(row.dateLabel)+'</small>':''}</td><td class="order-detail-cell">${escape(row.substatus||row.status)}${row.buyoutByMarketplace?'<small class="order-buyout">Выкуп маркетплейсом</small>':''}<details class="order-api-status"><summary>Статус API</summary><small>${escape(row.rawStatus)}</small></details></td><td class="stock-number">${row.quantity}</td><td class="stock-number">${row.price===null?'—':escape(new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(row.price)+' '+(row.currency==='RUB'?'₽':row.currency))}</td><td class="order-event-cell">${row.shipmentAt?'<small>Отгрузка</small>'+escape(formatDate(row.shipmentAt)):row.eventAt?'<small>Выкуп / возврат / отмена</small>'+escape(formatDate(row.eventAt)):'—'}</td></tr>`;}).join('')}`).join('')}</tbody>`;}).join('');return `<section class="stock-market order-market stock-combined-table"><div class="stock-table-scroll"><table class="stock-data-table order-data-table"><caption class="stock-sr-only">Заказы Wildberries и Ozon по статусам</caption><thead><tr><th scope="col">Артикул / товар</th><th scope="col">Заказ / схема</th><th scope="col">Дата заказа</th><th scope="col">Этап / подробности</th><th scope="col" class="stock-number">Кол-во</th><th scope="col" class="stock-number">Цена за шт.</th><th scope="col">Отгрузка / событие</th></tr></thead>${bodies}</table></div></section>`;}
 
-export function dailyOrderCounts(rows){const days=new Map(),seen=new Set();for(const row of rows){const key=row.source+':'+row.orderId;if(seen.has(key)||!row.orderedAt)continue;const stamp=/(?:Z|[+-]\d\d:\d\d)$/.test(row.orderedAt)?row.orderedAt:row.orderedAt+'+03:00',date=new Date(stamp);if(!Number.isFinite(date.getTime()))continue;seen.add(key);const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(date);if(!days.has(day))days.set(day,{day,wb:0,ozon:0});days.get(day)[row.source.startsWith('wb-')?'wb':'ozon']++;}if(!days.size)return [];const keys=[...days.keys()].sort(),result=[];for(let time=Date.parse(keys[0]+'T12:00:00Z'),end=Date.parse(keys.at(-1)+'T12:00:00Z');time<=end;time+=86400000){const day=new Date(time).toISOString().slice(0,10);result.push(days.get(day)||{day,wb:0,ozon:0});}return result;}
+export function dailyOrderCounts(rows,coverage){
+ const days=new Map(),seen=new Set();
+ for(const row of rows){
+  const key=row.source+':'+row.orderId;
+  if(seen.has(key)||!row.orderedAt)continue;
+  const stamp=/(?:Z|[+-]\d\d:\d\d)$/.test(row.orderedAt)?row.orderedAt:row.orderedAt+'+03:00';
+  const date=new Date(stamp);
+  if(!Number.isFinite(date.getTime()))continue;
+  seen.add(key);
+  const day=dayKey(date);
+  if(!days.has(day))days.set(day,{day,wb:0,ozon:0});
+  days.get(day)[row.source.startsWith('wb-')?'wb':'ozon']++;
+ }
+ const keys=[...days.keys()].sort();
+ const first=keys[0]??coverage?.from;
+ if(!first)return [];
+ const lastOrderDay=keys.at(-1),through=coverage?.to;
+ const last=through&&(!lastOrderDay||through>lastOrderDay)?through:lastOrderDay;
+ const result=[];
+ for(let time=Date.parse(first),end=Date.parse(last);time<=end;time+=86400000){
+  const day=new Date(time).toISOString().slice(0,10);
+  result.push(days.get(day)||{day,wb:0,ozon:0});
+ }
+ return result;
+}
 export function smoothOrderPath(points){if(!points.length)return '';if(points.length===1)return `M ${points[0][0]} ${points[0][1]}`;const slopes=points.slice(1).map((p,i)=>(p[1]-points[i][1])/(p[0]-points[i][0])),tangents=points.map((_,i)=>i===0?slopes[0]:i===points.length-1?slopes.at(-1):slopes[i-1]*slopes[i]<=0?0:2/(1/slopes[i-1]+1/slopes[i]));return `M ${points[0][0]} ${points[0][1]}`+points.slice(1).map((p,i)=>{const a=points[i],dx=(p[0]-a[0])/3;return ` C ${a[0]+dx} ${a[1]+tangents[i]*dx} ${p[0]-dx} ${p[1]-tangents[i+1]*dx} ${p[0]} ${p[1]}`;}).join('');}
-export function rollingOrders5Days(rows){const days=dailyOrderCounts(rows),values=new Map(days.map(d=>[d.day,d.wb+d.ozon]));return days.map(d=>{let sum=0;const time=Date.parse(d.day+'T12:00:00Z');for(let offset=0;offset<5;offset++)sum+=values.get(new Date(time-offset*86400000).toISOString().slice(0,10))||0;return {day:d.day,average:sum/5};});}
+export function rollingOrders5Days(rows,coverage){const days=dailyOrderCounts(rows,coverage),values=new Map(days.map(d=>[d.day,d.wb+d.ozon]));return days.map(d=>{let sum=0;const time=Date.parse(d.day+'T12:00:00Z');for(let offset=0;offset<5;offset++)sum+=values.get(new Date(time-offset*86400000).toISOString().slice(0,10))||0;return {day:d.day,average:sum/5};});}
 export function chartPeriodKey(day,period='days'){if(period==='months')return day.slice(0,7)+'-01';if(period==='weeks'){const date=new Date(day+'T12:00:00Z');date.setUTCDate(date.getUTCDate()-(date.getUTCDay()+6)%7);return date.toISOString().slice(0,10);}return day;}
 const chartWindowSize=14;
-export function orderChartPeriods(rows,period='days'){
+export function orderChartPeriods(rows,period='days',coverage){
  const buckets=new Map();
- for(const day of dailyOrderCounts(rows)){
+ for(const day of dailyOrderCounts(rows,coverage)){
   const key=chartPeriodKey(day.day,period);
   if(!buckets.has(key))buckets.set(key,{day:key,wb:0,ozon:0});
   const bucket=buckets.get(key);
@@ -103,9 +143,9 @@ export function orderChartPeriods(rows,period='days'){
  }
  return [...buckets.values()];
 }
-export function rollingChartPeriods(rows,period='days'){
+export function rollingChartPeriods(rows,period='days',coverage){
  const buckets=new Map();
- for(const day of rollingOrders5Days(rows)){
+ for(const day of rollingOrders5Days(rows,coverage)){
   const key=chartPeriodKey(day.day,period);
   buckets.set(key,{...day,periodDay:key});
  }
@@ -211,7 +251,6 @@ function renderOrderMoney(money,showProfit){
  return `<dl class="orders-period-money"><div><dt>Сумма заказов</dt><dd>${missingRevenue&&missingRevenue===saleLines?'Нет данных':format.format(revenue)}</dd>${missingRevenue?`<small>Без данных по ${missingRevenue} поз.</small>`:''}</div>${showProfit?`<div><dt>Расчётная прибыль</dt><dd>${missingProfit&&missingProfit===lines?'Нет данных':format.format(profit)}</dd>${missingProfit?`<small>Без расчёта по ${missingProfit} поз.</small>` :''}${profitRevenue>0?`<dl class="orders-profit-breakdown">${orderCostBreakdown.map(([key,label])=>`<div><dt>${label}</dt><dd>${format.format(money[key])}</dd></div>`).join('')}</dl>`:''}</div><div><dt>Прибыль по выкупленным</dt><dd>${money.missingPurchasedProfit&&money.missingPurchasedProfit===money.purchasedLines?'Нет данных':format.format(money.purchasedProfit)}</dd>${money.missingPurchasedProfit?`<small>Без расчёта по ${money.missingPurchasedProfit} поз.</small>`:''}</div><div><dt>Себестоимость</dt><dd>${missingCost&&missingCost===saleLines?'Нет данных':format.format(cost)}</dd>${missingCost?`<small>Без расчёта по ${missingCost} поз.</small>`:''}</div><div><dt>Маржинальность</dt><dd>${profitRevenue>0?(profit/profitRevenue).toLocaleString('ru-RU',{style:'percent',maximumFractionDigits:1}):'—'}</dd>${missingProfit?'<small>По рассчитанным позициям</small>':''}</div>`:''}</dl>`;
 }
 function sharedOrderPeriod(snapshots){
- const validDay=day=>/^\d{4}-\d{2}-\d{2}$/.test(day)&&Number.isFinite(Date.parse(day));
  const periods=snapshots.filter(({from,to})=>validDay(from)&&validDay(to)&&from<=to);
  if(!periods.length)return undefined;
  const from=periods.map(period=>period.from).sort().at(-1);
@@ -281,8 +320,37 @@ function renderDailyOrderChart(days,type,containerWidth,period,statistics='',has
 }
 export function orderActionCounts(rows){const selected=rows.filter(requiresSellerAction),count=items=>new Set(items.map(row=>row.source+':'+(row.orderId||row.id))).size;return {orders:count(selected),wb:count(selected.filter(row=>row.source.startsWith('wb-'))),ozon:count(selected.filter(row=>row.source.startsWith('ozon-'))),positions:selected.length};}
 export function requiresSellerAction(row){return row.source?.endsWith('-fbs')&&[row.status].some(s=>['Заказан · ожидает сборки','На сборке · ожидает отгрузки','Ожидает сборки','Ожидает отгрузки','Ожидает подтверждения','Ожидает регистрации'].includes(s));}
-function mergeOrderRows(saved,received,photos){
- const merged=new Map(saved.map(row=>[row.id,row]));
+async function refreshOpenOzonPostings(saved,received,request,progress,signal){
+ const current=new Set(received.map(row=>row.orderId));
+ const pending=new Set(saved.filter(row=>requiresSellerAction(row)&&row.orderId&&!current.has(row.orderId))
+  .map(row=>row.orderId));
+ const states=new Map();
+ let failed=0;
+ if(pending.size)progress('Сверяем статусы сохранённых отправлений Ozon · FBS…');
+ for(const number of pending){
+  try{
+   const {result}=await request('ozonFbsGet',{posting_number:number});
+   signal.throwIfAborted();
+   if(result?.posting_number!==number||!result.status)throw Error('Ozon не вернул статус отправления.');
+   states.set(number,ozonPostingState(result));
+  }catch{
+   signal.throwIfAborted();
+   failed++;
+  }
+ }
+ return {states,failed};
+}
+function mergeOrderRows(saved,received,photos,states=new Map()){
+ for(const row of received){
+  if(row.source==='ozon-fbs'){
+   const {shipmentAt,status,substatus,rawStatus}=row;
+   states.set(row.orderId,{shipmentAt,status,substatus,rawStatus});
+  }
+ }
+ const merged=new Map(saved.map(row=>{
+  const state=row.source==='ozon-fbs'?states.get(row.orderId):null;
+  return [row.id,state?{...row,...state}:row];
+ }));
  const refreshed=received.map(row=>{
   const old=merged.get(row.id);
   let updated=row;
@@ -321,13 +389,13 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
  </div>
  <div class="orders-chart-grid"><section class="orders-daily-chart" id="orders-chart"></section><section class="orders-daily-chart rolling-orders-chart" id="orders-moving-chart"></section></div></div><button type="button" id="orders-attention" class="orders-attention-summary" aria-pressed="false" aria-labelledby="orders-attention-title" aria-describedby="orders-attention-counts" aria-controls="orders-table">
  <span class="orders-attention-copy"><strong id="orders-attention-title">Требуют внимания сейчас</strong><small>По загруженным данным · все страницы выбранной схемы</small></span>
- <span id="orders-attention-counts" class="orders-attention-counts"><b data-attention-count></b><span>WB <strong data-attention-wb></strong></span><span>Ozon <strong data-attention-ozon></strong></span></span>
+ <span id="orders-attention-counts" class="orders-attention-counts"><b data-attention-count></b><span>WB <strong data-attention-wb></strong></span><span>Ozon <strong data-attention-ozon></strong> · к отгрузке <strong data-attention-ozon-ready></strong></span></span>
  </button><div id="orders-table"></div><div class="table-pagination"><button type="button" id="orders-prev">Назад</button><span id="orders-page" aria-live="polite"></span><button id="orders-next">Далее</button></div></div></div></section>`;
  const $=s=>root.querySelector(s),date=value=>{if(!value)return '—';const d=new Date(/(?:Z|[+-]\d\d:\d\d)$/.test(value)?value:value+'+03:00');return Number.isNaN(d.getTime())?value:new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'}).format(d);};
  const chart=$('#orders-chart'),moving=$('#orders-moving-chart'),range=$('#orders-chart-range');
  const earlier=$('#orders-chart-earlier'),later=$('#orders-chart-later'),position=$('#orders-chart-position');
  const view=root.ownerDocument.defaultView;
- let chartStart=null,chartRows=[],dailyPeriods=[],movingPeriods=[],hasProcessingDates=false;
+ let chartStart=null,chartRows=[],chartCoverage,dailyPeriods=[],movingPeriods=[],hasProcessingDates=false;
  let plotted=[],shownStart=0,animationFrame=null,animationTarget=null;
  const lastStart=()=>Math.max(0,dailyPeriods.length-chartWindowSize);
  const activeStart=()=>Math.min(chartStart??lastStart(),lastStart());
@@ -389,8 +457,8 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
   syncChartWindow();
  }
  function updateChartPeriods(){
-  dailyPeriods=orderChartPeriods(chartRows,chartPeriod);
-  movingPeriods=rollingChartPeriods(chartRows,chartPeriod);
+  dailyPeriods=orderChartPeriods(chartRows,chartPeriod,chartCoverage);
+  movingPeriods=rollingChartPeriods(chartRows,chartPeriod,chartCoverage);
   drawCharts();
  }
  function setChartStart(next){
@@ -474,18 +542,20 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
   chartResize.observe(root);
  }
  const attentionButton=$('#orders-attention');
- const setActionOnly=(checked,restoreSidebarFocus=false)=>{
-  actionOnly=checked;
-  const available=database.orderSnapshots.flatMap(snapshot=>snapshot.rows);
+ function syncActionStatusFilters(available){
   for(const market of ['wb','ozon']){
    statusFilters[market].clear();
-   if(!checked)continue;
+   if(!actionOnly)continue;
    for(const row of available){
     if(row.source.startsWith(market+'-')&&requiresSellerAction(row)){
      for(const status of [row.status,row.substatus].filter(Boolean))statusFilters[market].add(status);
     }
    }
   }
+ }
+ const setActionOnly=(checked,restoreSidebarFocus=false)=>{
+  actionOnly=checked;
+  if(!checked)syncActionStatusFilters([]);
   page=0;
   draw();
   if(restoreSidebarFocus)$('[data-action-only]').focus({preventScroll:true});
@@ -496,12 +566,16 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
  $('[data-attention-count]').textContent=attention.orders;
  $('[data-attention-wb]').textContent=attention.wb;
  $('[data-attention-ozon]').textContent=attention.ozon;
+ $('[data-attention-ozon-ready]').textContent=orderActionCounts(all.filter(row=>row.source==='ozon-fbs'&&row.status==='Ожидает отгрузки')).ozon;
  $('#orders-sync-status').innerHTML=Object.entries(orderSources).filter(([id])=>selected==='all'||selected===id).map(([id,name])=>{const snapshot=snapshots.find(s=>s.source===id);return `<p><strong>${name}:</strong> ${renderFreshness(snapshot?.updatedAt,Date.now(),name)}${snapshot?' · период '+escape(snapshot.from)+' — '+escape(snapshot.to)+' · строк '+snapshot.rows.length:''}</p>`;}).join('');
- $('#orders-statistics').innerHTML=renderOrderStatisticCards(all,profitForRow,sharedOrderPeriod(snapshots));
+ chartCoverage=sharedOrderPeriod(snapshots);
+ $('#orders-statistics').innerHTML=renderOrderStatisticCards(all,profitForRow,chartCoverage);
  chartRows=all;
  hasProcessingDates=all.some(row=>row.dateLabel==='Начало обработки');
  updateChartPeriods();
- const available=database.orderSnapshots.flatMap(s=>s.rows),statusRoot=$('#orders-status');const opened=new Map([...statusRoot.querySelectorAll('details')].map(d=>[d.dataset.market,d.open]));statusRoot.innerHTML='<div class="order-status-heading"><strong>Статусы</strong><button type="button" data-status-reset>Сбросить</button></div><label class="order-action-toggle"><input type="checkbox" data-action-only '+(actionOnly?'checked':'')+'><span><strong>Собрать и отгрузить <b class="order-action-count" data-action-count>'+attention.orders+'</b></strong><small>WB и Ozon · только статусы, требующие действий</small></span></label>'+['wb','ozon'].map(market=>{const marketRows=available.filter(row=>row.source.startsWith(market+'-')),statuses=[...new Set(marketRows.flatMap(row=>[row.status,row.substatus].filter(Boolean)))].sort((a,b)=>a.localeCompare(b,'ru')),chosen=statusFilters[market];return `<details data-market="${market}" ${opened.get(market)!==false?'open':''}><summary>${market==='wb'?'Wildberries':'Ozon'} · ${chosen.size?'выбрано '+chosen.size:'все статусы'}</summary><div class="order-status-options"><label><input type="checkbox" data-status-all="${market}" ${chosen.size?'':'checked'}> Все статусы ${market==='wb'?'WB':'Ozon'}</label>${statuses.map((status,index)=>`<label><input type="checkbox" data-status-market="${market}" data-status-index="${index}" value="${escape(status)}" ${chosen.has(status)?'checked':''}><span>${escape(status)}</span></label>`).join('')}${statuses.length?'':'<p>Сначала загрузите заказы</p>'}</div></details>`;}).join('');statusRoot.querySelector('[data-action-only]').onchange=event=>{
+ const available=database.orderSnapshots.flatMap(s=>s.rows),statusRoot=$('#orders-status');
+ if(actionOnly)syncActionStatusFilters(available);
+ const opened=new Map([...statusRoot.querySelectorAll('details')].map(d=>[d.dataset.market,d.open]));statusRoot.innerHTML='<div class="order-status-heading"><strong>Статусы</strong><button type="button" data-status-reset>Сбросить</button></div><label class="order-action-toggle"><input type="checkbox" data-action-only '+(actionOnly?'checked':'')+'><span><strong>Собрать и отгрузить <b class="order-action-count" data-action-count>'+attention.orders+'</b></strong><small>WB и Ozon · только статусы, требующие действий</small></span></label>'+['wb','ozon'].map(market=>{const marketRows=available.filter(row=>row.source.startsWith(market+'-')),statuses=[...new Set(marketRows.flatMap(row=>[row.status,row.substatus].filter(Boolean)))].sort((a,b)=>a.localeCompare(b,'ru')),chosen=statusFilters[market];return `<details data-market="${market}" ${opened.get(market)!==false?'open':''}><summary>${market==='wb'?'Wildberries':'Ozon'} · ${chosen.size?'выбрано '+chosen.size:'все статусы'}</summary><div class="order-status-options"><label><input type="checkbox" data-status-all="${market}" ${chosen.size?'':'checked'}> Все статусы ${market==='wb'?'WB':'Ozon'}</label>${statuses.map((status,index)=>`<label><input type="checkbox" data-status-market="${market}" data-status-index="${index}" value="${escape(status)}" ${chosen.has(status)?'checked':''}><span>${escape(status)}</span></label>`).join('')}${statuses.length?'':'<p>Сначала загрузите заказы</p>'}</div></details>`;}).join('');statusRoot.querySelector('[data-action-only]').onchange=event=>{
   setActionOnly(event.target.checked,event.target===root.ownerDocument.activeElement);
  };statusRoot.querySelector('[data-status-reset]').onclick=()=>{actionOnly=false;statusFilters.wb.clear();statusFilters.ozon.clear();page=0;draw();};statusRoot.querySelectorAll('[data-status-all]').forEach(input=>input.onchange=()=>{actionOnly=false;statusFilters[input.dataset.statusAll].clear();page=0;draw();});statusRoot.querySelectorAll('[data-status-market]').forEach(input=>input.onchange=()=>{actionOnly=false;const chosen=statusFilters[input.dataset.statusMarket];if(input.checked)chosen.add(input.value);else chosen.delete(input.value);const market=input.dataset.statusMarket,value=input.value;page=0;draw();[...statusRoot.querySelectorAll('[data-status-market]')].find(e=>e.dataset.statusMarket===market&&e.value===value)?.focus({preventScroll:true});});const query=$('#orders-query').value.trim().toLocaleLowerCase();const rows=all.filter(row=>{const chosen=statusFilters[row.source.startsWith('wb-')?'wb':'ozon'];return (!actionOnly||requiresSellerAction(row))&&(!chosen.size||chosen.has(row.status)||chosen.has(row.substatus))&&(!query||[row.name,row.sku,row.orderId,products().find(p=>p.sku===row.sku)?.name||''].some(v=>v.toLocaleLowerCase().includes(query)));});const sorted=sortOrderRows(rows);const pages=Math.max(1,Math.ceil(rows.length/50));page=Math.min(page,pages-1);$('#orders-count').textContent='Позиций: '+rows.length+' · даты и время — Москва';$('#orders-table').innerHTML=rows.length?renderOrderTables(sorted.slice(page*50,(page+1)*50),products(),date):'<p>Заказов для выбранного фильтра нет. Проверьте даты и статус загрузки каждой схемы.</p>';bindTablePhotos(root,database);mountFreshness(root);$('#orders-page').textContent=pages===1?'Показано позиций: '+rows.length:'Страница '+(page+1)+' из '+pages+' · '+(page*50+1)+'–'+Math.min(rows.length,(page+1)*50)+' из '+rows.length;$('#orders-prev').hidden=pages===1;$('#orders-next').hidden=pages===1;$('#orders-page').parentElement.hidden=rows.length===0;$('#orders-prev').disabled=page===0;$('#orders-next').disabled=page>=pages-1;};
  $('#orders-open-keys').onclick=onOpenApi;
@@ -573,12 +647,14 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
      if(resume>to)from=to;
      const period=orderPeriod(from,to,clickedAt.getTime());
      const rows=await loadOrderSource(id,period,request,message=>progress(id,message));
+     const review=id==='ozon-fbs'?
+      await refreshOpenOzonPostings(saved?.rows??[],rows,request,message=>progress(id,message),signal):null;
      const persist=saves.then(async()=>{
       if(signal.aborted||!root.isConnected)return;
       const previous=database.orderSnapshots;
       const photos=new Map(previous.filter(snapshot=>snapshot.source.startsWith(market+'-')).flatMap(snapshot=>
        snapshot.rows.filter(row=>row.imageUrl).map(row=>[row.sku,row.imageUrl])));
-      const {merged,refreshed}=mergeOrderRows(saved?.rows??[],rows,photos);
+      const {merged,refreshed}=mergeOrderRows(saved?.rows??[],rows,photos,review?.states);
       if(merged.length>100000)throw Error('Достигнут предел хранения заказов этой схемы');
       const coveredFrom=!limited&&validDay(saved?.from)&&saved.from<=from?saved.from:from;
       const snapshot={source:id,from:coveredFrom,to,updatedAt:now().toISOString(),rows:merged};
@@ -594,7 +670,8 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
       loaded.push({snapshot,refreshed});
       const dates=chartDate(from)+(from===to?'':' — '+chartDate(to));
       const windowNote=limited?' · начало ограничено 90 днями · прежние заказы сохранены':'';
-      progress(id,orderSources[id]+' · загружено '+rows.length+' · '+dates+windowNote);
+      const reviewNote=review?.failed?` · не удалось сверить статусы · отправлений ${review.failed}`:'';
+      progress(id,orderSources[id]+' · загружено '+rows.length+' · '+dates+windowNote+reviewNote);
       draw();
      });
      saves=persist.catch(()=>{});
