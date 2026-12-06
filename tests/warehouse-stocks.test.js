@@ -3,6 +3,55 @@ import assert from 'node:assert/strict';
 import {loadWarehouseStocks} from '../warehouse-stocks.js';
 import {marketRequest} from '../marketplace-api.js';
 import {blankProduct,validateDB} from '../calc.js';
+
+test('cluster view refreshes legacy stock from Ozon FBO and filters warehouse totals by cluster and product',async t=>{
+ const {mountWarehouseStocks}=await import('../warehouse-stocks.js'),{JSDOM}=await import('jsdom');
+ const dom=new JSDOM('<main></main>'),root=dom.window.document.querySelector('main');
+ t.after(()=>dom.window.close());
+ const stock={sku:'AW',name:'Подставка',warehouse:'РФЦ',barcode:'',reserved:null,toCustomer:null,fromCustomer:null};
+ const wb={source:'wb-fbw',updatedAt:new Date().toISOString(),rows:[{...stock,available:100}]};
+ const database={products:[],stockSnapshots:[wb,{source:'ozon-fbo',updatedAt:wb.updatedAt,rows:[{...stock,available:9}]}]};
+ const calls=[],fetch=globalThis.fetch;
+ t.after(()=>{globalThis.fetch=fetch;});
+ globalThis.fetch=async url=>{
+  const {hostname,pathname}=new URL(url);
+  assert.equal(hostname,'api-seller.ozon.ru');
+  calls.push(pathname);
+  if(pathname==='/v3/product/list')return Response.json({result:{items:[{offer_id:'AW'}]}});
+  if(pathname==='/v3/product/info/list')return Response.json({items:[{offer_id:'AW',sku:42}]});
+  assert.equal(pathname,'/v1/analytics/stocks');
+  const row={offer_id:'AW',name:'Подставка'};
+  return Response.json({items:[
+   {...row,warehouse_name:'РФЦ 1',cluster_id:1,cluster_name:'Москва',available_stock_count:5},
+   {...row,warehouse_name:'РФЦ 2',cluster_id:1,cluster_name:'Москва',available_stock_count:4},
+   {...row,warehouse_name:'РФЦ 3',cluster_id:2,cluster_name:'Казань',available_stock_count:0},
+   {...row,warehouse_name:'РФЦ 4',available_stock_count:null},
+  ]});
+ };
+ let saved;
+ mountWarehouseStocks({root,database,save:()=>{saved=JSON.parse(JSON.stringify(database.stockSnapshots));return true;},getCredentials:()=>({ozonKey:'test',ozonClient:'123'})});
+ root.querySelector('#stock-view-clusters').click();
+ assert.match(root.querySelector('#stock-table').textContent,/Обновить остатки/);
+ assert.equal(root.querySelector('#stock-source-label').hidden,true);
+ await root.querySelector('#stock-refresh').onclick();
+ assert.deepEqual(calls,['/v3/product/list','/v3/product/info/list','/v1/analytics/stocks','/v3/product/info/list']);
+ assert.equal(database.stockSnapshots[0],wb);
+ assert.equal(validateDB({schema:1,id:'db',products:[blankProduct()],stockSnapshots:saved}).stockSnapshots[1].rows[0].clusterName,'Москва');
+ const read=()=>[...root.querySelectorAll('.stock-cluster-table tbody')].map(section=>[section.querySelector('th').textContent,section.querySelector('td').textContent]);
+ assert.deepEqual(read(),[['Казань','0'],['Москва','9'],['Кластер не указан','—']]);
+ const filter=(id,value)=>{const control=root.querySelector(id);control.value=value;control.dispatchEvent(new dom.window.Event('input'));};
+ filter('#stock-presence','yes');
+ assert.deepEqual(read(),[['Москва','9']]);
+ filter('#stock-presence','unknown');
+ assert.deepEqual(read(),[['Кластер не указан','—']]);
+ filter('#stock-query','другой товар');
+ assert.deepEqual(read(),[]);
+ filter('#stock-query','AW');
+ assert.deepEqual(read(),[['Кластер не указан','—']]);
+ root.querySelector('#stock-view-articles').click();
+ assert.equal(root.querySelector('#stock-source-label').hidden,false);
+ assert.equal(root.querySelector('.stock-cluster-table'),null);
+});
 test('WB seller stock is shown per warehouse and missing quantities remain unknown',async()=>{const rows=await loadWarehouseStocks('wb-fbs',async(op,body)=>op==='list'?{cards:[{vendorCode:'AW',title:'Watch',sizes:[{chrtID:7,skus:['123']}]}],cursor:{total:1}}:op==='warehouses'?[{id:1,name:'Москва'},{id:2,name:'Казань'}]:{stocks:body.warehouseId===1?[{chrtId:7,amount:5}]:[]});assert.equal(rows.length,2);assert.equal(rows[0].available,5);assert.equal(rows[1].available,null);assert.notEqual(rows[0].warehouse,rows[1].warehouse);});
 test('Ozon FBS follows stock cursor and preserves free stock and reserve as distinct quantities',async()=>{let page=0;const rows=await loadWarehouseStocks('ozon-fbs',async(op,body)=>{if(op==='list')return {result:{items:[{offer_id:'AW'}]}};assert.equal(op,'warehouseFbs');page++;if(page===2)assert.equal(body.cursor,'next-page');return {products:[{offer_id:'AW',warehouse_id:page,warehouse_name:'Склад '+page,free_stock:page,reserved:3}],has_next:page===1,cursor:'next-page'};});assert.equal(rows.length,2);assert.equal(rows[0].available,1);assert.equal(rows[0].reserved,3);});
 test('Ozon FBO warehouse analytics includes available and in-transit values',async()=>{const rows=await loadWarehouseStocks('ozon-fbo',async(op,body)=>op==='list'?{result:{items:[{offer_id:'AW'}]}}:op==='info'?{items:[{offer_id:'AW',sku:42}]}:(assert.deepEqual(body,{skus:['42']}),{items:[{offer_id:'AW',warehouse_name:'РФЦ',available_stock_count:9,outbound_pending_delivery:2,return_from_customer_stock_count:1}]}));assert.equal(rows[0].available,9);assert.equal(rows[0].toCustomer,2);assert.equal(rows[0].reserved,null);});
