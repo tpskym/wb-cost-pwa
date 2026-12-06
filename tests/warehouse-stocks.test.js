@@ -4,6 +4,73 @@ import {loadWarehouseStocks} from '../warehouse-stocks.js';
 import {marketRequest} from '../marketplace-api.js';
 import {blankProduct,validateDB} from '../calc.js';
 
+test('cluster inventory shows ordered FBO units for the selected period and keeps them after a failed refresh',async t=>{
+ const {mountWarehouseStocks}=await import('../warehouse-stocks.js'),{JSDOM}=await import('jsdom');
+ const dom=new JSDOM('<main></main>'),root=dom.window.document.querySelector('main');
+ const row={sku:'AW',name:'Подставка',warehouse:'РФЦ',available:4};
+ const snapshot={source:'ozon-fbo',updatedAt:'2026-12-06T08:00:00Z',rows:[
+  {...row,clusterId:'1',clusterName:'Москва и МО'},
+  {...row,available:8,clusterId:'2',clusterName:'Тверь'},
+ ]};
+ const database={products:[],stockSnapshots:[snapshot]};
+ const requests=[],fetch=globalThis.fetch;
+ let fail=false;
+ t.after(()=>{globalThis.fetch=fetch;dom.window.close();});
+ globalThis.fetch=async (url,options)=>{
+  assert.equal(url,'https://api-seller.ozon.ru/v3/posting/fbo/list');
+  requests.push(JSON.parse(options.body));
+  if(fail)return Response.json({message:'Нет данных API'},{status:500});
+  const posting=(id,cluster,products)=>({posting_number:id,order_number:'o'+id,created_at:'2026-12-01T10:00:00Z',financial_data:{cluster_to:cluster},products});
+  return Response.json({has_next:false,postings:[
+   posting('1','МОСКВА  И МО',[{offer_id:'AW',quantity:2},{offer_id:'USB',name:'Светильник',quantity:1}]),
+   {...posting('2','Москва и МО',[{offer_id:'AW',quantity:3}]),status:'cancelled'},
+   posting('3','Казань',[{offer_id:'AW',quantity:6}]),
+   posting('4','',[{offer_id:'AW',quantity:1}]),
+  ]});
+ };
+ let client='123';
+ const options={root,database,save:()=>true,getCredentials:()=>({ozonKey:'test',ozonClient:client}),now:()=>new Date('2026-12-06T09:00:00Z')};
+ const dispose=mountWarehouseStocks(options);
+ root.querySelector('#stock-view-clusters').click();
+ const form=root.querySelector('#stock-cluster-orders form');
+ const read=()=>[...root.querySelectorAll('.stock-cluster-table tbody')].map(section=>[
+  section.querySelector('th').textContent,[...section.querySelectorAll('.stock-item-row')].map(tr=>[tr.querySelector('th strong').textContent,...[...tr.cells].slice(1).map(cell=>cell.textContent)])
+ ]);
+ assert.deepEqual(read(),[['Москва и МО',[['Подставка','4','—']]],['Тверь',[['Подставка','8','—']]]]);
+ const load=()=>form.onsubmit(new dom.window.Event('submit',{cancelable:true}));
+ await load();
+ assert.equal(requests[0].with.financial_data,true);
+ assert.deepEqual(requests[0].filter,{since:'2026-11-30T21:00:00.000Z',to:'2026-12-06T20:59:59.999Z'});
+ const loaded=read();
+ assert.deepEqual(loaded,[
+  ['Казань',[['AW','—','6']]],
+  ['Москва и МО',[['Подставка','4','5'],['Светильник','—','1']]],
+  ['Тверь',[['Подставка','8','0']]],
+  ['Кластер доставки не указан',[['AW','—','1']]],
+ ]);
+ fail=true;
+ await load();
+ assert.deepEqual(read(),loaded);
+ assert.match(root.querySelector('#stock-orders-status').textContent,/Нет данных API/);
+ form.elements.from.value='2026-12-02';
+ form.elements.from.dispatchEvent(new dom.window.Event('input'));
+ assert.equal(read()[0][1][0][2],'—');
+ form.elements.from.value='2026-12-01';
+ form.elements.from.dispatchEvent(new dom.window.Event('input'));
+ assert.deepEqual(read(),loaded);
+ assert.equal(database.stockSnapshots[0],snapshot);
+ dispose();
+ const disposeNext=mountWarehouseStocks(options);
+ root.querySelector('#stock-view-clusters').click();
+ assert.deepEqual(read(),loaded);
+ disposeNext();
+ client='456';
+ const disposeOther=mountWarehouseStocks(options);
+ root.querySelector('#stock-view-clusters').click();
+ assert.equal(read()[0][1][0][2],'—');
+ disposeOther();
+});
+
 test('cluster view refreshes legacy stock from Ozon FBO and filters warehouse totals by cluster and product',async t=>{
  const {mountWarehouseStocks}=await import('../warehouse-stocks.js'),{JSDOM}=await import('jsdom');
  const dom=new JSDOM('<main></main>'),root=dom.window.document.querySelector('main');

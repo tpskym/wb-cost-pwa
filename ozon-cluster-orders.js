@@ -31,7 +31,7 @@ export async function loadOzonClusterOrders(period,scheme,request,{onProgress,si
     const products=posting.products.map(product=>{
      const quantity=Number(product?.quantity);
      if(product?.quantity==null||product.quantity===''||!Number.isSafeInteger(quantity)||quantity<0)throw Error('Ozon вернул некорректное количество товара.');
-     return {sku:text(product.offer_id),quantity};
+     return {sku:text(product.offer_id),name:text(product.name),quantity};
     });
     postings.set(source+':'+number,{source,orderNumber,cluster:text(posting.financial_data?.cluster_to)||null,products});
    }
@@ -39,6 +39,13 @@ export async function loadOzonClusterOrders(period,scheme,request,{onProgress,si
  }
  signal?.throwIfAborted();
  return [...postings.values()];
+}
+
+export function requestOzonClusterOrders(period,scheme,credentials,{request=orderRequest,signal,onProgress}={}){
+ const call=(operation,body)=>request(operation,credentials,body,signal?(url,options)=>fetch(url,{
+  ...options,signal:AbortSignal.any([signal,options.signal].filter(Boolean))
+ }):undefined);
+ return loadOzonClusterOrders(period,scheme,call,{signal,onProgress});
 }
 
 export function summarizeOzonClusters(postings,{sku='',scheme='all'}={}){
@@ -138,11 +145,8 @@ export function mountOzonClusterOrders({root,state={},getCredentials,getProducts
   controls.forEach(control=>control.disabled=true);
   stop.hidden=false;
   status.textContent='Получаем заказы Ozon…';
-  const call=(operation,body)=>request(operation,credentials,body,(url,options)=>fetch(url,{
-   ...options,signal:AbortSignal.any([signal,options.signal].filter(Boolean))
-  }));
   try{
-   const postings=await loadOzonClusterOrders(period,selection.scheme,call,{signal,onProgress:message=>status.textContent=message});
+   const postings=await requestOzonClusterOrders(period,selection.scheme,credentials,{request,signal,onProgress:message=>status.textContent=message});
    signal.throwIfAborted();
    if(clientId()!==account)throw Error('Кабинет Ozon изменился. Загрузите отчёт ещё раз.');
    state.report={clientId:account,from:selection.from,to:selection.to,scheme:selection.scheme,postings};
