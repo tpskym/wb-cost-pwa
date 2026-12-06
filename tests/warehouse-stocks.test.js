@@ -12,7 +12,7 @@ test('cluster inventory shows ordered FBO units for the selected period and keep
   {...row,clusterId:'1',clusterName:'Москва и МО'},
   {...row,available:8,clusterId:'2',clusterName:'Тверь'},
  ]};
- const database={products:[],stockSnapshots:[snapshot]};
+ const database={products:[{id:'stand',sku:'AW'}],stockSnapshots:[snapshot]};
  const requests=[],fetch=globalThis.fetch;
  let fail=false;
  t.after(()=>{globalThis.fetch=fetch;dom.window.close();});
@@ -48,6 +48,8 @@ test('cluster inventory shows ordered FBO units for the selected period and keep
   ['Тверь',[['Подставка','8','0']]],
   ['Кластер доставки не указан',[['AW','—','1']]],
  ]);
+ assert.equal(root.querySelectorAll('.stock-cluster-table [data-stored-photo-product="stand"]').length,4);
+ assert.ok(root.querySelector('.stock-cluster-table [data-stored-photo-sku="USB"]'));
  fail=true;
  await load();
  assert.deepEqual(read(),loaded);

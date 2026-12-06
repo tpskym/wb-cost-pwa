@@ -36,10 +36,10 @@ function orderedClusterProducts(postings){
  return groups;
 }
 
-function stockByCluster(rows,names,query,presence,ordered){
+function stockByCluster(rows,products,query,presence,ordered){
  const clusters=new Map();
  const addProduct=(cluster,sku,apiName)=>{
-  const name=names.get(sku)||apiName||sku||'Артикул не указан';
+  const name=products.get(sku)?.name||apiName||sku||'Артикул не указан';
   if(!cluster.products.has(sku))cluster.products.set(sku,{sku,name,matches:false,stocks:[],ordered:0});
   const product=cluster.products.get(sku);
   product.matches||=[sku,apiName,name].join(' ').toLocaleLowerCase().includes(query);
@@ -86,12 +86,13 @@ function stockByCluster(rows,names,query,presence,ordered){
    }));
 }
 
-function renderClusterStocks(rows){
+function renderClusterStocks(rows,products){
  const sections=new Map();
  for(const {sku,name,clusterKey,clusterName,available,partial,ordered} of rows){
   if(!sections.has(clusterKey))sections.set(clusterKey,{clusterName,items:[]});
   const quantity=available===null?'—':available+(partial?' + ?':'');
-  sections.get(clusterKey).items.push(`<tr class="stock-item-row"><th scope="row"><strong>${esc(name)}</strong>${sku&&name!==sku?`<small>${esc(sku)}</small>`:''}</th><td class="stock-number"><span class="stock-quantity${available===0&&!partial?' stock-zero':''}">${quantity}</span></td><td class="stock-number"><span class="stock-quantity${ordered===0?' stock-zero':''}">${ordered??'—'}</span></td></tr>`);
+  const photo=tableProductPhoto({sku},products.get(sku),'ozon');
+  sections.get(clusterKey).items.push(`<tr class="stock-item-row"><th scope="row"><div class="table-product-with-photo">${photo}<span class="table-product-copy"><strong>${esc(name)}</strong>${sku&&name!==sku?`<small>${esc(sku)}</small>`:''}</span></div></th><td class="stock-number"><span class="stock-quantity${available===0&&!partial?' stock-zero':''}">${quantity}</span></td><td class="stock-number"><span class="stock-quantity${ordered===0?' stock-zero':''}">${ordered??'—'}</span></td></tr>`);
  }
  const content=[...sections.values()].map(({clusterName,items})=>`<tbody><tr class="stock-group-heading"><th scope="rowgroup" colspan="3">${esc(clusterName)}</th></tr>${items.join('')}</tbody>`).join('');
  return `<div class="stock-table-scroll"><table class="stock-data-table stock-cluster-table" aria-label="Остатки и заказы Ozon FBO по кластерам"><thead><tr><th scope="col">Товар</th><th scope="col" class="stock-number">Доступно, шт.</th><th scope="col" class="stock-number">Заказано за период, шт.</th></tr></thead>${content}</table></div>`;
@@ -166,22 +167,22 @@ export function mountWarehouseStocks({root,database,getCredentials,save,onOpenAp
   }).join('');
 
   const query=$('#stock-query').value.trim().toLocaleLowerCase(),presence=$('#stock-presence').value;
-  const productNames=new Map(database.products.map(product=>[product.sku,product.name]));
+  const productsBySku=new Map(database.products.map(product=>[product.sku,product]));
   let count,renderPage;
   if(showClusters){
    const hasClusterData=all.some(row=>'clusterId' in row||'clusterName' in row);
    const report=getOrderReport();
-   const rows=stockByCluster(hasClusterData?all:[],productNames,query,presence,report?.groups);
+   const rows=stockByCluster(hasClusterData?all:[],productsBySku,query,presence,report?.groups);
    count=rows.length;
    $('#stock-total').textContent=count?'Позиций в кластерах: '+count:'';
-   renderPage=()=>count?renderClusterStocks(rows.slice(page*50,page*50+50)):hasClusterData
+   renderPage=()=>count?renderClusterStocks(rows.slice(page*50,page*50+50),productsBySku):hasClusterData
     ?'<p>По выбранным фильтрам товаров нет.</p>'
     :report?.groups.size?'<p>По выбранным фильтрам товаров нет.</p>'
     :snapshots.length&&!all.length?'<p>В отчёте Ozon FBO нет строк остатков.</p>'
     :'<p>Нажмите «Обновить остатки», чтобы загрузить разбивку Ozon FBO по кластерам.</p>';
   }else{
    const warehouse=$('#stock-warehouse').value;
-   const rows=filterStockArticles(visibleStockRows(all.filter(row=>(!warehouse||row.warehouse===warehouse)&&[row.sku,row.name,productNames.get(row.sku)||''].join(' ').toLocaleLowerCase().includes(query))),presence);
+   const rows=filterStockArticles(visibleStockRows(all.filter(row=>(!warehouse||row.warehouse===warehouse)&&[row.sku,row.name,productsBySku.get(row.sku)?.name||''].join(' ').toLocaleLowerCase().includes(query))),presence);
    const sorted=sortStockRows(rows,database.products),articleKeys=[...new Set(sorted.map(row=>row.sku))];
    count=articleKeys.length;
    $('#stock-total').textContent=count?count+' артикулов · доступно: '+rows.reduce((sum,row)=>sum+(row.available??0),0)+' шт.'+(rows.some(row=>row.available===null)?' · есть неизвестные остатки':''):'Нет загруженных строк для выбранного фильтра';
