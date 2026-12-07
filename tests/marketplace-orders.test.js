@@ -23,7 +23,17 @@ test('WB assembly statuses do not infer delivery from missing status and prices 
  const rows=normalizeWBFbs([{id:1,price:39500,currencyCode:643},{id:2,price:100,currencyCode:643},{id:3,price:200,currencyCode:643}],[{id:1,supplierStatus:'confirm',wbStatus:'waiting'},{id:2,supplierStatus:'complete',wbStatus:'sold'}]);assert.equal(rows[0].price,395);assert.match(rows[0].status,/ожидает отгрузки/);assert.match(rows[1].status,/выкуплен/);assert.equal(rows[2].status,'Статус не получен');
 });
 test('WB report merges purchases returns and orders once and excludes seller-warehouse duplicates',()=>{
- const orders=[{srid:'a',supplierArticle:'AW',date:date(),finishedPrice:395,warehouseType:'Склад WB'},{srid:'b',date:date(),warehouseType:'Склад продавца'}],sales=[{srid:'a',saleID:'S1',date:'2026-10-25T10:00:00'},{srid:'a',saleID:'R1',date:'2026-10-26T10:00:00'}];const rows=normalizeWBReports(orders,sales);assert.equal(rows.length,1);assert.equal(rows[0].status,'Возврат');assert.equal(rows[0].orderedAt,orders[0].date);assert.equal('payout' in rows[0],false);
+ const orders=[
+  {srid:'a',supplierArticle:'AW',date:date(),finishedPrice:395,priceWithDisc:499,warehouseType:'Склад WB'},
+  {srid:'b',date:date(),warehouseType:'Склад продавца'},
+  {srid:'c',date:date(),finishedPrice:210,priceWithDisc:0,warehouseType:'Склад WB'}
+ ];
+ const sales=[{srid:'a',saleID:'S1',date:'2026-10-25T10:00:00',priceWithDisc:510},{srid:'a',saleID:'R1',date:'2026-10-26T10:00:00'}];
+ const rows=normalizeWBReports(orders,sales);
+ assert.deepEqual(rows.map(({orderId,price,sellerPrice})=>[orderId,price,sellerPrice]),[['a',395,510],['c',210,null]]);
+ assert.equal(rows[0].status,'Возврат');
+ assert.equal(rows[0].orderedAt,orders[0].date);
+ assert.equal('payout' in rows[0],false);
 });
 test('new Ozon cursor pagination deduplicates products and rejects repeated cursors',async()=>{
  let calls=0;const rows=await loadOrderSource('ozon-fbs',period(),async(op,body)=>{assert.equal(op,'ozonFbs');assert.equal(body.limit,100);assert.deepEqual(body.with,{analytics_data:false,financial_data:false});calls++;return {postings:[posting()],cursor:'page-2',has_next:calls===1};},()=>{},async()=>{});assert.equal(rows.length,1);assert.equal(calls,2);await assert.rejects(()=>loadOrderSource('ozon-fbs',period(),async()=>({postings:[posting()],cursor:'same',has_next:true}),()=>{},async()=>{}),/курсор/);
@@ -101,6 +111,31 @@ test('refresh resumes each scheme from its saved end date and uses the Moscow da
  await refresh.onclick();
  assert.equal(requested.get('ozonFbo').filter.since,'2026-11-11T21:00:00.000Z');
  dispose();dom.window.close();
+});
+
+test('WB FBW refresh fills missing seller prices on legacy orders once and keeps them through incomplete API updates',async()=>{
+ const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
+ const order={srid:'wb-old',supplierArticle:'AW',date:'2026-12-01T10:00:00',finishedPrice:235,warehouseType:'Склад WB'};
+ const [legacy]=normalizeWBReports([order],[]);
+ delete legacy.sellerPrice;
+ const database={products:[],orderSnapshots:[{source:'wb-fbw',from:'2026-12-01',to:'2026-12-06',rows:[legacy]}]};
+ const requests=[];
+ const dispose=mountMarketplaceOrders({root,database,save:()=>true,now:()=>new Date('2026-12-07T08:00:00Z'),
+  requester:async(operation,body)=>{
+   if(operation==='wbReportOrders'){requests.push(body.dateFrom);return [];}
+   return [{...order,date:'2026-12-07T07:00:00',saleID:'S1',priceWithDisc:requests.length===1?305:0}];
+  }
+ });
+ try{
+  root.querySelector('#orders-source').value='wb-fbw';
+  const refresh=root.querySelector('#orders-refresh');
+  await refresh.onclick();
+  assert.equal(legacy.sellerPrice,undefined);
+  assert.deepEqual(database.orderSnapshots[0].rows.map(({orderedAt,price,sellerPrice})=>[orderedAt,price,sellerPrice]),[[order.date,235,305]]);
+  await refresh.onclick();
+  assert.deepEqual(requests,['2026-12-01T00:00:00.000','2026-12-07T00:00:00.000']);
+  assert.equal(database.orderSnapshots[0].rows[0].sellerPrice,305);
+ }finally{dispose();dom.window.close();}
 });
 
 test('a failed save keeps the existing order coverage and resumes from it again',async()=>{

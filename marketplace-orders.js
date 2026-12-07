@@ -90,7 +90,34 @@ export function normalizeWBFbs(orders,statuses){
    ...wbFbsOrderState(byId.get(String(order.id)))};
  });
 }
-export function normalizeWBReports(orders,sales){const map=new Map();for(const row of orders){if(!row.srid||/продавца/i.test(row.warehouseType||''))continue;map.set(row.srid,{id:'wb-fbw:'+row.srid,source:'wb-fbw',orderId:row.srid,sku:row.supplierArticle||'',name:row.subject||row.supplierArticle||'',orderedAt:row.date||'',eventAt:row.isCancel?row.cancelDate||'':'',shipmentAt:'',quantity:1,price:amount(row.finishedPrice),currency:'RUB',status:row.isCancel?'Отменён':'Заказан · этап доставки API не сообщает',substatus:row.warehouseType?'':'Схема склада в отчёте WB не указана',rawStatus:row.isCancel?'isCancel=true':'order',warehouseType:row.warehouseType||'Не указан'});}for(const sale of [...sales].sort((a,b)=>(a.date||'').localeCompare(b.date||''))){if(!sale.srid||/продавца/i.test(sale.warehouseType||''))continue;const row=map.get(sale.srid)||{id:'wb-fbw:'+sale.srid,source:'wb-fbw',orderId:sale.srid,sku:sale.supplierArticle||'',name:sale.subject||sale.supplierArticle||'',orderedAt:'',shipmentAt:'',quantity:1,price:amount(sale.finishedPrice),currency:'RUB',substatus:'',warehouseType:sale.warehouseType||'Не указан'};row.eventAt=sale.date||'';row.status=String(sale.saleID).startsWith('R')?'Возврат':String(sale.saleID).startsWith('S')?'Выкуплен':'Событие из отчёта продаж · тип не определён';row.rawStatus='saleID='+sale.saleID;map.set(sale.srid,row);}return [...map.values()];}
+function wbSellerPrice(row){
+ const price=amount(row.priceWithDisc);
+ return price>0?price:null;
+}
+export function normalizeWBReports(orders,sales){
+ const map=new Map();
+ for(const row of orders){
+  if(!row.srid||/продавца/i.test(row.warehouseType||''))continue;
+  map.set(row.srid,{id:'wb-fbw:'+row.srid,source:'wb-fbw',orderId:row.srid,sku:row.supplierArticle||'',
+   name:row.subject||row.supplierArticle||'',orderedAt:row.date||'',eventAt:row.isCancel?row.cancelDate||'':'',
+   shipmentAt:'',quantity:1,price:amount(row.finishedPrice),sellerPrice:wbSellerPrice(row),currency:'RUB',
+   status:row.isCancel?'Отменён':'Заказан · этап доставки API не сообщает',
+   substatus:row.warehouseType?'':'Схема склада в отчёте WB не указана',
+   rawStatus:row.isCancel?'isCancel=true':'order',warehouseType:row.warehouseType||'Не указан'});
+ }
+ for(const sale of [...sales].sort((a,b)=>(a.date||'').localeCompare(b.date||''))){
+  if(!sale.srid||/продавца/i.test(sale.warehouseType||''))continue;
+  const row=map.get(sale.srid)||{id:'wb-fbw:'+sale.srid,source:'wb-fbw',orderId:sale.srid,
+   sku:sale.supplierArticle||'',name:sale.subject||sale.supplierArticle||'',orderedAt:'',shipmentAt:'',
+   quantity:1,price:amount(sale.finishedPrice),sellerPrice:null,currency:'RUB',substatus:'',warehouseType:sale.warehouseType||'Не указан'};
+  row.eventAt=sale.date||'';
+  row.status=String(sale.saleID).startsWith('R')?'Возврат':String(sale.saleID).startsWith('S')?'Выкуплен':'Событие из отчёта продаж · тип не определён';
+  if(row.status==='Выкуплен')row.sellerPrice=wbSellerPrice(sale)??row.sellerPrice;
+  row.rawStatus='saleID='+sale.saleID;
+  map.set(sale.srid,row);
+ }
+ return [...map.values()];
+}
 export async function* readOzonPostingPages(source,period,request,{financialData=false,onProgress=()=>{},pause=ms=>new Promise(resolve=>setTimeout(resolve,ms)),signal}={}){
  const operation=source==='ozon-fbs'?'ozonFbs':source==='ozon-fbo'?'ozonFbo':null;
  if(!operation)throw Error('Неизвестная схема Ozon');
@@ -309,13 +336,14 @@ function renderProductOrders(rows,products,profitForRow,{from,to,today,query,sou
  const start=orderTimestamp(from+'T00:00:00'),end=orderTimestamp(to+'T23:59:59.999');
  const bySku=new Map(products.filter(product=>product.sku?.trim()).map(product=>[product.sku.trim(),product]));
  const byMarket={wb:new Map(),ozon:new Map()};
- let purchased=0,pending=0,excluded=0;
+ let purchased=0,pending=0,excluded=0,missingWbPrice=false;
  for(const row of rows){
   const date=orderTimestamp(row.orderedAt);
   if(!(date>=start&&date<=end))continue;
   const sku=row.sku?.trim()||'',product=bySku.get(sku);
   if(query&&![sku,row.name,product?.name,row.orderId].some(value=>(value||'').toLocaleLowerCase().includes(query)))continue;
   if(returnedOrderLine(row)||cancelledOrderLine(row)){excluded+=row.quantity;continue;}
+  if(row.source==='wb-fbw'&&!Number.isFinite(row.sellerPrice))missingWbPrice=true;
   if(purchasedOrderLine(row))purchased+=row.quantity;
   else pending+=row.quantity;
   const grouped=byMarket[row.source.startsWith('wb-')?'wb':'ozon'];
@@ -348,7 +376,8 @@ function renderProductOrders(rows,products,profitForRow,{from,to,today,query,sou
  const total=sumProductOrders(marketTotals);
  const overall=markets.length>1?`<div class="product-orders-overall">${renderProductOrdersTable('Общий итог','', 'Всего Wildberries и Ozon',total)}</div>`:'';
  const missingNote=total.missingRevenue||total.missingCost||total.missingProfit?'<p class="product-orders-note">Прочерк означает, что для показателя не хватает данных.</p>':'';
- return coverage+sections+overall+missingNote;
+ const wbPriceNote=missingWbPrice?'<p class="product-orders-note">Для части заказов «Склад WB» отсутствует цена продавца. Для их пересчёта обновите заказы в разделе «Продажи».</p>':'';
+ return coverage+wbPriceNote+sections+overall+missingNote;
 }
 
 export function mountProductOrdersReport({root,database,state={},profitForRow,now=()=>new Date()}){
@@ -533,9 +562,11 @@ function mergeOrderRows(saved,received,photos,states=new Map()){
    updated={...row,status,substatus,rawStatus};
   }else if(old&&row.source==='wb-fbw'){
    if(!row.orderedAt&&old.orderedAt){
-    updated={...old,eventAt:row.eventAt,status:row.status,rawStatus:row.rawStatus};
+    updated={...old,sellerPrice:row.sellerPrice??old.sellerPrice??null,eventAt:row.eventAt,status:row.status,rawStatus:row.rawStatus};
    }else if(row.rawStatus==='order'&&old.eventAt){
-    updated={...row,eventAt:old.eventAt,status:old.status,rawStatus:old.rawStatus};
+    updated={...row,sellerPrice:old.sellerPrice??row.sellerPrice,eventAt:old.eventAt,status:old.status,rawStatus:old.rawStatus};
+   }else if(row.sellerPrice===null&&Number.isFinite(old.sellerPrice)){
+    updated={...row,sellerPrice:old.sellerPrice};
    }
   }
   const imageUrl=old?.imageUrl||photos.get(updated.sku);
@@ -544,6 +575,19 @@ function mergeOrderRows(saved,received,photos,states=new Map()){
   return updated;
  });
  return {merged:[...merged.values()],refreshed};
+}
+
+function wbSellerPriceBackfillFrom(snapshot,earliest,resume){
+ if(!resume||snapshot.wbSellerPricesRefreshed)return resume;
+ let from=resume;
+ for(const row of snapshot.rows){
+  if(row.sellerPrice!==undefined||returnedOrderLine(row)||cancelledOrderLine(row))continue;
+  const date=orderTimestamp(row.orderedAt||row.eventAt);
+  if(!Number.isFinite(date))continue;
+  const day=dayKey(new Date(date));
+  if(day>=earliest&&day<from)from=day;
+ }
+ return from;
 }
 
 export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({}),products=()=>database.products,requester,onOpenApi=()=>{},onOpenLabel,profitForRow,now=()=>new Date()}){
@@ -822,6 +866,8 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
      let from=resume||firstFrom;
      if(limited)from=earliest;
      if(resume>to)from=to;
+     const repairFrom=id==='wb-fbw'?wbSellerPriceBackfillFrom(saved,earliest,resume):resume;
+     if(repairFrom&&repairFrom<from)from=repairFrom;
      const period=orderPeriod(from,to,clickedAt.getTime());
      const rows=await loadOrderSource(id,period,request,message=>progress(id,message));
      const reviewProgress=message=>progress(id,message);
@@ -837,6 +883,7 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
       if(merged.length>100000)throw Error('Достигнут предел хранения заказов этой схемы');
       const coveredFrom=!limited&&validDay(saved?.from)&&saved.from<=from?saved.from:from;
       const snapshot={source:id,from:coveredFrom,to,updatedAt:now().toISOString(),rows:merged};
+      if(id==='wb-fbw')snapshot.wbSellerPricesRefreshed=true;
       const next=[...previous.filter(old=>old.source!==id),snapshot];
       database.orderSnapshots=next;
       try{
