@@ -124,6 +124,61 @@ test('a failed save keeps the existing order coverage and resumes from it again'
  dispose();dom.window.close();
 });
 
+test('product sales report totals purchased units, revenue and card profit across markets for the selected Moscow dates',()=>{
+ const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
+ const line=(id,source,sku,quantity,price,details={})=>({
+  id,source,orderId:id,sku,name:sku,quantity,price,currency:'RUB',status:'Доставлен',substatus:'',rawStatus:'delivered',
+  orderedAt:'2026-12-04T08:00:00Z',...details
+ });
+ const database={products:[{sku:'A',name:'Подставка'}],orderSnapshots:[
+  {source:'wb-fbw',from:'2026-11-25',to:'2026-12-07',rows:[
+   line('wb-sold','wb-fbw',' A ',2,150,{orderedAt:'2026-11-30T21:15:00Z',status:'Выкуплен',rawStatus:'saleID=S1'}),
+   line('wb-november','wb-fbw','A',12,150,{orderedAt:'2026-11-30T20:59:00Z'}),
+   line('wb-return','wb-fbw','B',2,100,{status:'Возврат',rawStatus:'saleID=R1'}),
+  ]},
+  {source:'ozon-fbo',from:'2026-11-25',to:'2026-12-07',rows:[
+   line('ozon-sold','ozon-fbo','A',3,200),
+   line('ozon-no-terms','ozon-fbo','C',1,100),
+   line('ozon-no-price','ozon-fbo','D',1,null),
+   line('ozon-unpaid','ozon-fbo','B',4,100,{status:'Доставляется',rawStatus:'delivering'}),
+   line('ozon-cancelled','ozon-fbo','B',2,100,{status:'Отменён',rawStatus:'cancelled',substatus:'Получен в ПВЗ'}),
+  ]}
+ ]};
+ const dispose=mountMarketplaceOrders({
+  root,database,save:()=>true,now:()=>new Date('2026-12-07T08:00:00Z'),
+  profitForRow:row=>row.sku.trim()==='A'?{cost:50,profit:row.price-110}:row.sku==='C'?{cost:60}:null
+ });
+ try{
+  const result=()=>root.querySelector('#product-sales-results');
+  const rubles=value=>value.toLocaleString('ru-RU',{style:'currency',currency:'RUB'});
+  const metrics=selector=>[...result().querySelectorAll(selector+' td')].map(cell=>cell.firstChild.textContent);
+  const change=(selector,value)=>{
+   const field=root.querySelector(selector);
+   field.value=value;
+   field.dispatchEvent(new dom.window.Event('input'));
+  };
+  assert.equal(root.querySelector('#product-sales-from').value,'2026-12-01');
+  assert.equal(root.querySelector('#product-sales-to').value,'2026-12-07');
+  assert.equal(result().querySelector('tbody tr th strong').textContent,'Подставка');
+  assert.deepEqual(metrics('tbody tr:first-child'),['5',rubles(900),rubles(250),rubles(350)]);
+  assert.deepEqual(metrics('tbody tr:nth-child(2)'),['1',rubles(100),rubles(60),'—']);
+  assert.deepEqual(metrics('tbody tr:nth-child(3)'),['1','—','—','—']);
+  assert.deepEqual(metrics('tfoot'),['7',rubles(1000),rubles(310),rubles(350)]);
+  assert.match(result().querySelector('tfoot').textContent,/По 2 из 4 поз\./);
+  root.querySelector('#orders-attention').click();
+  assert.deepEqual(metrics('tfoot'),['7',rubles(1000),rubles(310),rubles(350)]);
+  change('#product-sales-from','2026-12-04');
+  change('#orders-query','подставка');
+  assert.deepEqual(metrics('tfoot'),['3',rubles(600),rubles(150),rubles(270)]);
+  change('#orders-source','wb-fbw');
+  assert.match(result().textContent,/выкупленных товаров нет/);
+  change('#product-sales-from','2026-12-01');
+  assert.deepEqual(metrics('tfoot'),['2',rubles(300),rubles(100),rubles(80)]);
+  change('#product-sales-to','2026-12-08');
+  assert.match(result().textContent,/по сегодня включительно/);
+ }finally{dispose();dom.window.close();}
+});
+
 test('WB FBS refresh updates older saved statuses by ID and retains missing statuses and order details',async()=>{
  const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
  const order=(id,day)=>({id,article:'AW-'+id,createdAt:day+'T08:00:00Z',price:39500,currencyCode:643});

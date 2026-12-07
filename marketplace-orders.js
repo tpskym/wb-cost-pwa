@@ -224,7 +224,7 @@ const returnedOrderLine=row=>/возврат|возвращ[её]н|returned/i.t
 const cancelledOrderLine=row=>/отмен|cancel|declined|defect|not_accepted/i.test([row.status,row.rawStatus].join(' '));
 const orderCostBreakdown=[['materials','Материалы'],['printing','Печать'],['electricity','Электричество'],['labor','Труд']];
 const purchasedOrderLine=row=>['sold','delivered','posting_received','posting_delivered'].some(status=>[row.rawStatus,row.status,row.substatus].includes(status))||
- ['Получен покупателем / выкуплен','Доставлен','Получен в ПВЗ','Доставлен курьером'].some(status=>[row.status,row.substatus].includes(status));
+ ['Выкуплен','Получен покупателем / выкуплен','Доставлен','Получен в ПВЗ','Доставлен курьером'].some(status=>[row.status,row.substatus].includes(status));
 function orderMoney(items,profitForRow){
  const result={revenue:0,missingRevenue:0,profit:0,missingProfit:0,purchasedProfit:0,returnLoss:0,missingReturnLoss:0,packaging:0,purchasedLines:0,missingPurchasedProfit:0,cost:0,missingCost:0,profitRevenue:0,materials:0,printing:0,electricity:0,labor:0,lines:0,saleLines:0};
  for(const row of items){
@@ -265,6 +265,56 @@ function orderMoney(items,profitForRow){
  }
  return result;
 }
+const productSalesMetrics=[
+ ['revenue','missingRevenue','Сумма продаж'],
+ ['cost','missingCost','Себестоимость'],
+ ['purchasedProfit','missingPurchasedProfit','Расчётная прибыль']
+];
+const productSalesRubles=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'});
+const productSalesUnits=new Intl.NumberFormat('ru-RU');
+
+function renderProductSales(rows,products,profitForRow,{from,to,today,query,hasOrders}){
+ if(!validDay(from)||!validDay(to)||from>to||to>today)return '<p>Укажите период по сегодня включительно.</p>';
+ if(!hasOrders)return '<p>Нажмите «Загрузить / обновить заказы», чтобы получить данные для отчёта.</p>';
+ const start=orderTimestamp(from+'T00:00:00'),end=orderTimestamp(to+'T23:59:59.999');
+ const bySku=new Map(products.filter(product=>product.sku?.trim()).map(product=>[product.sku.trim(),product]));
+ const grouped=new Map();
+ for(const row of rows){
+  if(!purchasedOrderLine(row)||returnedOrderLine(row)||cancelledOrderLine(row))continue;
+  const date=orderTimestamp(row.orderedAt);
+  if(!(date>=start&&date<=end))continue;
+  const sku=row.sku?.trim()||'',product=bySku.get(sku);
+  if(query&&![sku,row.name,product?.name,row.orderId].some(value=>(value||'').toLocaleLowerCase().includes(query)))continue;
+  const key=sku?'sku:'+sku:'unknown:'+row.source+':'+row.id;
+  if(!grouped.has(key))grouped.set(key,{sku,product,items:[]});
+  grouped.get(key).items.push(row);
+ }
+ if(!grouped.size)return '<p>За выбранный период и по этим фильтрам выкупленных товаров нет.</p>';
+
+ const total={quantity:0,lines:0,revenue:0,missingRevenue:0,cost:0,missingCost:0,purchasedProfit:0,missingPurchasedProfit:0};
+ const groups=[...grouped.values()].map(({sku,product,items})=>{
+  const first=items.find(row=>row.imageUrl)||items[0];
+  const quantity=items.reduce((sum,row)=>sum+row.quantity,0),money=orderMoney(items,profitForRow);
+  const result={sku,product,first,name:product?.name||first.name||sku||'Товар без артикула',quantity,...money};
+  for(const key of Object.keys(total))total[key]+=result[key];
+  return result;
+ }).sort((a,b)=>b.quantity-a.quantity||a.name.localeCompare(b.name,'ru',{numeric:true})||a.sku.localeCompare(b.sku,'ru',{numeric:true}));
+ const cells=result=>`<td class="stock-number" data-label="Продано, шт.">${productSalesUnits.format(result.quantity)}</td>`+
+  productSalesMetrics.map(([key,missing,label])=>{
+   const known=result.lines-result[missing];
+   return `<td class="stock-number" data-label="${label}">${known?productSalesRubles.format(result[key]):'—'}${known&&known<result.lines?`<small>По ${known} из ${result.lines} поз.</small>`:''}</td>`;
+  }).join('');
+ const entries=groups.map(result=>{
+  const {sku,product,first,name}=result;
+  const photo=tableProductPhoto(first,product,first.source.startsWith('wb-')?'wb':'ozon');
+  return `<tr><th scope="row"><div class="table-product-with-photo">${photo}<span class="table-product-copy"><strong>${escape(name)}</strong>${sku&&name!==sku?`<small>${escape(sku)}</small>`:''}</span></div></th>${cells(result)}</tr>`;
+ }).join('');
+ return `<div class="product-sales-scroll"><table class="stock-data-table product-sales-table" aria-label="Продажи по товарам">
+  <thead><tr><th scope="col">Товар</th><th scope="col" class="stock-number">Продано, шт.</th>${productSalesMetrics.map(([, , label])=>`<th scope="col" class="stock-number">${label}</th>`).join('')}</tr></thead>
+  <tbody>${entries}</tbody><tfoot><tr><th scope="row">Итого</th>${cells(total)}</tr></tfoot>
+ </table></div>${total.missingRevenue||total.missingCost||total.missingPurchasedProfit?'<p class="product-sales-note">Прочерк означает, что для показателя не хватает данных.</p>':''}`;
+}
+
 export function orderPeriodStatistics(rows,now=new Date(),includeMoney,profitForRow){
  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(now),orders=new Map();for(const row of rows){if(!row.orderId)continue;const key=row.source+':'+row.orderId;if(!orders.has(key))orders.set(key,[]);orders.get(key).push(row);}
  const entries=[...orders.values()].map(items=>{const row=items.find(r=>r.orderedAt)||items[0],stamp=row.orderedAt&&new Date(/(?:Z|[+-]\d\d:\d\d)$/.test(row.orderedAt)?row.orderedAt:row.orderedAt+'+03:00'),day=stamp&&Number.isFinite(stamp.getTime())?new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(stamp):'',returned=items.every(returnedOrderLine),cancelled=!returned&&items.every(cancelledOrderLine);return {day,returned,cancelled,money:includeMoney?orderMoney(items,profitForRow):null};});
@@ -429,6 +479,15 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
  root.addEventListener('click',event=>{const button=event.target.closest('[data-order-label-sku]');if(!button||button.disabled)return;const sku=button.dataset.orderLabelSku;if(onOpenLabel){Promise.resolve().then(()=>onOpenLabel(sku)).catch(error=>{const status=root.querySelector('#orders-progress');if(status)status.textContent=error.message;});}else openStockLabelDialog({database,sku,document:root.ownerDocument,notify:message=>{const status=root.querySelector('#orders-progress');if(status)status.textContent=message;}});});
  database.orderSnapshots??=[];const today=dayKey(now()),monthAgo=new Date(Date.parse(today)-29*86400000).toISOString().slice(0,10);let page=0,actionOnly=false,chartType='bars',chartPeriod='days';const statusFilters={wb:new Set(),ozon:new Set()};
  root.innerHTML=`<section class="panel marketplace-orders"><div class="table-browser"><aside class="table-filter-rail" aria-label="Фильтры заказов"><div class="table-rail-intro"><h2>Заказы и продажи с площадок</h2><p>Только чтение · WB FBS / FBW и Ozon FBS / FBO. Записи с площадок не добавляются в ручной журнал продаж.</p></div><div class="sales-form-grid"><label>Поиск по товару, артикулу или заказу<input id="orders-query" type="search" placeholder="Название или артикул"></label><div id="orders-status" class="order-status-filters" role="group" aria-label="Статусы заказов WB и Ozon"></div></div><div class="sales-form-grid orders-period"><label>Схема<select id="orders-source"><option value="all">Все схемы</option>${Object.entries(orderSources).map(([id,name])=>`<option value="${id}">${name}</option>`).join('')}</select></label><label>Первая загрузка с<input id="orders-from" type="date" value="${monthAgo}"></label><label>По<input id="orders-to" type="date" value="${today}" readonly></label></div><div class="file-actions"><button id="orders-refresh">Загрузить / обновить заказы</button><button id="orders-open-keys">Ключи API</button></div><details><summary>Доступ и особенности статусов</summary><p>WB: токен с правами чтения «Маркетплейс» для FBS и «Статистика» для заказов, выкупов и возвратов FBW. Ozon: «Posting FBS read-only» и «Posting FBO». Используются ключи из общего раздела «API и доступы». При ограничении прав текст ошибки покажет нужный доступ.</p><p>Период — последние 90 дней. WB обновляет отчёты примерно раз в 30 минут; между запросами одного отчёта — не менее минуты (для базовых токенов лимит может быть строже). В FBW отчёты не сообщают промежуточные этапы доставки. «Доставлен» Ozon и «выкуп маркетплейсом» — разные признаки. Статус заказа не подтверждает выплату на ваш счёт. Если Ozon не возвращает дату создания, показывается дата начала обработки с соответствующей подписью.</p></details><details class="table-sync-details"><summary>Обновление данных</summary><div id="orders-sync-status"></div></details><p id="orders-count" class="table-result-count"></p></aside><div class="table-results"><p id="orders-progress" role="status"></p><div class="orders-analytics"><section id="orders-statistics" class="orders-shared-statistics"></section>
+ <section class="product-sales-report" aria-labelledby="product-sales-title">
+  <h2 id="product-sales-title" tabindex="-1">Продажи по товарам</h2>
+  <div class="product-sales-period" role="group" aria-label="Период отчёта по продажам">
+   <label>С даты<input id="product-sales-from" type="date" value="${today.slice(0,8)}01" max="${today}"></label>
+   <label>По дату<input id="product-sales-to" type="date" value="${today}" max="${today}"></label>
+  </div>
+  <p class="product-sales-note">Загруженные выкупы по дате заказа (МСК). Прибыль учитывает себестоимость, тарифы и налог из карточки.</p>
+  <div id="product-sales-results"></div>
+ </section>
  <div class="orders-period-toolbar">
   <strong id="orders-chart-range" role="status" hidden></strong>
   <div class="orders-chart-types" role="group" aria-label="Группировка диаграмм">
@@ -451,6 +510,18 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
  const earlier=$('#orders-chart-earlier'),later=$('#orders-chart-later'),position=$('#orders-chart-position');
  const view=root.ownerDocument.defaultView;
  let chartStart=null,chartRows=[],chartCoverage,dailyPeriods=[],movingPeriods=[],hasProcessingDates=false;
+ const reportFrom=$('#product-sales-from'),reportTo=$('#product-sales-to'),reportResults=$('#product-sales-results');
+ function drawProductSales(){
+  const currentDay=dayKey(now());
+  reportFrom.max=reportTo.max=currentDay;
+  reportResults.innerHTML=renderProductSales(chartRows,products(),profitForRow,{
+   from:reportFrom.value,to:reportTo.value,today:currentDay,
+   query:$('#orders-query').value.trim().toLocaleLowerCase(),hasOrders:chartRows.length>0||chartCoverage!==undefined
+  });
+  bindTablePhotos(reportResults,database);
+ }
+ reportFrom.oninput=reportTo.oninput=drawProductSales;
+
  let plotted=[],shownStart=0,animationFrame=null,animationTarget=null;
  const lastStart=()=>Math.max(0,dailyPeriods.length-chartWindowSize);
  const activeStart=()=>Math.min(chartStart??lastStart(),lastStart());
@@ -626,6 +697,7 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
  chartCoverage=sharedOrderPeriod(snapshots);
  $('#orders-statistics').innerHTML=renderOrderStatisticCards(all,profitForRow,chartCoverage);
  chartRows=all;
+ drawProductSales();
  hasProcessingDates=all.some(row=>row.dateLabel==='Начало обработки');
  updateChartPeriods();
  const available=database.orderSnapshots.flatMap(s=>s.rows),statusRoot=$('#orders-status');
