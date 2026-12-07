@@ -87,12 +87,23 @@ export function normalizeWBFbs(orders,statuses){
   return {id:'wb-fbs:'+order.id,source:'wb-fbs',orderId:String(order.id),sku:String(order.article||''),
    name:String(order.article||order.nmId||''),orderedAt:order.createdAt||'',eventAt:'',shipmentAt:'',quantity:1,
    price:price===null?null:price/100,currency:Number(order.convertedCurrencyCode??order.currencyCode)===643?'RUB':String(order.convertedCurrencyCode??order.currencyCode??''),
+   ...(typeof order.rid==='string'&&order.rid?{wbRid:order.rid}:{}),
    ...wbFbsOrderState(byId.get(String(order.id)))};
  });
 }
 function wbSellerPrice(row){
  const price=amount(row.priceWithDisc);
  return price>0?price:null;
+}
+const wbStatisticsDate=start=>new Date(start+3*3600000).toISOString().slice(0,-1);
+function wbPricesByRid(orders){
+ const prices=new Map();
+ for(const row of orders){
+  if(typeof row?.srid!=='string'||!row.srid)continue;
+  const price=wbSellerPrice(row);
+  if(price!==null)prices.set(row.srid,price);
+ }
+ return prices;
 }
 export function normalizeWBReports(orders,sales){
  const map=new Map();
@@ -147,7 +158,7 @@ export async function loadOrderSource(source,period,request,onProgress=()=>{},pa
   for await(const postings of readOzonPostingPages(source,period,request,{onProgress,pause}))rows.push(...normalizeOzonPostings(postings,source));
  }
  else if(source==='wb-fbs'){const orders=new Map();for(let start=period.start;start<=period.end;start+=29*86400000){let next=0;const seen=new Set(),end=Math.min(period.end,start+29*86400000-1);for(let page=0;;page++){if(page>=1000)throw Error('Слишком много страниц WB');onProgress('Чтение WB · FBS, страница '+(page+1));const data=await request('wbOrders',{dateFrom:Math.floor(start/1000),dateTo:Math.floor(end/1000),limit:1000,next});if(!Array.isArray(data.orders))throw Error('Неожиданный формат WB');for(const row of data.orders)orders.set(String(row.id),row);if(!data.orders.length||data.next===undefined||String(data.next)==='0')break;const cursor=String(data.next);if(!/^[0-9]+$/.test(cursor)||(typeof data.next==='number'&&!Number.isSafeInteger(data.next))||seen.has(cursor))throw Error('Некорректный курсор WB; сократите период');seen.add(cursor);next=cursor;await pause(250);}}const values=[...orders.values()],statuses=[];for(let i=0;i<values.length;i+=1000){await pause(250);onProgress('Получаем статусы WB · FBS');statuses.push(...await readWBFbsStatusBatch(values.slice(i,i+1000).map(row=>row.id),request));}rows=normalizeWBFbs(values,statuses);}
- else {onProgress('Чтение заказов WB из отчёта');const orders=await request('wbReportOrders',{dateFrom:new Date(period.start+3*3600000).toISOString().slice(0,-1),flag:0});onProgress('Чтение выкупов и возвратов WB');const sales=await request('wbReportSales',{dateFrom:new Date(period.start+3*3600000).toISOString().slice(0,-1),flag:0});if(!Array.isArray(orders)||!Array.isArray(sales))throw Error('Неожиданный формат отчёта WB');if(orders.length>=80000||sales.length>=80000)throw Error('Отчёт слишком большой: сократите период');rows=normalizeWBReports(orders,sales);}
+ else {const filter={dateFrom:wbStatisticsDate(period.start),flag:0};onProgress('Чтение заказов WB из отчёта');const orders=await request('wbReportOrders',filter);onProgress('Чтение выкупов и возвратов WB');const sales=await request('wbReportSales',filter);if(!Array.isArray(orders)||!Array.isArray(sales))throw Error('Неожиданный формат отчёта WB');if(orders.length>=80000||sales.length>=80000)throw Error('Отчёт слишком большой: сократите период');rows=normalizeWBReports(orders,sales);}
  if(rows.some(row=>!row.orderId||row.orderId==='undefined'||!Number.isSafeInteger(row.quantity)||row.quantity<1||(row.price!==null&&(!Number.isFinite(row.price)||row.price<0))))throw Error('Площадка вернула некорректные строки заказов; снимок не заменён');
  const inPeriod=date=>{const stamp=orderTimestamp(date);return stamp>=period.start&&stamp<=period.end;};return [...new Map(rows.filter(row=>inPeriod(row.orderedAt||row.eventAt)).map(row=>[row.id,row])).values()];
 }
@@ -343,7 +354,7 @@ function renderProductOrders(rows,products,profitForRow,{from,to,today,query,sou
   const sku=row.sku?.trim()||'',product=bySku.get(sku);
   if(query&&![sku,row.name,product?.name,row.orderId].some(value=>(value||'').toLocaleLowerCase().includes(query)))continue;
   if(returnedOrderLine(row)||cancelledOrderLine(row)){excluded+=row.quantity;continue;}
-  if(row.source==='wb-fbw'&&!Number.isFinite(row.sellerPrice))missingWbPrice=true;
+  if(row.source.startsWith('wb-')&&!Number.isFinite(row.sellerPrice))missingWbPrice=true;
   if(purchasedOrderLine(row))purchased+=row.quantity;
   else pending+=row.quantity;
   const grouped=byMarket[row.source.startsWith('wb-')?'wb':'ozon'];
@@ -376,7 +387,7 @@ function renderProductOrders(rows,products,profitForRow,{from,to,today,query,sou
  const total=sumProductOrders(marketTotals);
  const overall=markets.length>1?`<div class="product-orders-overall">${renderProductOrdersTable('Общий итог','', 'Всего Wildberries и Ozon',total)}</div>`:'';
  const missingNote=total.missingRevenue||total.missingCost||total.missingProfit?'<p class="product-orders-note">Прочерк означает, что для показателя не хватает данных.</p>':'';
- const wbPriceNote=missingWbPrice?'<p class="product-orders-note">Для части заказов «Склад WB» отсутствует цена продавца. Для их пересчёта обновите заказы в разделе «Продажи».</p>':'';
+ const wbPriceNote=missingWbPrice?'<p class="product-orders-note">Прибыль по заказам WB без цены продавца пропущена. Цена загружается при обновлении заказов в разделе «Продажи».</p>':'';
  return coverage+wbPriceNote+sections+overall+missingNote;
 }
 
@@ -543,7 +554,11 @@ async function refreshOpenOzonPostings(source,saved,received,request,progress,si
  }
  return {states,failed};
 }
-function mergeOrderRows(saved,received,photos,states=new Map()){
+function mergeOrderRows(saved,received,photos,states=new Map(),wbPrices){
+ const withSellerPrice=row=>{
+  const price=wbPrices?.get(row.wbRid);
+  return row.currency==='RUB'&&price!==undefined&&price!==row.sellerPrice?{...row,sellerPrice:price}:row;
+ };
  for(const row of received){
   if(row.source.startsWith('ozon-')){
    const {shipmentAt,status,substatus,rawStatus}=row;
@@ -552,14 +567,18 @@ function mergeOrderRows(saved,received,photos,states=new Map()){
  }
  const merged=new Map(saved.map(row=>{
   const state=states.get(row.orderId);
-  return [row.id,state?{...row,...state}:row];
+  return [row.id,withSellerPrice(state?{...row,...state}:row)];
  }));
  const refreshed=received.map(row=>{
   const old=merged.get(row.id);
   let updated=row;
-  if(old&&row.source==='wb-fbs'&&row.rawStatus==='unknown'){
-   const {status,substatus,rawStatus}=old;
-   updated={...row,status,substatus,rawStatus};
+  if(old&&row.source==='wb-fbs'){
+   if(row.rawStatus==='unknown'){
+    const {status,substatus,rawStatus}=old;
+    updated={...row,status,substatus,rawStatus};
+   }
+   if(!row.wbRid&&old.wbRid)updated={...updated,wbRid:old.wbRid};
+   if(Number.isFinite(old.sellerPrice)&&(!row.wbRid||row.wbRid===old.wbRid))updated={...updated,sellerPrice:old.sellerPrice};
   }else if(old&&row.source==='wb-fbw'){
    if(!row.orderedAt&&old.orderedAt){
     updated={...old,sellerPrice:row.sellerPrice??old.sellerPrice??null,eventAt:row.eventAt,status:row.status,rawStatus:row.rawStatus};
@@ -571,17 +590,16 @@ function mergeOrderRows(saved,received,photos,states=new Map()){
   }
   const imageUrl=old?.imageUrl||photos.get(updated.sku);
   if(imageUrl)updated={...updated,imageUrl};
+  updated=withSellerPrice(updated);
   merged.set(row.id,updated);
   return updated;
  });
  return {merged:[...merged.values()],refreshed};
 }
 
-function wbSellerPriceBackfillFrom(snapshot,earliest,resume){
- if(!resume||snapshot.wbSellerPricesRefreshed)return resume;
- let from=resume;
- for(const row of snapshot.rows){
-  if(row.sellerPrice!==undefined||returnedOrderLine(row)||cancelledOrderLine(row))continue;
+function wbBackfillFrom(rows,earliest,from,needsData){
+ for(const row of rows){
+  if(!needsData(row)||returnedOrderLine(row)||cancelledOrderLine(row))continue;
   const date=orderTimestamp(row.orderedAt||row.eventAt);
   if(!Number.isFinite(date))continue;
   const day=dayKey(new Date(date));
@@ -590,11 +608,24 @@ function wbSellerPriceBackfillFrom(snapshot,earliest,resume){
  return from;
 }
 
+function orderRefreshRange(saved,id,firstFrom,to,earliest){
+ const resume=validDay(saved?.to)?saved.to:'';
+ const limited=resume!==''&&resume<earliest;
+ let from=limited?earliest:resume>to?to:resume||firstFrom;
+ if(resume&&id==='wb-fbw'&&!saved.wbSellerPricesRefreshed){
+  from=wbBackfillFrom(saved.rows,earliest,from,row=>row.sellerPrice===undefined);
+ }
+ if(resume&&id==='wb-fbs'&&!saved.wbOrderIdsRefreshed){
+  from=wbBackfillFrom(saved.rows,earliest,from,row=>!row.wbRid);
+ }
+ return {from,limited};
+}
+
 export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({}),products=()=>database.products,requester,onOpenApi=()=>{},onOpenLabel,profitForRow,now=()=>new Date()}){
  let refreshController=null,photoController=null;
  root.addEventListener('click',event=>{const button=event.target.closest('[data-order-label-sku]');if(!button||button.disabled)return;const sku=button.dataset.orderLabelSku;if(onOpenLabel){Promise.resolve().then(()=>onOpenLabel(sku)).catch(error=>{const status=root.querySelector('#orders-progress');if(status)status.textContent=error.message;});}else openStockLabelDialog({database,sku,document:root.ownerDocument,notify:message=>{const status=root.querySelector('#orders-progress');if(status)status.textContent=message;}});});
  database.orderSnapshots??=[];const today=dayKey(now()),monthAgo=new Date(Date.parse(today)-29*86400000).toISOString().slice(0,10);let page=0,actionOnly=false,chartType='bars',chartPeriod='days';const statusFilters={wb:new Set(),ozon:new Set()};
- root.innerHTML=`<section class="panel marketplace-orders"><div class="table-browser"><aside class="table-filter-rail" aria-label="Фильтры заказов"><div class="table-rail-intro"><h2>Заказы и продажи с площадок</h2><p>Только чтение · WB FBS / FBW и Ozon FBS / FBO. Записи с площадок не добавляются в ручной журнал продаж.</p></div><div class="sales-form-grid"><label>Поиск по товару, артикулу или заказу<input id="orders-query" type="search" placeholder="Название или артикул"></label><div id="orders-status" class="order-status-filters" role="group" aria-label="Статусы заказов WB и Ozon"></div></div><div class="sales-form-grid orders-period"><label>Схема<select id="orders-source"><option value="all">Все схемы</option>${Object.entries(orderSources).map(([id,name])=>`<option value="${id}">${name}</option>`).join('')}</select></label><label>Первая загрузка с<input id="orders-from" type="date" value="${monthAgo}"></label><label>По<input id="orders-to" type="date" value="${today}" readonly></label></div><div class="file-actions"><button id="orders-refresh">Загрузить / обновить заказы</button><button id="orders-open-keys">Ключи API</button></div><details><summary>Доступ и особенности статусов</summary><p>WB: токен с правами чтения «Маркетплейс» для FBS и «Статистика» для заказов, выкупов и возвратов FBW. Ozon: «Posting FBS read-only» и «Posting FBO». Используются ключи из общего раздела «API и доступы». При ограничении прав текст ошибки покажет нужный доступ.</p><p>Период — последние 90 дней. WB обновляет отчёты примерно раз в 30 минут; между запросами одного отчёта — не менее минуты (для базовых токенов лимит может быть строже). В FBW отчёты не сообщают промежуточные этапы доставки. «Доставлен» Ozon и «выкуп маркетплейсом» — разные признаки. Статус заказа не подтверждает выплату на ваш счёт. Если Ozon не возвращает дату создания, показывается дата начала обработки с соответствующей подписью.</p></details><details class="table-sync-details"><summary>Обновление данных</summary><div id="orders-sync-status"></div></details><p id="orders-count" class="table-result-count"></p></aside><div class="table-results"><p id="orders-progress" role="status"></p><div class="orders-analytics"><section id="orders-statistics" class="orders-shared-statistics"></section>
+ root.innerHTML=`<section class="panel marketplace-orders"><div class="table-browser"><aside class="table-filter-rail" aria-label="Фильтры заказов"><div class="table-rail-intro"><h2>Заказы и продажи с площадок</h2><p>Только чтение · WB FBS / FBW и Ozon FBS / FBO. Записи с площадок не добавляются в ручной журнал продаж.</p></div><div class="sales-form-grid"><label>Поиск по товару, артикулу или заказу<input id="orders-query" type="search" placeholder="Название или артикул"></label><div id="orders-status" class="order-status-filters" role="group" aria-label="Статусы заказов WB и Ozon"></div></div><div class="sales-form-grid orders-period"><label>Схема<select id="orders-source"><option value="all">Все схемы</option>${Object.entries(orderSources).map(([id,name])=>`<option value="${id}">${name}</option>`).join('')}</select></label><label>Первая загрузка с<input id="orders-from" type="date" value="${monthAgo}"></label><label>По<input id="orders-to" type="date" value="${today}" readonly></label></div><div class="file-actions"><button id="orders-refresh">Загрузить / обновить заказы</button><button id="orders-open-keys">Ключи API</button></div><details><summary>Доступ и особенности статусов</summary><p>WB: токен с правами чтения «Маркетплейс» для FBS и «Статистика» для цен продавца FBS и заказов, выкупов и возвратов FBW. Ozon: «Posting FBS read-only» и «Posting FBO». Используются ключи из общего раздела «API и доступы». При ограничении прав текст ошибки покажет нужный доступ.</p><p>Период — последние 90 дней. WB обновляет отчёты примерно раз в 30 минут; между запросами одного отчёта — не менее минуты (для базовых токенов лимит может быть строже). В FBW отчёты не сообщают промежуточные этапы доставки. «Доставлен» Ozon и «выкуп маркетплейсом» — разные признаки. Статус заказа не подтверждает выплату на ваш счёт. Если Ozon не возвращает дату создания, показывается дата начала обработки с соответствующей подписью.</p></details><details class="table-sync-details"><summary>Обновление данных</summary><div id="orders-sync-status"></div></details><p id="orders-count" class="table-result-count"></p></aside><div class="table-results"><p id="orders-progress" role="status"></p><div class="orders-analytics"><section id="orders-statistics" class="orders-shared-statistics"></section>
  <div class="orders-period-toolbar">
   <strong id="orders-chart-range" role="status" hidden></strong>
   <div class="orders-chart-types" role="group" aria-label="Группировка диаграмм">
@@ -838,6 +869,21 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
   const earliest=new Date(Date.parse(to)-89*86400000).toISOString().slice(0,10);
   const selection=$('#orders-source').value;
   const sources=selection==='all'?Object.keys(orderSources):[selection];
+  const plans=new Map(sources.map(id=>{
+   const saved=database.orderSnapshots.find(snapshot=>snapshot.source===id);
+   return [id,{saved,...orderRefreshRange(saved,id,firstFrom,to,earliest)}];
+  }));
+  const fbsPlan=plans.get('wb-fbs');
+  let fbsPricesFrom=fbsPlan?.from;
+  if(fbsPlan?.saved&&validDay(fbsPricesFrom)){
+   const syncedThrough=fbsPlan.saved.wbSellerPricesThrough;
+   if(validDay(syncedThrough)&&syncedThrough<fbsPricesFrom){
+    fbsPricesFrom=syncedThrough<earliest?earliest:syncedThrough;
+   }else if(!validDay(syncedThrough)){
+    fbsPricesFrom=wbBackfillFrom(fbsPlan.saved.rows,earliest,fbsPricesFrom,row=>row.wbRid&&!Number.isFinite(row.sellerPrice));
+   }
+  }
+  const wbReportFrom=[fbsPricesFrom,plans.get('wb-fbw')?.from].filter(day=>validDay(day)&&day>=earliest&&day<=to).sort()[0];
   const credentials=getCredentials(),loaded=[],messages=new Map();
   let saves=Promise.resolve();
   photoController?.abort();
@@ -855,35 +901,64 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
    signal.throwIfAborted();
    return requester?requester(operation,body):orderRequest(operation,credentials,body,fetcher);
   };
+  let wbOrdersReport;
+  const readWBOrdersReport=()=>{
+   if(!wbOrdersReport){
+    const dateFrom=wbReportFrom+'T00:00:00.000';
+    wbOrdersReport=Promise.resolve().then(()=>request('wbReportOrders',{dateFrom,flag:0})).then(orders=>{
+     if(!Array.isArray(orders))throw Error('Неожиданный формат отчёта WB');
+     if(orders.length>=80000)throw Error('Отчёт слишком большой: сократите период');
+     return orders;
+    });
+   }
+   return wbOrdersReport;
+  };
+  const requestOrderSource=async(operation,body)=>{
+   if(operation!=='wbReportOrders')return request(operation,body);
+   const orders=await readWBOrdersReport();
+   if(body.dateFrom===wbReportFrom+'T00:00:00.000')return orders;
+   // FBW keeps its original change-date window when sharing a wider FBS price request.
+   const start=orderTimestamp(body.dateFrom);
+   return orders.filter(row=>orderTimestamp(row.lastChangeDate||row.date)>=start);
+  };
   async function loadSchemes(schemes){
    for(const id of schemes.filter(source=>sources.includes(source))){
     const market=id.startsWith('wb-')?'wb':'ozon';
     if(signal.aborted||!root.isConnected)return;
     try{
-     const saved=database.orderSnapshots.find(snapshot=>snapshot.source===id);
-     const resume=validDay(saved?.to)?saved.to:'';
-     const limited=resume&&resume<earliest;
-     let from=resume||firstFrom;
-     if(limited)from=earliest;
-     if(resume>to)from=to;
-     const repairFrom=id==='wb-fbw'?wbSellerPriceBackfillFrom(saved,earliest,resume):resume;
-     if(repairFrom&&repairFrom<from)from=repairFrom;
+     const {saved,from,limited}=plans.get(id);
      const period=orderPeriod(from,to,clickedAt.getTime());
-     const rows=await loadOrderSource(id,period,request,message=>progress(id,message));
+     const rows=await loadOrderSource(id,period,requestOrderSource,message=>progress(id,message));
      const reviewProgress=message=>progress(id,message);
-     let review;
-     if(id==='wb-fbs')review=await refreshOpenWBOrders(saved?.rows??[],rows,earliest,request,reviewProgress,signal);
+     let review,wbPrices,priceNote='';
+     if(id==='wb-fbs'){
+      const savedRows=saved?.rows??[];
+      review=await refreshOpenWBOrders(savedRows,rows,earliest,request,reviewProgress,signal);
+      if([...rows,...savedRows].some(row=>row.wbRid&&row.currency==='RUB'&&!cancelledOrderLine(row)&&!returnedOrderLine(row))){
+       progress(id,'Получаем цены продавца WB · FBS');
+       try{
+        wbPrices=wbPricesByRid(await readWBOrdersReport());
+       }catch(error){
+        priceNote=' · цены продавца WB не обновлены: '+redact(error.message,credentials);
+       }
+      }
+     }
      if(market==='ozon')review=await refreshOpenOzonPostings(id,saved?.rows??[],rows,request,reviewProgress,signal);
      const persist=saves.then(async()=>{
       if(signal.aborted||!root.isConnected)return;
       const previous=database.orderSnapshots;
       const photos=new Map(previous.filter(snapshot=>snapshot.source.startsWith(market+'-')).flatMap(snapshot=>
        snapshot.rows.filter(row=>row.imageUrl).map(row=>[row.sku,row.imageUrl])));
-      const {merged,refreshed}=mergeOrderRows(saved?.rows??[],rows,photos,review?.states);
+      const {merged,refreshed}=mergeOrderRows(saved?.rows??[],rows,photos,review?.states,wbPrices);
       if(merged.length>100000)throw Error('Достигнут предел хранения заказов этой схемы');
       const coveredFrom=!limited&&validDay(saved?.from)&&saved.from<=from?saved.from:from;
       const snapshot={source:id,from:coveredFrom,to,updatedAt:now().toISOString(),rows:merged};
       if(id==='wb-fbw')snapshot.wbSellerPricesRefreshed=true;
+      if(id==='wb-fbs'){
+       snapshot.wbOrderIdsRefreshed=true;
+       const pricesThrough=wbPrices?to:saved?.wbSellerPricesThrough;
+       if(pricesThrough)snapshot.wbSellerPricesThrough=pricesThrough;
+      }
       const next=[...previous.filter(old=>old.source!==id),snapshot];
       database.orderSnapshots=next;
       try{
@@ -898,7 +973,7 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
       const windowNote=limited?' · начало ограничено 90 днями · прежние заказы сохранены':'';
       const verifiedNote=review?.states.size?` · сверено статусов ${review.states.size}`:'';
       const reviewNote=review?.failed?` · не удалось сверить статусы · ${id==='wb-fbs'?'заказов':'отправлений'} ${review.failed}`:'';
-      progress(id,orderSources[id]+' · загружено '+rows.length+' · '+dates+windowNote+verifiedNote+reviewNote);
+      progress(id,orderSources[id]+' · загружено '+rows.length+' · '+dates+windowNote+verifiedNote+reviewNote+priceNote);
       draw();
      });
      saves=persist.catch(()=>{});

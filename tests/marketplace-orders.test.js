@@ -60,7 +60,7 @@ test('refresh resumes each scheme from its saved end date and uses the Moscow da
  const ozonPost=(order,day)=>({...posting(),posting_number:order,created_at:at(day)});
  const originalFbo={source:'ozon-fbo',from:'2026-10-25',to:'2026-11-08',rows:normalizeOzonPostings([ozonPost('keep','08')],'ozon-fbo')};
  const database={products:[],orderSnapshots:[
-  {source:'wb-fbs',from:'2026-10-25',to:'2026-11-10',rows:wbRows},
+  {source:'wb-fbs',from:'2026-10-25',to:'2026-11-10',rows:wbRows,wbOrderIdsRefreshed:true},
   {source:'wb-fbw',from:'2026-10-25',to:'2026-11-09',rows:fbwRows},
   originalFbo
  ]};
@@ -135,6 +135,64 @@ test('WB FBW refresh fills missing seller prices on legacy orders once and keeps
   await refresh.onclick();
   assert.deepEqual(requests,['2026-12-01T00:00:00.000','2026-12-07T00:00:00.000']);
   assert.equal(database.orderSnapshots[0].rows[0].sellerPrice,305);
+ }finally{dispose();dom.window.close();}
+});
+
+test('WB FBS imports seller prices by rid and shares one statistics request with FBW',async()=>{
+ const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
+ const order=(id,rid,day)=>({id,rid,article:'AW',createdAt:day+'T10:00:00+03:00',convertedPrice:29940,convertedCurrencyCode:643});
+ const older=order(19,'fbs-19','2026-12-01'),recent=order(20,'fbs-20','2026-12-07'),unmatched=order(21,'fbs-21','2026-12-07');
+ const [legacy]=normalizeWBFbs([{...older,rid:undefined}],[{id:19,wbStatus:'sold'}]);
+ const database={products:[],orderSnapshots:[
+  {source:'wb-fbs',from:'2026-12-01',to:'2026-12-06',rows:[legacy]},
+  {source:'wb-fbw',from:'2026-12-01',to:'2026-12-06',rows:[]}
+ ]};
+ let now=new Date('2026-12-07T08:00:00Z'),failStats=false;
+ const requests=[];
+ const dispose=mountMarketplaceOrders({root,database,save:()=>true,now:()=>now,requester:async(operation,body)=>{
+  requests.push([operation,body]);
+  if(operation==='wbOrders')return {orders:[older,recent,unmatched].filter(row=>Date.parse(row.createdAt)/1000>=body.dateFrom),next:0};
+  if(operation==='wbStatuses')return {orders:body.orders.map(id=>({id,wbStatus:'sold'}))};
+  if(operation==='wbReportOrders'){
+   if(failStats)throw Error('HTTP 429');
+   return [
+    {srid:'fbs-19',warehouseType:'Склад продавца',date:older.createdAt,priceWithDisc:399.2},
+    {srid:'fbs-20',warehouseType:'Склад продавца',date:recent.createdAt,priceWithDisc:379.2},
+    {srid:'20',warehouseType:'Склад продавца',date:unmatched.createdAt,supplierArticle:'AW',priceWithDisc:999},
+    {srid:'old-fbw',warehouseType:'Склад WB',date:older.createdAt,priceWithDisc:500},
+    {srid:'updated-fbw',warehouseType:'Склад WB',date:older.createdAt,lastChangeDate:recent.createdAt,priceWithDisc:500},
+    {srid:'current-fbw',warehouseType:'Склад WB',date:recent.createdAt,priceWithDisc:500}
+   ];
+  }
+  if(operation==='wbReportSales')return [{srid:'old-fbw',warehouseType:'Склад WB',date:recent.createdAt,saleID:'S1'}];
+  return {postings:[],has_next:false};
+ }});
+ const snapshot=source=>database.orderSnapshots.find(entry=>entry.source===source);
+ try{
+  const refresh=root.querySelector('#orders-refresh');
+  await refresh.onclick();
+  assert.equal(legacy.wbRid,undefined);
+  assert.deepEqual(requests.filter(([op])=>op==='wbReportOrders').map(([,body])=>body.dateFrom),['2026-12-01T00:00:00.000']);
+  assert.deepEqual(snapshot('wb-fbs').rows.map(({wbRid,price,sellerPrice})=>[wbRid,price,sellerPrice]),[
+   ['fbs-19',299.4,399.2],['fbs-20',299.4,379.2],['fbs-21',299.4,undefined]
+  ]);
+  assert.deepEqual(snapshot('wb-fbw').rows.map(({orderId,orderedAt})=>[orderId,orderedAt]),[
+   ['current-fbw',recent.createdAt],['old-fbw','']
+  ]);
+  root.querySelector('#orders-source').value='wb-fbs';
+  failStats=true;
+  now=new Date('2026-12-08T08:00:00Z');
+  await refresh.onclick();
+  assert.equal(snapshot('wb-fbs').to,'2026-12-08');
+  assert.equal(snapshot('wb-fbs').wbSellerPricesThrough,'2026-12-07');
+  assert.equal(snapshot('wb-fbs').rows[1].sellerPrice,379.2);
+  assert.match(root.querySelector('#orders-progress').textContent,/цены продавца WB не обновлены/);
+  failStats=false;
+  now=new Date('2026-12-09T08:00:00Z');
+  await refresh.onclick();
+  assert.deepEqual(requests.filter(([op])=>op==='wbReportOrders').map(([,body])=>body.dateFrom),
+   ['2026-12-01T00:00:00.000','2026-12-07T00:00:00.000','2026-12-07T00:00:00.000']);
+  assert.equal(snapshot('wb-fbs').wbSellerPricesThrough,'2026-12-09');
  }finally{dispose();dom.window.close();}
 });
 
@@ -238,7 +296,7 @@ test('WB FBS refresh updates older saved statuses by ID and retains missing stat
   status(101),status(102),status(103),status(104),status(105,'complete','sold'),status(106)
  ]);
  saved[0].imageUrl='https://example.test/aw.jpg';
- const database={products:[],orderSnapshots:[{source:'wb-fbs',from:'2026-08-31',to:'2026-12-06',rows:saved}]};
+ const database={products:[],orderSnapshots:[{source:'wb-fbs',from:'2026-08-31',to:'2026-12-06',rows:saved,wbOrderIdsRefreshed:true}]};
  const calls=[];
  const dispose=mountMarketplaceOrders({
   root,database,save:()=>true,now:()=>new Date('2026-12-07T09:00:00Z'),
