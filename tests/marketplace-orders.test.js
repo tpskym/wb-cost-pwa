@@ -124,6 +124,53 @@ test('a failed save keeps the existing order coverage and resumes from it again'
  dispose();dom.window.close();
 });
 
+test('WB FBS refresh updates older saved statuses by ID and retains missing statuses and order details',async()=>{
+ const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
+ const order=(id,day)=>({id,article:'AW-'+id,createdAt:day+'T08:00:00Z',price:39500,currencyCode:643});
+ const status=(id,supplierStatus='confirm',wbStatus='waiting')=>({id,supplierStatus,wbStatus});
+ const first=order(101,'2026-12-04'),second=order(102,'2026-12-05'),missing=order(103,'2026-12-05');
+ const archived=order(104,'2026-08-31'),closed=order(105,'2026-12-03'),overlap=order(106,'2026-12-06'),recent=order(107,'2026-12-07');
+ const saved=normalizeWBFbs([first,second,missing,archived,closed,overlap],[
+  status(101),status(102),status(103),status(104),status(105,'complete','sold'),status(106)
+ ]);
+ saved[0].imageUrl='https://example.test/aw.jpg';
+ const database={products:[],orderSnapshots:[{source:'wb-fbs',from:'2026-08-31',to:'2026-12-06',rows:saved}]};
+ const calls=[];
+ const dispose=mountMarketplaceOrders({
+  root,database,save:()=>true,now:()=>new Date('2026-12-07T09:00:00Z'),
+  requester:async(operation,body)=>{
+   calls.push([operation,body]);
+   if(operation==='wbOrders')return {orders:[overlap,recent],next:0};
+   assert.equal(operation,'wbStatuses');
+   return {orders:body.orders.includes(107)?[status(106,'','waiting'),status(107,'new')]:
+    [status(101,'confirm','sorted'),status(102,'complete')]};
+  }
+ });
+ try{
+  root.querySelector('#orders-source').value='wb-fbs';
+  root.querySelector('#orders-source').oninput();
+  await root.querySelector('#orders-refresh').onclick();
+  assert.deepEqual(calls,[
+   ['wbOrders',{dateFrom:Date.parse('2026-12-05T21:00:00Z')/1000,dateTo:Date.parse('2026-12-07T20:59:59Z')/1000,limit:1000,next:0}],
+   ['wbStatuses',{orders:[106,107]}],['wbStatuses',{orders:[101,102,103,106]}]
+  ]);
+  const rows=database.orderSnapshots[0].rows;
+  assert.deepEqual(rows[0],{...saved[0],status:'Отсортирован WB',rawStatus:'confirm / sorted'});
+  assert.equal(rows[1].status,'В доставке');
+  assert.equal(rows[2],saved[2]);
+  assert.equal(rows[3],saved[3]);
+  assert.equal(rows[4],saved[4]);
+  assert.deepEqual(rows[5],saved[5]);
+  const firstInTable=[...root.querySelectorAll('.stock-item-row')].find(row=>row.textContent.includes('AW-101'));
+  assert.match(firstInTable.querySelector('.order-detail-cell').textContent,/^Отсортирован WB/);
+  assert.match(root.querySelector('#orders-progress').textContent,/сверено статусов 2/);
+  assert.match(root.querySelector('#orders-progress').textContent,/не удалось сверить статусы · заказов 2/);
+  const awaiting=[...root.querySelectorAll('[data-status-market="wb"]')].find(input=>input.value==='На сборке · ожидает отгрузки');
+  awaiting.click();
+  assert.doesNotMatch(root.querySelector('#orders-table').textContent,/AW-101/);
+ }finally{dispose();dom.window.close();}
+});
+
 test('FBS refresh checks older open Ozon postings and both graphs include the loaded empty day',async()=>{
  const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
  const post=(number,day,status='awaiting_deliver')=>({...posting(status),posting_number:number,
