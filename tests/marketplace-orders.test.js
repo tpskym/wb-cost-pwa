@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
-import {orderRequest,orderPeriod,normalizeWBFbs,normalizeWBReports,normalizeOzonPostings,loadOrderSource,mountMarketplaceOrders} from '../marketplace-orders.js';
+import {orderRequest,orderPeriod,normalizeWBFbs,normalizeWBReports,normalizeOzonPostings,loadOrderSource,mountMarketplaceOrders,mountProductSalesReport} from '../marketplace-orders.js';
 import {blankProduct,validateDB} from '../calc.js';
 import {createFullBackup,parseFullBackup} from '../full-backup.js';
 const from=new Date(Date.now()-5*86400000).toISOString().slice(0,10),to=new Date().toISOString().slice(0,10),period=()=>orderPeriod(from,to),date=()=>new Date(Date.now()-86400000).toISOString();
@@ -144,8 +144,8 @@ test('product sales report totals purchased units, revenue and card profit acros
    line('ozon-cancelled','ozon-fbo','B',2,100,{status:'Отменён',rawStatus:'cancelled',substatus:'Получен в ПВЗ'}),
   ]}
  ]};
- const dispose=mountMarketplaceOrders({
-  root,database,save:()=>true,now:()=>new Date('2026-12-07T08:00:00Z'),
+ const dispose=mountProductSalesReport({
+  root,database,now:()=>new Date('2026-12-07T08:00:00Z'),
   profitForRow:row=>row.sku.trim()==='A'?{cost:50,profit:row.price-110}:row.sku==='C'?{cost:60}:null
  });
  try{
@@ -155,7 +155,7 @@ test('product sales report totals purchased units, revenue and card profit acros
   const change=(selector,value)=>{
    const field=root.querySelector(selector);
    field.value=value;
-   field.dispatchEvent(new dom.window.Event('input'));
+   field.dispatchEvent(new dom.window.Event(field.tagName==='SELECT'?'change':'input'));
   };
   assert.equal(root.querySelector('#product-sales-from').value,'2026-12-01');
   assert.equal(root.querySelector('#product-sales-to').value,'2026-12-07');
@@ -165,12 +165,10 @@ test('product sales report totals purchased units, revenue and card profit acros
   assert.deepEqual(metrics('tbody tr:nth-child(3)'),['1','—','—','—']);
   assert.deepEqual(metrics('tfoot'),['7',rubles(1000),rubles(310),rubles(350)]);
   assert.match(result().querySelector('tfoot').textContent,/По 2 из 4 поз\./);
-  root.querySelector('#orders-attention').click();
-  assert.deepEqual(metrics('tfoot'),['7',rubles(1000),rubles(310),rubles(350)]);
   change('#product-sales-from','2026-12-04');
-  change('#orders-query','подставка');
+  change('#product-sales-query','подставка');
   assert.deepEqual(metrics('tfoot'),['3',rubles(600),rubles(150),rubles(270)]);
-  change('#orders-source','wb-fbw');
+  change('#product-sales-source','wb-fbw');
   assert.match(result().textContent,/выкупленных товаров нет/);
   change('#product-sales-from','2026-12-01');
   assert.deepEqual(metrics('tfoot'),['2',rubles(300),rubles(100),rubles(80)]);

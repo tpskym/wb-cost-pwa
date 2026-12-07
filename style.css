@@ -458,12 +458,13 @@ main:not([data-workspace="prices"]) .prices-only,main[data-workspace="prices"] .
 .rolling-point-number{font:700 10px Arial,sans-serif;fill:#456a38}.rolling-value-badge{filter:drop-shadow(0 1px 2px #4b6b3e18)}.chart-wb-count text{font:700 11px Arial,sans-serif;fill:#76518c}.chart-wb-count{pointer-events:none}
 
 .orders-shared-statistics .orders-stats-note{font-size:11px;line-height:1.5;margin:9px 0 15px;color:#6a7564}
-.product-sales-report{container-type:inline-size;margin:18px 0 22px;padding:18px;border:1px solid #e1e7db;border-radius:12px;background:#fff;min-width:0}
-.product-sales-report h2{margin:0 0 16px;font-size:20px;scroll-margin-top:20px}
-.workspace-history-controls #sales-product-report{min-height:44px;padding:10px 14px;border-radius:10px;font-size:14px}
+.product-sales-report{container-type:inline-size;margin:0 0 22px;padding:18px;border:1px solid #e1e7db;border-radius:12px;background:#fff;min-width:0}
+.product-sales-report h1{margin:0 0 16px;font-size:24px}
 .product-sales-period{display:flex;flex-wrap:wrap;gap:12px}
-.product-sales-period label{display:grid;gap:6px;flex:0 1 152px;min-width:0;color:#516258;font-size:14px;font-weight:650}
-.product-sales-period input{box-sizing:border-box;width:100%;min-width:0;min-height:44px;padding:10px 12px;border-radius:10px;font-size:14px}
+.product-sales-period label{display:grid;gap:6px;flex:0 1 146px;min-width:0;color:#516258;font-size:14px;font-weight:650}
+.product-sales-period .product-sales-search{flex:1 1 210px}
+.product-sales-period input{box-sizing:border-box;width:100%;min-width:0;min-height:44px;margin:0;padding:10px 12px;border-radius:10px;font-size:14px}
+.product-sales-period .ui-select{width:100%;margin:0}
 .product-sales-note,#product-sales-results>p{margin:10px 0;color:#566457;font-size:13px;line-height:1.45}
 .product-sales-scroll{max-height:510px;overflow:auto;border:1px solid #e1e7db;border-radius:9px}
 .product-sales-table{min-width:0}
@@ -474,6 +475,7 @@ main:not([data-workspace="prices"]) .prices-only,main[data-workspace="prices"] .
 .product-sales-table tfoot{background:#f0f4eb;font-weight:750}
 @container(max-width:600px){
  .product-sales-period label{flex:1 1 120px}
+ .product-sales-period label:has(select){flex-basis:100%}
  .product-sales-table,.product-sales-table tbody,.product-sales-table tfoot{display:block}
  .product-sales-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
  .product-sales-table tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;padding:12px;border-bottom:1px solid #e9ede5}

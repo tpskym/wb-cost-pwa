@@ -275,7 +275,7 @@ const productSalesUnits=new Intl.NumberFormat('ru-RU');
 
 function renderProductSales(rows,products,profitForRow,{from,to,today,query,hasOrders}){
  if(!validDay(from)||!validDay(to)||from>to||to>today)return '<p>Укажите период по сегодня включительно.</p>';
- if(!hasOrders)return '<p>Нажмите «Загрузить / обновить заказы», чтобы получить данные для отчёта.</p>';
+ if(!hasOrders)return '<p>Чтобы получить данные для отчёта, откройте «Продажи» и нажмите «Загрузить / обновить заказы».</p>';
  const start=orderTimestamp(from+'T00:00:00'),end=orderTimestamp(to+'T23:59:59.999');
  const bySku=new Map(products.filter(product=>product.sku?.trim()).map(product=>[product.sku.trim(),product]));
  const grouped=new Map();
@@ -313,6 +313,40 @@ function renderProductSales(rows,products,profitForRow,{from,to,today,query,hasO
   <thead><tr><th scope="col">Товар</th><th scope="col" class="stock-number">Продано, шт.</th>${productSalesMetrics.map(([, , label])=>`<th scope="col" class="stock-number">${label}</th>`).join('')}</tr></thead>
   <tbody>${entries}</tbody><tfoot><tr><th scope="row">Итого</th>${cells(total)}</tr></tfoot>
  </table></div>${total.missingRevenue||total.missingCost||total.missingPurchasedProfit?'<p class="product-sales-note">Прочерк означает, что для показателя не хватает данных.</p>':''}`;
+}
+
+export function mountProductSalesReport({root,database,state={},profitForRow,now=()=>new Date()}){
+ const today=dayKey(now());
+ const filters=state.filters??={from:today.slice(0,8)+'01',to:today,source:'all',query:''};
+ root.innerHTML=`
+  <section class="panel product-sales-report" aria-labelledby="product-sales-title">
+   <h1 id="product-sales-title">Продажи по товарам</h1>
+   <div class="product-sales-period" role="group" aria-label="Фильтры отчёта по продажам">
+    <label>С даты<input id="product-sales-from" type="date" value="${escape(filters.from)}" max="${today}"></label>
+    <label>По дату<input id="product-sales-to" type="date" value="${escape(filters.to)}" max="${today}"></label>
+    <label>Схема<select id="product-sales-source" class="ui-select"><option value="all">Все схемы</option>${Object.entries(orderSources).map(([id,label])=>`<option value="${id}">${label}</option>`).join('')}</select></label>
+    <label class="product-sales-search">Товар, артикул или заказ<input id="product-sales-query" type="search" value="${escape(filters.query)}"></label>
+   </div>
+   <p class="product-sales-note">Загруженные выкупы по дате заказа (МСК). Прибыль учитывает себестоимость, тарифы и налог из карточки.</p>
+   <div id="product-sales-results"></div>
+  </section>`;
+ const $=selector=>root.querySelector(selector);
+ const from=$('#product-sales-from'),to=$('#product-sales-to'),source=$('#product-sales-source'),query=$('#product-sales-query'),result=$('#product-sales-results');
+ source.value=filters.source;
+ function draw(){
+  Object.assign(filters,{from:from.value,to:to.value,source:source.value,query:query.value});
+  const currentDay=dayKey(now());
+  from.max=to.max=currentDay;
+  const snapshots=(database.orderSnapshots??[]).filter(snapshot=>filters.source==='all'||snapshot.source===filters.source);
+  result.innerHTML=renderProductSales(snapshots.flatMap(snapshot=>snapshot.rows),database.products,profitForRow,{
+   from:filters.from,to:filters.to,today:currentDay,query:filters.query.trim().toLocaleLowerCase(),hasOrders:snapshots.length>0
+  });
+  bindTablePhotos(result,database);
+ }
+ for(const field of [from,to,query])field.oninput=draw;
+ source.onchange=draw;
+ draw();
+ return ()=>{};
 }
 
 export function orderPeriodStatistics(rows,now=new Date(),includeMoney,profitForRow){
@@ -479,15 +513,6 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
  root.addEventListener('click',event=>{const button=event.target.closest('[data-order-label-sku]');if(!button||button.disabled)return;const sku=button.dataset.orderLabelSku;if(onOpenLabel){Promise.resolve().then(()=>onOpenLabel(sku)).catch(error=>{const status=root.querySelector('#orders-progress');if(status)status.textContent=error.message;});}else openStockLabelDialog({database,sku,document:root.ownerDocument,notify:message=>{const status=root.querySelector('#orders-progress');if(status)status.textContent=message;}});});
  database.orderSnapshots??=[];const today=dayKey(now()),monthAgo=new Date(Date.parse(today)-29*86400000).toISOString().slice(0,10);let page=0,actionOnly=false,chartType='bars',chartPeriod='days';const statusFilters={wb:new Set(),ozon:new Set()};
  root.innerHTML=`<section class="panel marketplace-orders"><div class="table-browser"><aside class="table-filter-rail" aria-label="Фильтры заказов"><div class="table-rail-intro"><h2>Заказы и продажи с площадок</h2><p>Только чтение · WB FBS / FBW и Ozon FBS / FBO. Записи с площадок не добавляются в ручной журнал продаж.</p></div><div class="sales-form-grid"><label>Поиск по товару, артикулу или заказу<input id="orders-query" type="search" placeholder="Название или артикул"></label><div id="orders-status" class="order-status-filters" role="group" aria-label="Статусы заказов WB и Ozon"></div></div><div class="sales-form-grid orders-period"><label>Схема<select id="orders-source"><option value="all">Все схемы</option>${Object.entries(orderSources).map(([id,name])=>`<option value="${id}">${name}</option>`).join('')}</select></label><label>Первая загрузка с<input id="orders-from" type="date" value="${monthAgo}"></label><label>По<input id="orders-to" type="date" value="${today}" readonly></label></div><div class="file-actions"><button id="orders-refresh">Загрузить / обновить заказы</button><button id="orders-open-keys">Ключи API</button></div><details><summary>Доступ и особенности статусов</summary><p>WB: токен с правами чтения «Маркетплейс» для FBS и «Статистика» для заказов, выкупов и возвратов FBW. Ozon: «Posting FBS read-only» и «Posting FBO». Используются ключи из общего раздела «API и доступы». При ограничении прав текст ошибки покажет нужный доступ.</p><p>Период — последние 90 дней. WB обновляет отчёты примерно раз в 30 минут; между запросами одного отчёта — не менее минуты (для базовых токенов лимит может быть строже). В FBW отчёты не сообщают промежуточные этапы доставки. «Доставлен» Ozon и «выкуп маркетплейсом» — разные признаки. Статус заказа не подтверждает выплату на ваш счёт. Если Ozon не возвращает дату создания, показывается дата начала обработки с соответствующей подписью.</p></details><details class="table-sync-details"><summary>Обновление данных</summary><div id="orders-sync-status"></div></details><p id="orders-count" class="table-result-count"></p></aside><div class="table-results"><p id="orders-progress" role="status"></p><div class="orders-analytics"><section id="orders-statistics" class="orders-shared-statistics"></section>
- <section class="product-sales-report" aria-labelledby="product-sales-title">
-  <h2 id="product-sales-title" tabindex="-1">Продажи по товарам</h2>
-  <div class="product-sales-period" role="group" aria-label="Период отчёта по продажам">
-   <label>С даты<input id="product-sales-from" type="date" value="${today.slice(0,8)}01" max="${today}"></label>
-   <label>По дату<input id="product-sales-to" type="date" value="${today}" max="${today}"></label>
-  </div>
-  <p class="product-sales-note">Загруженные выкупы по дате заказа (МСК). Прибыль учитывает себестоимость, тарифы и налог из карточки.</p>
-  <div id="product-sales-results"></div>
- </section>
  <div class="orders-period-toolbar">
   <strong id="orders-chart-range" role="status" hidden></strong>
   <div class="orders-chart-types" role="group" aria-label="Группировка диаграмм">
@@ -510,18 +535,6 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
  const earlier=$('#orders-chart-earlier'),later=$('#orders-chart-later'),position=$('#orders-chart-position');
  const view=root.ownerDocument.defaultView;
  let chartStart=null,chartRows=[],chartCoverage,dailyPeriods=[],movingPeriods=[],hasProcessingDates=false;
- const reportFrom=$('#product-sales-from'),reportTo=$('#product-sales-to'),reportResults=$('#product-sales-results');
- function drawProductSales(){
-  const currentDay=dayKey(now());
-  reportFrom.max=reportTo.max=currentDay;
-  reportResults.innerHTML=renderProductSales(chartRows,products(),profitForRow,{
-   from:reportFrom.value,to:reportTo.value,today:currentDay,
-   query:$('#orders-query').value.trim().toLocaleLowerCase(),hasOrders:chartRows.length>0||chartCoverage!==undefined
-  });
-  bindTablePhotos(reportResults,database);
- }
- reportFrom.oninput=reportTo.oninput=drawProductSales;
-
  let plotted=[],shownStart=0,animationFrame=null,animationTarget=null;
  const lastStart=()=>Math.max(0,dailyPeriods.length-chartWindowSize);
  const activeStart=()=>Math.min(chartStart??lastStart(),lastStart());
@@ -697,7 +710,6 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
  chartCoverage=sharedOrderPeriod(snapshots);
  $('#orders-statistics').innerHTML=renderOrderStatisticCards(all,profitForRow,chartCoverage);
  chartRows=all;
- drawProductSales();
  hasProcessingDates=all.some(row=>row.dateLabel==='Начало обработки');
  updateChartPeriods();
  const available=database.orderSnapshots.flatMap(s=>s.rows),statusRoot=$('#orders-status');
