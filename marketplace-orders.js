@@ -17,6 +17,9 @@ const routes={
  ozonFboGet:['ozon','POST','https://api-seller.ozon.ru/v2/posting/fbo/get','Posting FBO']
 };
 const lastRequest=new Map();
+const fetchWithSignal=signal=>(url,options)=>fetch(url,{
+ ...options,signal:AbortSignal.any([signal,options.signal].filter(Boolean))
+});
 export async function orderRequest(operation,credentials,body={},fetcher=fetch){
  const route=routes[operation];if(!route)throw Error('Недопустимая операция чтения заказов');const [market,method,address,role]=route,key=market==='wb'?credentials.wbToken:credentials.ozonKey;if(!key||(market==='ozon'&&!credentials.ozonClient))throw Error('Введите ключи в «API и доступы». Для '+market.toUpperCase()+' нужен доступ «'+role+'».');
  if(operation.startsWith('wbReport')){const stamp=lastRequest.get(operation+key)||0;if(Date.now()-stamp<61000)throw Error('Лимит WB: повторите чтение этого отчёта через минуту.');lastRequest.set(operation+key,Date.now());}
@@ -105,6 +108,31 @@ function wbPricesByRid(orders){
  }
  return prices;
 }
+function checkedWBReport(report){
+ if(!Array.isArray(report))throw Error('Неожиданный формат отчёта WB');
+ if(report.length>=80000)throw Error('Отчёт слишком большой: сократите период');
+ return report;
+}
+
+async function readWBFbsOrders(period,request,onProgress,pause){
+ const orders=new Map();
+ for(let start=period.start;start<=period.end;start+=29*86400000){
+  let next=0;
+  const seen=new Set(),end=Math.min(period.end,start+29*86400000-1);
+  for(let page=0;;page++){
+   if(page>=1000)throw Error('Слишком много страниц WB');
+   onProgress('Чтение WB · FBS, страница '+(page+1));
+   const data=await request('wbOrders',{dateFrom:Math.floor(start/1000),dateTo:Math.floor(end/1000),limit:1000,next});
+   if(!Array.isArray(data?.orders))throw Error('Неожиданный формат WB');
+   for(const row of data.orders)orders.set(String(row.id),row);
+   if(!data.orders.length||data.next===undefined||String(data.next)==='0')break;
+   const cursor=String(data.next);
+   if(!/^[0-9]+$/.test(cursor)||(typeof data.next==='number'&&!Number.isSafeInteger(data.next))||seen.has(cursor))throw Error('Некорректный курсор WB; сократите период');
+   seen.add(cursor);next=cursor;await pause(250);
+  }
+ }
+ return [...orders.values()];
+}
 export function normalizeWBReports(orders,sales){
  const map=new Map();
  for(const row of orders){
@@ -157,8 +185,22 @@ export async function loadOrderSource(source,period,request,onProgress=()=>{},pa
  if(source.startsWith('ozon')){
   for await(const postings of readOzonPostingPages(source,period,request,{onProgress,pause}))rows.push(...normalizeOzonPostings(postings,source));
  }
- else if(source==='wb-fbs'){const orders=new Map();for(let start=period.start;start<=period.end;start+=29*86400000){let next=0;const seen=new Set(),end=Math.min(period.end,start+29*86400000-1);for(let page=0;;page++){if(page>=1000)throw Error('Слишком много страниц WB');onProgress('Чтение WB · FBS, страница '+(page+1));const data=await request('wbOrders',{dateFrom:Math.floor(start/1000),dateTo:Math.floor(end/1000),limit:1000,next});if(!Array.isArray(data.orders))throw Error('Неожиданный формат WB');for(const row of data.orders)orders.set(String(row.id),row);if(!data.orders.length||data.next===undefined||String(data.next)==='0')break;const cursor=String(data.next);if(!/^[0-9]+$/.test(cursor)||(typeof data.next==='number'&&!Number.isSafeInteger(data.next))||seen.has(cursor))throw Error('Некорректный курсор WB; сократите период');seen.add(cursor);next=cursor;await pause(250);}}const values=[...orders.values()],statuses=[];for(let i=0;i<values.length;i+=1000){await pause(250);onProgress('Получаем статусы WB · FBS');statuses.push(...await readWBFbsStatusBatch(values.slice(i,i+1000).map(row=>row.id),request));}rows=normalizeWBFbs(values,statuses);}
- else {const filter={dateFrom:wbStatisticsDate(period.start),flag:0};onProgress('Чтение заказов WB из отчёта');const orders=await request('wbReportOrders',filter);onProgress('Чтение выкупов и возвратов WB');const sales=await request('wbReportSales',filter);if(!Array.isArray(orders)||!Array.isArray(sales))throw Error('Неожиданный формат отчёта WB');if(orders.length>=80000||sales.length>=80000)throw Error('Отчёт слишком большой: сократите период');rows=normalizeWBReports(orders,sales);}
+ else if(source==='wb-fbs'){
+  const orders=await readWBFbsOrders(period,request,onProgress,pause),statuses=[];
+  for(let i=0;i<orders.length;i+=1000){
+   await pause(250);
+   onProgress('Получаем статусы WB · FBS');
+   statuses.push(...await readWBFbsStatusBatch(orders.slice(i,i+1000).map(row=>row.id),request));
+  }
+  rows=normalizeWBFbs(orders,statuses);
+ }else{
+  const filter={dateFrom:wbStatisticsDate(period.start),flag:0};
+  onProgress('Чтение заказов WB из отчёта');
+  const orders=checkedWBReport(await request('wbReportOrders',filter));
+  onProgress('Чтение выкупов и возвратов WB');
+  const sales=checkedWBReport(await request('wbReportSales',filter));
+  rows=normalizeWBReports(orders,sales);
+ }
  if(rows.some(row=>!row.orderId||row.orderId==='undefined'||!Number.isSafeInteger(row.quantity)||row.quantity<1||(row.price!==null&&(!Number.isFinite(row.price)||row.price<0))))throw Error('Площадка вернула некорректные строки заказов; снимок не заменён');
  const inPeriod=date=>{const stamp=orderTimestamp(date);return stamp>=period.start&&stamp<=period.end;};return [...new Map(rows.filter(row=>inPeriod(row.orderedAt||row.eventAt)).map(row=>[row.id,row])).values()];
 }
@@ -387,13 +429,52 @@ function renderProductOrders(rows,products,profitForRow,{from,to,today,query,sou
  const total=sumProductOrders(marketTotals);
  const overall=markets.length>1?`<div class="product-orders-overall">${renderProductOrdersTable('Общий итог','', 'Всего Wildberries и Ozon',total)}</div>`:'';
  const missingNote=total.missingRevenue||total.missingCost||total.missingProfit?'<p class="product-orders-note">Прочерк означает, что для показателя не хватает данных.</p>':'';
- const wbPriceNote=missingWbPrice?'<p class="product-orders-note">Прибыль по заказам WB без цены продавца пропущена. Цена загружается при обновлении заказов в разделе «Продажи».</p>':'';
+ const wbPriceNote=missingWbPrice?'<p class="product-orders-note">Прибыль по заказам WB без цены продавца пропущена.</p>':'';
  return coverage+wbPriceNote+sections+overall+missingNote;
 }
 
-export function mountProductOrdersReport({root,database,state={},profitForRow,now=()=>new Date()}){
+async function readWBPriceUpdates(rows,period,request,onProgress,signal){
+ const needsIds=rows.some(row=>row.source==='wb-fbs'&&!row.wbRid);
+ const readReport=async operation=>checkedWBReport(await request(operation,{dateFrom:wbStatisticsDate(period.start),flag:0}));
+ const [assembly,statistics]=await Promise.allSettled([
+  needsIds?readWBFbsOrders(period,request,onProgress,pause=>new Promise(resolve=>setTimeout(resolve,pause))):[],
+  readReport('wbReportOrders')
+ ]);
+ signal.throwIfAborted();
+ const issues=[];
+ if(assembly.status==='rejected')issues.push(assembly.reason);
+ if(statistics.status==='rejected')issues.push(statistics.reason);
+ const assemblyIds=new Map((assembly.value??[]).flatMap(order=>typeof order?.rid==='string'&&order.rid?[[String(order.id),order.rid]]:[]));
+ const statisticsPrices=wbPricesByRid(statistics.value??[]);
+ const rid=row=>row.source==='wb-fbs'?row.wbRid||assemblyIds.get(row.orderId):row.orderId;
+ let purchasePrices=new Map();
+ if(rows.some(row=>rid(row)&&!Number.isFinite(row.sellerPrice)&&!statisticsPrices.has(rid(row)))){
+  onProgress('Сверяем недостающие цены по выкупам WB…');
+  try{
+   const sales=await readReport('wbReportSales');
+   purchasePrices=wbPricesByRid(sales.filter(sale=>String(sale?.saleID).startsWith('S')));
+  }catch(error){issues.push(error);}
+ }
+ signal.throwIfAborted();
+ const patches=new Map();
+ let available=0;
+ for(const row of rows){
+  const key=rid(row),price=statisticsPrices.get(key)??purchasePrices.get(key)??row.sellerPrice;
+  const next={};
+  if(row.source==='wb-fbs'&&!row.wbRid&&key)next.wbRid=key;
+  if(Number.isFinite(price)){
+   available++;
+   if(price!==row.sellerPrice)next.sellerPrice=price;
+  }
+  if(Object.keys(next).length)patches.set(row.id,next);
+ }
+ return {patches,available,issues};
+}
+
+export function mountProductOrdersReport({root,database,state={},profitForRow,save,getCredentials=()=>({}),requester,now=()=>new Date()}){
  const today=dayKey(now());
  const filters=state.filters??={from:today.slice(0,8)+'01',to:today,source:'all',query:''};
+ let refreshController;
  root.innerHTML=`
   <section class="panel product-orders-report" aria-labelledby="product-orders-title">
    <h1 id="product-orders-title">Заказы по товарам</h1>
@@ -403,17 +484,26 @@ export function mountProductOrdersReport({root,database,state={},profitForRow,no
     <label>Схема<select id="product-orders-source" class="ui-select"><option value="all">Все схемы</option>${Object.entries(orderSources).map(([id,label])=>`<option value="${id}">${label}</option>`).join('')}</select></label>
     <label class="product-orders-search">Товар, артикул или заказ<input id="product-orders-query" type="search" value="${escape(filters.query)}"></label>
    </div>
+   ${save?`<div class="product-orders-actions">
+    <button id="product-orders-refresh-wb" type="button">Обновить цены WB</button>
+    <span id="product-orders-refresh-status" role="status"></span>
+   </div>`:''}
    <p class="product-orders-note">По дате заказа (МСК). Итоги за вычетом возвратов и отмен. Прибыль рассчитана при условии выкупа по параметрам карточки.</p>
    <div id="product-orders-results"></div>
   </section>`;
  const $=selector=>root.querySelector(selector);
  const from=$('#product-orders-from'),to=$('#product-orders-to'),source=$('#product-orders-source'),query=$('#product-orders-query'),result=$('#product-orders-results');
+ const refresh=$('#product-orders-refresh-wb'),refreshStatus=$('#product-orders-refresh-status');
  source.value=filters.source;
  function draw(){
   Object.assign(filters,{from:from.value,to:to.value,source:source.value,query:query.value});
   const currentDay=dayKey(now());
   from.max=to.max=currentDay;
   const snapshots=(database.orderSnapshots??[]).filter(snapshot=>filters.source==='all'||snapshot.source===filters.source);
+  if(refresh){
+   refresh.parentElement.hidden=filters.source.startsWith('ozon-');
+   refresh.disabled=!!refreshController||!snapshots.some(snapshot=>snapshot.source.startsWith('wb-')&&snapshot.rows.length);
+  }
   result.innerHTML=renderProductOrders(snapshots.flatMap(snapshot=>snapshot.rows),database.products,profitForRow,{
    from:filters.from,to:filters.to,today:currentDay,query:filters.query.trim().toLocaleLowerCase(),source:filters.source,hasOrders:snapshots.length>0
   });
@@ -421,8 +511,66 @@ export function mountProductOrdersReport({root,database,state={},profitForRow,no
  }
  for(const field of [from,to,query])field.oninput=draw;
  source.onchange=draw;
+ if(refresh)refresh.onclick=async()=>{
+  if(refreshController)return;
+  const clickedAt=now(),currentDay=dayKey(clickedAt);
+  const earliest=new Date(Date.parse(currentDay)-89*86400000).toISOString().slice(0,10);
+  const fromDay=from.value<earliest?earliest:from.value,toDay=to.value;
+  if(!validDay(from.value)||!validDay(toDay)||from.value>toDay||toDay>currentDay){
+   refreshStatus.textContent='Укажите период по сегодня включительно.';
+   return;
+  }
+  if(toDay<earliest){
+   refreshStatus.textContent='API статистики WB отдаёт цены по заказам за последние 90 дней.';
+   return;
+  }
+  const period=orderPeriod(fromDay,toDay,clickedAt.getTime());
+  const snapshots=(database.orderSnapshots??[]).filter(snapshot=>snapshot.source.startsWith('wb-')&&(source.value==='all'||source.value===snapshot.source));
+  const rows=snapshots.flatMap(snapshot=>snapshot.rows).filter(row=>{
+   const date=orderTimestamp(row.orderedAt);
+   return date>=period.start&&date<=period.end&&row.currency==='RUB'&&!returnedOrderLine(row)&&!cancelledOrderLine(row);
+  });
+  if(!rows.length){
+   refreshStatus.textContent='За выбранный период нет сохранённых заказов WB для обновления цен.';
+   return;
+  }
+  const credentials=getCredentials();
+  refreshController=new AbortController();
+  const {signal}=refreshController,fetcher=fetchWithSignal(signal);
+  const progress=message=>{if(!signal.aborted)refreshStatus.textContent=message;};
+  const request=(operation,body)=>{
+   signal.throwIfAborted();
+   return requester?requester(operation,body):orderRequest(operation,credentials,body,fetcher);
+  };
+  refresh.disabled=true;
+  progress('Загружаем цены продавца WB…');
+  try{
+   const {patches,available,issues}=await readWBPriceUpdates(rows,period,request,progress,signal);
+   if(patches.size){
+    const previous=database.orderSnapshots;
+    const updated=previous.map(snapshot=>snapshots.includes(snapshot)?{...snapshot,rows:snapshot.rows.map(row=>{
+     const patch=patches.get(row.id);
+     return patch?{...row,...patch}:row;
+    })}:snapshot);
+    database.orderSnapshots=updated;
+    try{
+     if(await save()===false)throw Error('Не удалось сохранить цены WB.');
+    }catch(error){
+     if(database.orderSnapshots===updated)database.orderSnapshots=previous;
+     throw error;
+    }
+   }
+   const coverage=`Цены продавца есть для ${available} из ${rows.length} поз.`;
+   const errors=[...new Set(issues.map(error=>redact(error.message,credentials)))];
+   progress([coverage,...errors].join(' · '));
+  }catch(error){progress(redact(error.message,credentials));}
+  finally{
+   refreshController=undefined;
+   if(!signal.aborted)draw();
+  }
+ };
  draw();
- return ()=>{};
+ return ()=>refreshController?.abort();
 }
 
 export function orderPeriodStatistics(rows,now=new Date(),includeMoney,profitForRow){
@@ -834,9 +982,6 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
  $('#orders-source').oninput=()=>{stopChartAnimation();page=0;chartStart=null;draw();};
  $('#orders-query').oninput=()=>{page=0;draw();};$('#orders-prev').onclick=()=>{page--;draw();};$('#orders-next').onclick=()=>{page++;draw();};
  const refreshButton=$('#orders-refresh'),status=$('#orders-progress');
- const fetchWithSignal=signal=>(url,options)=>fetch(url,{
-  ...options,signal:AbortSignal.any([signal,options.signal].filter(Boolean))
- });
  async function updatePhotos(updates,credentials,signal){
   const catalogueSkus=new Set(products().map(product=>product.sku));
   const fetcher=fetchWithSignal(AbortSignal.any([signal,AbortSignal.timeout(20000)]));
@@ -905,11 +1050,7 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
   const readWBOrdersReport=()=>{
    if(!wbOrdersReport){
     const dateFrom=wbReportFrom+'T00:00:00.000';
-    wbOrdersReport=Promise.resolve().then(()=>request('wbReportOrders',{dateFrom,flag:0})).then(orders=>{
-     if(!Array.isArray(orders))throw Error('Неожиданный формат отчёта WB');
-     if(orders.length>=80000)throw Error('Отчёт слишком большой: сократите период');
-     return orders;
-    });
+    wbOrdersReport=Promise.resolve().then(()=>request('wbReportOrders',{dateFrom,flag:0})).then(checkedWBReport);
    }
    return wbOrdersReport;
   };

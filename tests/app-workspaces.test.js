@@ -59,6 +59,7 @@ test('product orders is available from the analytics menu and mobile picker',asy
  assert.ok(document.querySelector('#product-orders-from'));
  assert.ok(document.querySelector('#product-orders-to'));
  assert.ok(document.querySelector('#product-orders-source'));
+ assert.ok(document.querySelector('#product-orders-refresh-wb'));
  const picker=document.querySelector('[data-analytics-report-picker]'),search=document.querySelector('#product-orders-query');
  assert.equal(picker.value,'product-orders');
  search.value='подставка';

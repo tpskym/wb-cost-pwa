@@ -286,6 +286,48 @@ test('product orders report splits marketplaces and weights per-unit profit acro
  }finally{dispose();dom.window.close();}
 });
 
+test('product orders refreshes WB seller prices in place and reads buyouts for missing prices',async()=>{
+ const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
+ const order=(id,rid,day='04')=>({id,rid,article:'AW',createdAt:'2026-12-'+day+'T08:00:00Z',price:29940,currencyCode:643});
+ const [legacy,outside]=normalizeWBFbs([order(19,undefined),order(20,'outside','02')],[]);
+ const [matched]=normalizeWBReports([{srid:'wb-warehouse',supplierArticle:'AW',date:'2026-12-04T08:00:00Z',finishedPrice:270}],[]);
+ const ozon={source:'ozon-fbo',rows:normalizeOzonPostings([posting()],'ozon-fbo')};
+ const database={products:[],orderSnapshots:[
+  {source:'wb-fbs',from:'2026-11-25',to:'2026-12-07',rows:[legacy,outside]},
+  {source:'wb-fbw',from:'2026-11-25',to:'2026-12-07',rows:[matched]},
+  ozon
+ ]};
+ let saves=0;
+ const calls=[];
+ const dispose=mountProductOrdersReport({root,database,now:()=>new Date('2026-12-07T08:00:00Z'),
+  profitForRow:row=>({cost:50,profit:Number.isFinite(row.sellerPrice)?row.sellerPrice-110:null}),
+  save:()=>{saves++;return true;},requester:async(operation,body)=>{
+   calls.push([operation,body]);
+   if(operation==='wbOrders')return {orders:[order(19,'fbs-19')],next:0};
+   if(operation==='wbReportOrders')return [{srid:'wb-warehouse',priceWithDisc:379.2},{srid:'outside',priceWithDisc:777}];
+   return [{srid:'fbs-19',saleID:'R1',priceWithDisc:999},{srid:'fbs-19',saleID:'S1',priceWithDisc:399.2}];
+  }
+ });
+ try{
+  root.querySelector('#product-orders-from').value='2026-12-04';
+  const refresh=root.querySelector('#product-orders-refresh-wb');
+  await refresh.onclick();
+  assert.deepEqual(calls.map(([op])=>op),['wbOrders','wbReportOrders','wbReportSales']);
+  assert.equal(calls[1][1].dateFrom,'2026-12-04T00:00:00.000');
+  assert.equal(saves,1);
+  assert.deepEqual(database.orderSnapshots[0].rows,[{...legacy,wbRid:'fbs-19',sellerPrice:399.2},outside]);
+  assert.deepEqual(database.orderSnapshots[1].rows,[{...matched,sellerPrice:379.2}]);
+  assert.equal(database.orderSnapshots[2],ozon);
+  assert.match(root.querySelector('#product-orders-refresh-status').textContent,/2 из 2/);
+  assert.equal(root.querySelector('tfoot td:nth-last-child(2)').firstChild.textContent,
+   (558.4).toLocaleString('ru-RU',{style:'currency',currency:'RUB'}));
+  const source=root.querySelector('#product-orders-source');
+  source.value='ozon-fbo';
+  source.onchange();
+  assert.equal(refresh.parentElement.hidden,true);
+ }finally{dispose();dom.window.close();}
+});
+
 test('WB FBS refresh updates older saved statuses by ID and retains missing statuses and order details',async()=>{
  const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
  const order=(id,day)=>({id,article:'AW-'+id,createdAt:day+'T08:00:00Z',price:39500,currencyCode:643});
