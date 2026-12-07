@@ -8,8 +8,8 @@ const from=new Date(Date.now()-5*86400000).toISOString().slice(0,10),to=new Date
 const posting=(status='delivered')=>({posting_number:'123-1',status,substatus:'posting_received',created_at:date(),products:[{offer_id:'AW',sku:44,name:'Подставка',quantity:2,price:{amount:'395.50',currency:'RUB'},is_marketplace_buyout:false}]});
 test('orders network has a closed read-only allowlist and uses current Ozon APIs',async()=>{
  const credentials={wbToken:'wb-test',ozonKey:'oz-test',ozonClient:'client'};let calls=0;
- for(const [op,path] of [['ozonFbs','/v4/posting/fbs/list'],['ozonFbsGet','/v3/posting/fbs/get'],['ozonFbo','/v3/posting/fbo/list'],['wbStatuses','/api/v3/orders/status'],['wbOrders','/api/v3/orders']])await orderRequest(op,credentials,{limit:100},async(url,options)=>{calls++;assert.equal(new URL(url).pathname,path);assert.equal(options.credentials,'omit');assert.equal(options.redirect,'error');assert.ok(['GET','POST'].includes(options.method));return Response.json({});});
- await assert.rejects(()=>orderRequest('cancel',credentials,{},()=>{calls++;}),/Недопустимая/);assert.equal(calls,5);await assert.rejects(()=>orderRequest('ozonFbs',{},{}),/API и доступы/);
+ for(const [op,path] of [['ozonFbs','/v4/posting/fbs/list'],['ozonFbsGet','/v3/posting/fbs/get'],['ozonFbo','/v3/posting/fbo/list'],['ozonFboGet','/v2/posting/fbo/get'],['wbStatuses','/api/v3/orders/status'],['wbOrders','/api/v3/orders']])await orderRequest(op,credentials,{limit:100},async(url,options)=>{calls++;assert.equal(new URL(url).pathname,path);assert.equal(options.credentials,'omit');assert.equal(options.redirect,'error');assert.ok(['GET','POST'].includes(options.method));return Response.json({});});
+ await assert.rejects(()=>orderRequest('cancel',credentials,{},()=>{calls++;}),/Недопустимая/);assert.equal(calls,6);await assert.rejects(()=>orderRequest('ozonFbs',{},{}),/API и доступы/);
 });
 test('order network errors distinguish an unavailable host from a response timeout',async()=>{
  const credentials={wbToken:'wb-test'};
@@ -164,6 +164,7 @@ test('product sales report totals purchased units, revenue and card profit acros
   assert.deepEqual(metrics('tbody tr:nth-child(2)'),['1',rubles(100),rubles(60),'—']);
   assert.deepEqual(metrics('tbody tr:nth-child(3)'),['1','—','—','—']);
   assert.deepEqual(metrics('tfoot'),['7',rubles(1000),rubles(310),rubles(350)]);
+  assert.match(result().textContent,/Заказано 15 шт\. · Выкуплено 7 шт\. · Без подтверждённого выкупа 4 шт\. · Возвраты и отмены 4 шт\./);
   assert.match(result().querySelector('tfoot').textContent,/По 2 из 4 поз\./);
   change('#product-sales-from','2026-12-04');
   change('#product-sales-query','подставка');
@@ -269,10 +270,43 @@ test('FBS refresh checks older open Ozon postings and both graphs include the lo
    .every(row=>row.status==='Доставляется'&&row.orderedAt===older.created_at));
   statusAvailable=true;
   await $('#orders-refresh').onclick();
-  assert.deepEqual(checked,['older','unknown','unknown','recent','pack']);
+  assert.deepEqual(checked,['older','unknown','older','unknown','recent','pack']);
   assert.equal($('[data-attention-ozon]').textContent,'2');
   assert.equal($('[data-attention-ozon-ready]').textContent,'1');
   assert.equal(root.querySelectorAll('.stock-item-row').length,2);
+ }finally{dispose();dom.window.close();}
+});
+
+test('FBO refresh checks saved shipments in transit and includes confirmed deliveries in product sales',async()=>{
+ const dom=new JSDOM('<div id="orders"></div><div id="report"></div>');
+ const root=dom.window.document.querySelector('#orders'),report=dom.window.document.querySelector('#report');
+ const shipment={...posting('delivering'),posting_number:'older-fbo',created_at:'2026-12-03T08:00:00Z',shipment_date:'2026-12-04T08:00:00Z',substatus:'posting_on_way_to_city'};
+ const source='ozon-fbo',now=()=>new Date('2026-12-07T08:00:00Z');
+ const database={products:[],orderSnapshots:[{source,from:'2026-12-01',to:'2026-12-06',rows:normalizeOzonPostings([shipment],source)}]};
+ const before=mountProductSalesReport({root:report,database,now});
+ assert.match(report.textContent,/Выкуплено 0 шт\. · Без подтверждённого выкупа 2 шт\./);
+ before();
+ const calls=[];
+ const dispose=mountMarketplaceOrders({root,database,now,save:()=>true,requester:async(operation,body)=>{
+  calls.push([operation,body]);
+  return operation==='ozonFbo'?{postings:[],has_next:false}:
+   {result:{posting_number:'older-fbo',status:'delivered',substatus:'posting_received'}};
+ }});
+ try{
+  root.querySelector('#orders-source').value=source;
+  root.querySelector('#orders-source').oninput();
+  await root.querySelector('#orders-refresh').onclick();
+  assert.deepEqual(calls.map(([operation])=>operation),['ozonFbo','ozonFboGet']);
+  assert.equal(calls[0][1].filter.since,'2026-12-05T21:00:00.000Z');
+  assert.deepEqual(calls[1][1],{posting_number:'older-fbo'});
+  const updated=database.orderSnapshots[0].rows[0];
+  assert.equal(updated.status,'Доставлен');
+  assert.equal(updated.shipmentAt,shipment.shipment_date);
+  assert.equal(updated.orderedAt,shipment.created_at);
+  const after=mountProductSalesReport({root:report,database,now});
+  assert.match(report.textContent,/Выкуплено 2 шт\. · Без подтверждённого выкупа 0 шт\./);
+  assert.equal(report.querySelector('tfoot td').textContent,'2');
+  after();
  }finally{dispose();dom.window.close();}
 });
 

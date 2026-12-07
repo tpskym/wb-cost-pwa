@@ -4,7 +4,7 @@ import {mountOzonClusterOrders} from './ozon-cluster-orders.js?v=0.2.461';
 import {mountSalesFunnel} from './sales-funnel.js?v=0.2.440';
 import {mountOzonPromotion} from './ozon-promotion-ui.js?v=0.2.447';
 import {loadWbAccrualDays,requestWbFinanceReport,wbAccrualDays,wbAnalyticsGroups,wbSellerId} from './wb-analytics.js?v=0.2.397';
-import {mountProductSalesReport} from './marketplace-orders.js?v=0.2.465';
+import {mountProductSalesReport} from './marketplace-orders.js?v=0.2.466';
 
 const moneyFormat=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'});
 const pointsFormat=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});

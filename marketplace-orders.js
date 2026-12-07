@@ -13,7 +13,8 @@ const routes={
  wbReportSales:['wb','GET','https://statistics-api.wildberries.ru/api/v1/supplier/sales','Статистика'],
  ozonFbs:['ozon','POST','https://api-seller.ozon.ru/v4/posting/fbs/list','Posting FBS read-only'],
  ozonFbsGet:['ozon','POST','https://api-seller.ozon.ru/v3/posting/fbs/get','Posting FBS read-only'],
- ozonFbo:['ozon','POST','https://api-seller.ozon.ru/v3/posting/fbo/list','Posting FBO']
+ ozonFbo:['ozon','POST','https://api-seller.ozon.ru/v3/posting/fbo/list','Posting FBO'],
+ ozonFboGet:['ozon','POST','https://api-seller.ozon.ru/v2/posting/fbo/get','Posting FBO']
 };
 const lastRequest=new Map();
 export async function orderRequest(operation,credentials,body={},fetcher=fetch){
@@ -223,8 +224,9 @@ function renderRollingOrderChart(days,containerWidth,period,start=0){
 const returnedOrderLine=row=>/возврат|возвращ[её]н|returned/i.test([row.status,row.substatus,row.rawStatus].join(' '));
 const cancelledOrderLine=row=>/отмен|cancel|declined|defect|not_accepted/i.test([row.status,row.rawStatus].join(' '));
 const orderCostBreakdown=[['materials','Материалы'],['printing','Печать'],['electricity','Электричество'],['labor','Труд']];
-const purchasedOrderLine=row=>['sold','delivered','posting_received','posting_delivered'].some(status=>[row.rawStatus,row.status,row.substatus].includes(status))||
- ['Выкуплен','Получен покупателем / выкуплен','Доставлен','Получен в ПВЗ','Доставлен курьером'].some(status=>[row.status,row.substatus].includes(status));
+const purchaseStatuses=new Set(['sold','delivered','posting_received','posting_delivered',
+ 'Выкуплен','Получен покупателем / выкуплен','Доставлен','Получен в ПВЗ','Доставлен курьером']);
+const purchasedOrderLine=row=>[...(row.rawStatus||'').split(' / '),row.status,row.substatus].some(status=>purchaseStatuses.has(status));
 function orderMoney(items,profitForRow){
  const result={revenue:0,missingRevenue:0,profit:0,missingProfit:0,purchasedProfit:0,returnLoss:0,missingReturnLoss:0,packaging:0,purchasedLines:0,missingPurchasedProfit:0,cost:0,missingCost:0,profitRevenue:0,materials:0,printing:0,electricity:0,labor:0,lines:0,saleLines:0};
  for(const row of items){
@@ -279,17 +281,22 @@ function renderProductSales(rows,products,profitForRow,{from,to,today,query,hasO
  const start=orderTimestamp(from+'T00:00:00'),end=orderTimestamp(to+'T23:59:59.999');
  const bySku=new Map(products.filter(product=>product.sku?.trim()).map(product=>[product.sku.trim(),product]));
  const grouped=new Map();
+ let purchased=0,pending=0,excluded=0;
  for(const row of rows){
-  if(!purchasedOrderLine(row)||returnedOrderLine(row)||cancelledOrderLine(row))continue;
   const date=orderTimestamp(row.orderedAt);
   if(!(date>=start&&date<=end))continue;
   const sku=row.sku?.trim()||'',product=bySku.get(sku);
   if(query&&![sku,row.name,product?.name,row.orderId].some(value=>(value||'').toLocaleLowerCase().includes(query)))continue;
+  if(returnedOrderLine(row)||cancelledOrderLine(row)){excluded+=row.quantity;continue;}
+  if(!purchasedOrderLine(row)){pending+=row.quantity;continue;}
+  purchased+=row.quantity;
   const key=sku?'sku:'+sku:'unknown:'+row.source+':'+row.id;
   if(!grouped.has(key))grouped.set(key,{sku,product,items:[]});
   grouped.get(key).items.push(row);
  }
- if(!grouped.size)return '<p>За выбранный период и по этим фильтрам выкупленных товаров нет.</p>';
+ const units=value=>productSalesUnits.format(value)+' шт.';
+ const coverage=`<p class="product-sales-note">Заказано ${units(purchased+pending+excluded)} · Выкуплено ${units(purchased)} · Без подтверждённого выкупа ${units(pending)}${excluded?' · Возвраты и отмены '+units(excluded):''}</p>`;
+ if(!grouped.size)return coverage+'<p>За выбранный период и по этим фильтрам выкупленных товаров нет.</p>';
 
  const total={quantity:0,lines:0,revenue:0,missingRevenue:0,cost:0,missingCost:0,purchasedProfit:0,missingPurchasedProfit:0};
  const groups=[...grouped.values()].map(({sku,product,items})=>{
@@ -309,7 +316,7 @@ function renderProductSales(rows,products,profitForRow,{from,to,today,query,hasO
   const photo=tableProductPhoto(first,product,first.source.startsWith('wb-')?'wb':'ozon');
   return `<tr><th scope="row"><div class="table-product-with-photo">${photo}<span class="table-product-copy"><strong>${escape(name)}</strong>${sku&&name!==sku?`<small>${escape(sku)}</small>`:''}</span></div></th>${cells(result)}</tr>`;
  }).join('');
- return `<div class="product-sales-scroll"><table class="stock-data-table product-sales-table" aria-label="Продажи по товарам">
+ return `${coverage}<div class="product-sales-scroll"><table class="stock-data-table product-sales-table" aria-label="Продажи по товарам">
   <thead><tr><th scope="col">Товар</th><th scope="col" class="stock-number">Продано, шт.</th>${productSalesMetrics.map(([, , label])=>`<th scope="col" class="stock-number">${label}</th>`).join('')}</tr></thead>
   <tbody>${entries}</tbody><tfoot><tr><th scope="row">Итого</th>${cells(total)}</tr></tfoot>
  </table></div>${total.missingRevenue||total.missingCost||total.missingPurchasedProfit?'<p class="product-sales-note">Прочерк означает, что для показателя не хватает данных.</p>':''}`;
@@ -456,19 +463,21 @@ async function refreshOpenWBOrders(saved,received,earliest,request,progress,sign
  }
  return {states,failed};
 }
-async function refreshOpenOzonPostings(saved,received,request,progress,signal){
+async function refreshOpenOzonPostings(source,saved,received,request,progress,signal){
+ const operation=source==='ozon-fbo'?'ozonFboGet':'ozonFbsGet';
  const current=new Set(received.map(row=>row.orderId));
- const pending=new Set(saved.filter(row=>requiresSellerAction(row)&&row.orderId&&!current.has(row.orderId))
-  .map(row=>row.orderId));
+ const pending=new Set(saved.filter(row=>row.orderId&&!current.has(row.orderId)&&
+  !purchasedOrderLine(row)&&!returnedOrderLine(row)&&!cancelledOrderLine(row)).map(row=>row.orderId));
  const states=new Map();
  let failed=0;
- if(pending.size)progress('Сверяем статусы сохранённых отправлений Ozon · FBS…');
+ if(pending.size)progress('Сверяем статусы сохранённых отправлений '+orderSources[source]+'…');
  for(const number of pending){
   try{
-   const {result}=await request('ozonFbsGet',{posting_number:number});
+   const {result}=await request(operation,{posting_number:number});
    signal.throwIfAborted();
    if(result?.posting_number!==number||!result.status)throw Error('Ozon не вернул статус отправления.');
-   states.set(number,ozonPostingState(result));
+   const {shipmentAt,...state}=ozonPostingState(result);
+   states.set(number,shipmentAt?{...state,shipmentAt}:state);
   }catch{
    signal.throwIfAborted();
    failed++;
@@ -478,7 +487,7 @@ async function refreshOpenOzonPostings(saved,received,request,progress,signal){
 }
 function mergeOrderRows(saved,received,photos,states=new Map()){
  for(const row of received){
-  if(row.source==='ozon-fbs'){
+  if(row.source.startsWith('ozon-')){
    const {shipmentAt,status,substatus,rawStatus}=row;
    states.set(row.orderId,{shipmentAt,status,substatus,rawStatus});
   }
@@ -789,7 +798,7 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
      const reviewProgress=message=>progress(id,message);
      let review;
      if(id==='wb-fbs')review=await refreshOpenWBOrders(saved?.rows??[],rows,earliest,request,reviewProgress,signal);
-     if(id==='ozon-fbs')review=await refreshOpenOzonPostings(saved?.rows??[],rows,request,reviewProgress,signal);
+     if(market==='ozon')review=await refreshOpenOzonPostings(id,saved?.rows??[],rows,request,reviewProgress,signal);
      const persist=saves.then(async()=>{
       if(signal.aborted||!root.isConnected)return;
       const previous=database.orderSnapshots;
@@ -811,7 +820,7 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
       loaded.push({snapshot,refreshed});
       const dates=chartDate(from)+(from===to?'':' — '+chartDate(to));
       const windowNote=limited?' · начало ограничено 90 днями · прежние заказы сохранены':'';
-      const verifiedNote=id==='wb-fbs'&&review?.states.size?` · сверено статусов ${review.states.size}`:'';
+      const verifiedNote=review?.states.size?` · сверено статусов ${review.states.size}`:'';
       const reviewNote=review?.failed?` · не удалось сверить статусы · ${id==='wb-fbs'?'заказов':'отправлений'} ${review.failed}`:'';
       progress(id,orderSources[id]+' · загружено '+rows.length+' · '+dates+windowNote+verifiedNote+reviewNote);
       draw();
