@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
-import {orderRequest,orderPeriod,normalizeWBFbs,normalizeWBReports,normalizeOzonPostings,loadOrderSource,mountMarketplaceOrders,mountProductSalesReport} from '../marketplace-orders.js';
+import {orderRequest,orderPeriod,normalizeWBFbs,normalizeWBReports,normalizeOzonPostings,loadOrderSource,mountMarketplaceOrders,mountProductOrdersReport} from '../marketplace-orders.js';
 import {blankProduct,validateDB} from '../calc.js';
 import {createFullBackup,parseFullBackup} from '../full-backup.js';
 const from=new Date(Date.now()-5*86400000).toISOString().slice(0,10),to=new Date().toISOString().slice(0,10),period=()=>orderPeriod(from,to),date=()=>new Date(Date.now()-86400000).toISOString();
@@ -124,7 +124,7 @@ test('a failed save keeps the existing order coverage and resumes from it again'
  dispose();dom.window.close();
 });
 
-test('product sales report totals purchased units, revenue and card profit across markets for the selected Moscow dates',()=>{
+test('product orders report includes pending order costs and excludes known returns and cancellations',()=>{
  const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
  const line=(id,source,sku,quantity,price,details={})=>({
   id,source,orderId:id,sku,name:sku,quantity,price,currency:'RUB',status:'Доставлен',substatus:'',rawStatus:'delivered',
@@ -144,12 +144,12 @@ test('product sales report totals purchased units, revenue and card profit acros
    line('ozon-cancelled','ozon-fbo','B',2,100,{status:'Отменён',rawStatus:'cancelled',substatus:'Получен в ПВЗ'}),
   ]}
  ]};
- const dispose=mountProductSalesReport({
+ const dispose=mountProductOrdersReport({
   root,database,now:()=>new Date('2026-12-07T08:00:00Z'),
-  profitForRow:row=>row.sku.trim()==='A'?{cost:50,profit:row.price-110}:row.sku==='C'?{cost:60}:null
+  profitForRow:row=>row.sku.trim()==='A'?{cost:50,profit:row.price-110}:row.sku==='B'?{cost:25,profit:20}:row.sku==='C'?{cost:60}:null
  });
  try{
-  const result=()=>root.querySelector('#product-sales-results');
+  const result=()=>root.querySelector('#product-orders-results');
   const rubles=value=>value.toLocaleString('ru-RU',{style:'currency',currency:'RUB'});
   const metrics=selector=>[...result().querySelectorAll(selector+' td')].map(cell=>cell.firstChild.textContent);
   const change=(selector,value)=>{
@@ -157,23 +157,24 @@ test('product sales report totals purchased units, revenue and card profit acros
    field.value=value;
    field.dispatchEvent(new dom.window.Event(field.tagName==='SELECT'?'change':'input'));
   };
-  assert.equal(root.querySelector('#product-sales-from').value,'2026-12-01');
-  assert.equal(root.querySelector('#product-sales-to').value,'2026-12-07');
+  assert.equal(root.querySelector('#product-orders-from').value,'2026-12-01');
+  assert.equal(root.querySelector('#product-orders-to').value,'2026-12-07');
   assert.equal(result().querySelector('tbody tr th strong').textContent,'Подставка');
   assert.deepEqual(metrics('tbody tr:first-child'),['5',rubles(900),rubles(250),rubles(350)]);
-  assert.deepEqual(metrics('tbody tr:nth-child(2)'),['1',rubles(100),rubles(60),'—']);
-  assert.deepEqual(metrics('tbody tr:nth-child(3)'),['1','—','—','—']);
-  assert.deepEqual(metrics('tfoot'),['7',rubles(1000),rubles(310),rubles(350)]);
+  assert.deepEqual(metrics('tbody tr:nth-child(2)'),['4',rubles(400),rubles(100),rubles(80)]);
+  assert.deepEqual(metrics('tbody tr:nth-child(3)'),['1',rubles(100),rubles(60),'—']);
+  assert.deepEqual(metrics('tbody tr:nth-child(4)'),['1','—','—','—']);
+  assert.deepEqual(metrics('tfoot'),['11',rubles(1400),rubles(410),rubles(430)]);
   assert.match(result().textContent,/Заказано 15 шт\. · Выкуплено 7 шт\. · Без подтверждённого выкупа 4 шт\. · Возвраты и отмены 4 шт\./);
-  assert.match(result().querySelector('tfoot').textContent,/По 2 из 4 поз\./);
-  change('#product-sales-from','2026-12-04');
-  change('#product-sales-query','подставка');
+  assert.match(result().querySelector('tfoot').textContent,/По 3 из 5 поз\./);
+  change('#product-orders-from','2026-12-04');
+  change('#product-orders-query','подставка');
   assert.deepEqual(metrics('tfoot'),['3',rubles(600),rubles(150),rubles(270)]);
-  change('#product-sales-source','wb-fbw');
-  assert.match(result().textContent,/выкупленных товаров нет/);
-  change('#product-sales-from','2026-12-01');
+  change('#product-orders-source','wb-fbw');
+  assert.match(result().textContent,/заказов для расчёта нет/);
+  change('#product-orders-from','2026-12-01');
   assert.deepEqual(metrics('tfoot'),['2',rubles(300),rubles(100),rubles(80)]);
-  change('#product-sales-to','2026-12-08');
+  change('#product-orders-to','2026-12-08');
   assert.match(result().textContent,/по сегодня включительно/);
  }finally{dispose();dom.window.close();}
 });
@@ -277,14 +278,15 @@ test('FBS refresh checks older open Ozon postings and both graphs include the lo
  }finally{dispose();dom.window.close();}
 });
 
-test('FBO refresh checks saved shipments in transit and includes confirmed deliveries in product sales',async()=>{
+test('FBO refresh confirms deliveries in the product orders summary',async()=>{
  const dom=new JSDOM('<div id="orders"></div><div id="report"></div>');
  const root=dom.window.document.querySelector('#orders'),report=dom.window.document.querySelector('#report');
  const shipment={...posting('delivering'),posting_number:'older-fbo',created_at:'2026-12-03T08:00:00Z',shipment_date:'2026-12-04T08:00:00Z',substatus:'posting_on_way_to_city'};
  const source='ozon-fbo',now=()=>new Date('2026-12-07T08:00:00Z');
  const database={products:[],orderSnapshots:[{source,from:'2026-12-01',to:'2026-12-06',rows:normalizeOzonPostings([shipment],source)}]};
- const before=mountProductSalesReport({root:report,database,now});
+ const before=mountProductOrdersReport({root:report,database,now});
  assert.match(report.textContent,/Выкуплено 0 шт\. · Без подтверждённого выкупа 2 шт\./);
+ assert.equal(report.querySelector('tfoot td').textContent,'2');
  before();
  const calls=[];
  const dispose=mountMarketplaceOrders({root,database,now,save:()=>true,requester:async(operation,body)=>{
@@ -303,7 +305,7 @@ test('FBO refresh checks saved shipments in transit and includes confirmed deliv
   assert.equal(updated.status,'Доставлен');
   assert.equal(updated.shipmentAt,shipment.shipment_date);
   assert.equal(updated.orderedAt,shipment.created_at);
-  const after=mountProductSalesReport({root:report,database,now});
+  const after=mountProductOrdersReport({root:report,database,now});
   assert.match(report.textContent,/Выкуплено 2 шт\. · Без подтверждённого выкупа 0 шт\./);
   assert.equal(report.querySelector('tfoot td').textContent,'2');
   after();

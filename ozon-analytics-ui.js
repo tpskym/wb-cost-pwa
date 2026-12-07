@@ -4,7 +4,7 @@ import {mountOzonClusterOrders} from './ozon-cluster-orders.js?v=0.2.461';
 import {mountSalesFunnel} from './sales-funnel.js?v=0.2.440';
 import {mountOzonPromotion} from './ozon-promotion-ui.js?v=0.2.447';
 import {loadWbAccrualDays,requestWbFinanceReport,wbAccrualDays,wbAnalyticsGroups,wbSellerId} from './wb-analytics.js?v=0.2.397';
-import {mountProductSalesReport} from './marketplace-orders.js?v=0.2.466';
+import {mountProductOrdersReport} from './marketplace-orders.js?v=0.2.467';
 
 const moneyFormat=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'});
 const pointsFormat=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
@@ -23,7 +23,7 @@ const standardRows={
  returns:['Возврат выручки','Баллы за скидки','Программы партнёров'],
  commission:['Вознаграждение за продажу','Возврат вознаграждения']
 };
-const reports=[['accruals','Начисления WB и Ozon'],['product-sales','Продажи по товарам'],['clusters','Заказы по кластерам Ozon'],['funnel','Воронка'],['promotion','Поиск и продвижение Ozon']];
+const reports=[['accruals','Начисления WB и Ozon'],['product-orders','Заказы по товарам'],['clusters','Заказы по кластерам Ozon'],['funnel','Воронка'],['promotion','Поиск и продвижение Ozon']];
 
 export function mountAnalyticsWorkspace({root,state,database,profitForRow,getState,commitDay,getWbState,commitWbDays,getCredentials,getProducts,getSelectedProductId,hydrateProductImages,getPromotion,savePromotion,onOpenApi}){
  root.innerHTML=`
@@ -41,7 +41,7 @@ export function mountAnalyticsWorkspace({root,state,database,profitForRow,getSta
  const mounted=new Map();
  const mount={
   accruals:root=>mountAccrualAnalytics({root,getState,commitDay,getWbState,commitWbDays,getCredentials,onOpenApi}),
-  'product-sales':root=>mountProductSalesReport({root,database,state:state.productSales??={},profitForRow}),
+  'product-orders':root=>mountProductOrdersReport({root,database,state:state.productOrders??={},profitForRow}),
   clusters:root=>mountOzonClusterOrders({root,state:state.clusters,getCredentials,getProducts,onOpenApi}),
   funnel:root=>mountSalesFunnel({root,state:state.funnel??={},getCredentials,getProducts,getSelectedProductId,hydrateProductImages,onOpenApi}),
   promotion:root=>mountOzonPromotion({root,state:state.promotion??={},getCredentials,getProducts,getSelectedProductId,

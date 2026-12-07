@@ -46,34 +46,34 @@ test('label uploads live only in cost files beside the model and can be printed 
  window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};window.HTMLDialogElement.prototype.close=function(){this.dispatchEvent(new window.Event('close'));};
  document.querySelector('[data-space="stocks"]').click();await settle();const button=[...document.querySelectorAll('[data-label-sku]')].find(b=>b.dataset.labelSku===product.sku);assert.ok(button);assert.equal(button.disabled,false);const previousOpen=window.open;let opened='';window.open=url=>{opened=url;return {};};try{button.click();await settle();assert.match(opened,/^blob:/);assert.equal(document.querySelector('.label-preview-dialog'),null);}finally{window.open=previousOpen;}
 });
-test('product sales is available from the analytics menu and mobile picker',async()=>{
+test('product orders is available from the analytics menu and mobile picker',async()=>{
  document.querySelector('[data-space="sales"]').click();
  await settle();
- assert.equal(document.querySelector('#product-sales-title'),null);
+ assert.equal(document.querySelector('#product-orders-title'),null);
  assert.ok(document.querySelector('#orders-refresh'));
  document.querySelector('[data-space="analytics"]').click();
  await settle();
- const button=document.querySelector('[data-analytics-report="product-sales"]');
+ const button=document.querySelector('[data-analytics-report="product-orders"]');
  button.click();
- assert.equal(document.querySelector('#product-sales-title').textContent,'Продажи по товарам');
- assert.ok(document.querySelector('#product-sales-from'));
- assert.ok(document.querySelector('#product-sales-to'));
- assert.ok(document.querySelector('#product-sales-source'));
- const picker=document.querySelector('[data-analytics-report-picker]'),search=document.querySelector('#product-sales-query');
- assert.equal(picker.value,'product-sales');
+ assert.equal(document.querySelector('#product-orders-title').textContent,'Заказы по товарам');
+ assert.ok(document.querySelector('#product-orders-from'));
+ assert.ok(document.querySelector('#product-orders-to'));
+ assert.ok(document.querySelector('#product-orders-source'));
+ const picker=document.querySelector('[data-analytics-report-picker]'),search=document.querySelector('#product-orders-query');
+ assert.equal(picker.value,'product-orders');
  search.value='подставка';
  search.dispatchEvent(new window.Event('input'));
  picker.value='accruals';
  picker.dispatchEvent(new window.Event('change'));
- assert.equal(document.querySelector('[data-analytics-report-panel="product-sales"]').hidden,true);
- picker.value='product-sales';
+ assert.equal(document.querySelector('[data-analytics-report-panel="product-orders"]').hidden,true);
+ picker.value='product-orders';
  picker.dispatchEvent(new window.Event('change'));
  assert.equal(search.value,'подставка');
  document.querySelector('[data-space="sales"]').click();
  await settle();
  document.querySelector('[data-space="analytics"]').click();
  await settle();
- assert.equal(document.querySelector('#product-sales-query').value,'подставка');
+ assert.equal(document.querySelector('#product-orders-query').value,'подставка');
  document.querySelector('[data-analytics-report="accruals"]').click();
 });
 test('queue workspace supports navigation back and forward to stocks without losing the selected variant',async()=>{
