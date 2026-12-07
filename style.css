@@ -466,8 +466,11 @@ main:not([data-workspace="prices"]) .prices-only,main[data-workspace="prices"] .
 .product-orders-period input{box-sizing:border-box;width:100%;min-width:0;min-height:44px;margin:0;padding:10px 12px;border-radius:10px;font-size:14px}
 .product-orders-period .ui-select{width:100%;margin:0}
 .product-orders-note,#product-orders-results>p{margin:10px 0;color:#566457;font-size:13px;line-height:1.45}
+.product-orders-market,.product-orders-overall{margin-top:20px}
+.product-orders-market h2{margin:0 0 8px;font-size:17px}
 .product-orders-scroll{overflow-x:auto;border:1px solid #e1e7db;border-radius:9px}
 .product-orders-table{min-width:0}
+.product-orders-table thead th.stock-number{white-space:normal}
 .product-orders-table .table-product-copy{min-width:0;overflow-wrap:anywhere}
 .product-orders-table :is(th,td){padding:10px 12px}
 .product-orders-table tbody :is(th,td){border-bottom:1px solid #e9ede5}

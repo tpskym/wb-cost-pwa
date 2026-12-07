@@ -228,7 +228,7 @@ const purchaseStatuses=new Set(['sold','delivered','posting_received','posting_d
  'Выкуплен','Получен покупателем / выкуплен','Доставлен','Получен в ПВЗ','Доставлен курьером']);
 const purchasedOrderLine=row=>[...(row.rawStatus||'').split(' / '),row.status,row.substatus].some(status=>purchaseStatuses.has(status));
 function orderMoney(items,profitForRow){
- const result={revenue:0,missingRevenue:0,profit:0,missingProfit:0,purchasedProfit:0,returnLoss:0,missingReturnLoss:0,packaging:0,purchasedLines:0,missingPurchasedProfit:0,cost:0,missingCost:0,profitRevenue:0,materials:0,printing:0,electricity:0,labor:0,lines:0,saleLines:0};
+ const result={revenue:0,missingRevenue:0,profit:0,missingProfit:0,profitQuantity:0,purchasedProfit:0,returnLoss:0,missingReturnLoss:0,packaging:0,purchasedLines:0,missingPurchasedProfit:0,cost:0,missingCost:0,profitRevenue:0,materials:0,printing:0,electricity:0,labor:0,lines:0,saleLines:0};
  for(const row of items){
   const returned=returnedOrderLine(row)||cancelledOrderLine(row);
   result.lines++;
@@ -251,8 +251,9 @@ function orderMoney(items,profitForRow){
   }
   if(Number.isFinite(profit)){
    result.profit+=profit*row.quantity;
-   if(!returned&&hasPrice){
-    result.profitRevenue+=row.price*row.quantity;
+   if(!returned){
+    result.profitQuantity+=row.quantity;
+    if(hasPrice)result.profitRevenue+=row.price*row.quantity;
    }
   }else result.missingProfit++;
   if(!returned){
@@ -270,17 +271,44 @@ function orderMoney(items,profitForRow){
 const productOrdersMetrics=[
  ['revenue','missingRevenue','Сумма заказов'],
  ['cost','missingCost','Себестоимость'],
- ['profit','missingProfit','Расчётная прибыль']
+ ['profit','missingProfit','Расчётная прибыль'],
+ ['averageProfit','missingProfit','Средняя прибыль за шт.']
 ];
 const productOrdersRubles=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'});
 const productOrdersUnits=new Intl.NumberFormat('ru-RU');
+const productOrdersEmpty='За выбранный период и по этим фильтрам заказов для расчёта нет.';
 
-function renderProductOrders(rows,products,profitForRow,{from,to,today,query,hasOrders}){
+function sumProductOrders(results){
+ const total={quantity:0,lines:0,revenue:0,missingRevenue:0,cost:0,missingCost:0,profit:0,missingProfit:0,profitQuantity:0};
+ for(const result of results){
+  for(const key of Object.keys(total))total[key]+=result[key];
+ }
+ return total;
+}
+
+function renderProductOrderCells(result){
+ const averageProfit=result.profitQuantity?result.profit/result.profitQuantity:null;
+ return `<td class="stock-number" data-label="Заказано, шт.">${productOrdersUnits.format(result.quantity)}</td>`+
+  productOrdersMetrics.map(([key,missing,label])=>{
+   const known=result.lines-result[missing];
+   const value=key==='averageProfit'?averageProfit:result[key];
+   return `<td class="stock-number" data-label="${label}">${known&&value!==null?productOrdersRubles.format(value):'—'}${known&&known<result.lines?`<small>По ${known} из ${result.lines} поз.</small>`:''}</td>`;
+  }).join('');
+}
+
+function renderProductOrdersTable(label,entries,totalLabel,total){
+ return `<div class="product-orders-scroll"><table class="stock-data-table product-orders-table" aria-label="${label}">
+  <thead><tr><th scope="col">${entries?'Товар':'Площадки'}</th><th scope="col" class="stock-number">Заказано, шт.</th>${productOrdersMetrics.map(([, , metric])=>`<th scope="col" class="stock-number">${metric}</th>`).join('')}</tr></thead>
+  ${entries?`<tbody>${entries}</tbody>`:''}<tfoot><tr><th scope="row">${totalLabel}</th>${renderProductOrderCells(total)}</tr></tfoot>
+ </table></div>`;
+}
+
+function renderProductOrders(rows,products,profitForRow,{from,to,today,query,source,hasOrders}){
  if(!validDay(from)||!validDay(to)||from>to||to>today)return '<p>Укажите период по сегодня включительно.</p>';
  if(!hasOrders)return '<p>Чтобы получить данные для отчёта, откройте «Продажи» и нажмите «Загрузить / обновить заказы».</p>';
  const start=orderTimestamp(from+'T00:00:00'),end=orderTimestamp(to+'T23:59:59.999');
  const bySku=new Map(products.filter(product=>product.sku?.trim()).map(product=>[product.sku.trim(),product]));
- const grouped=new Map();
+ const byMarket={wb:new Map(),ozon:new Map()};
  let purchased=0,pending=0,excluded=0;
  for(const row of rows){
   const date=orderTimestamp(row.orderedAt);
@@ -290,36 +318,37 @@ function renderProductOrders(rows,products,profitForRow,{from,to,today,query,has
   if(returnedOrderLine(row)||cancelledOrderLine(row)){excluded+=row.quantity;continue;}
   if(purchasedOrderLine(row))purchased+=row.quantity;
   else pending+=row.quantity;
+  const grouped=byMarket[row.source.startsWith('wb-')?'wb':'ozon'];
   const key=sku?'sku:'+sku:'unknown:'+row.source+':'+row.id;
   if(!grouped.has(key))grouped.set(key,{sku,product,items:[]});
   grouped.get(key).items.push(row);
  }
  const units=value=>productOrdersUnits.format(value)+' шт.';
  const coverage=`<p class="product-orders-note">Заказано ${units(purchased+pending+excluded)} · Выкуплено ${units(purchased)} · Без подтверждённого выкупа ${units(pending)}${excluded?' · Возвраты и отмены '+units(excluded):''}</p>`;
- if(!grouped.size)return coverage+'<p>За выбранный период и по этим фильтрам заказов для расчёта нет.</p>';
+ if(!byMarket.wb.size&&!byMarket.ozon.size)return coverage+`<p>${productOrdersEmpty}</p>`;
 
- const total={quantity:0,lines:0,revenue:0,missingRevenue:0,cost:0,missingCost:0,profit:0,missingProfit:0};
- const groups=[...grouped.values()].map(({sku,product,items})=>{
-  const first=items.find(row=>row.imageUrl)||items[0];
-  const quantity=items.reduce((sum,row)=>sum+row.quantity,0),money=orderMoney(items,profitForRow);
-  const result={sku,product,first,name:product?.name||first.name||sku||'Товар без артикула',quantity,...money};
-  for(const key of Object.keys(total))total[key]+=result[key];
-  return result;
- }).sort((a,b)=>b.quantity-a.quantity||a.name.localeCompare(b.name,'ru',{numeric:true})||a.sku.localeCompare(b.sku,'ru',{numeric:true}));
- const cells=result=>`<td class="stock-number" data-label="Заказано, шт.">${productOrdersUnits.format(result.quantity)}</td>`+
-  productOrdersMetrics.map(([key,missing,label])=>{
-   const known=result.lines-result[missing];
-   return `<td class="stock-number" data-label="${label}">${known?productOrdersRubles.format(result[key]):'—'}${known&&known<result.lines?`<small>По ${known} из ${result.lines} поз.</small>`:''}</td>`;
+ const markets=[['wb','Wildberries'],['ozon','Ozon']].filter(([market])=>source==='all'||source.startsWith(market+'-'));
+ const marketTotals=[];
+ const sections=markets.map(([market,label])=>{
+  const groups=[...byMarket[market].values()].map(({sku,product,items})=>{
+   const first=items.find(row=>row.imageUrl)||items[0];
+   const quantity=items.reduce((sum,row)=>sum+row.quantity,0);
+   return {sku,product,first,name:product?.name||first.name||sku||'Товар без артикула',quantity,...orderMoney(items,profitForRow)};
+  }).sort((a,b)=>b.quantity-a.quantity||a.name.localeCompare(b.name,'ru',{numeric:true})||a.sku.localeCompare(b.sku,'ru',{numeric:true}));
+  const total=sumProductOrders(groups);
+  marketTotals.push(total);
+  const entries=groups.map(result=>{
+   const {sku,product,first,name}=result;
+   const photo=tableProductPhoto(first,product,market);
+   return `<tr><th scope="row"><div class="table-product-with-photo">${photo}<span class="table-product-copy"><strong>${escape(name)}</strong>${sku&&name!==sku?`<small>${escape(sku)}</small>`:''}</span></div></th>${renderProductOrderCells(result)}</tr>`;
   }).join('');
- const entries=groups.map(result=>{
-  const {sku,product,first,name}=result;
-  const photo=tableProductPhoto(first,product,first.source.startsWith('wb-')?'wb':'ozon');
-  return `<tr><th scope="row"><div class="table-product-with-photo">${photo}<span class="table-product-copy"><strong>${escape(name)}</strong>${sku&&name!==sku?`<small>${escape(sku)}</small>`:''}</span></div></th>${cells(result)}</tr>`;
+  const table=entries?renderProductOrdersTable('Заказы по товарам · '+label,entries,'Итого '+label,total):`<p class="product-orders-note">${productOrdersEmpty}</p>`;
+  return `<section class="product-orders-market"><h2>${label}</h2>${table}</section>`;
  }).join('');
- return `${coverage}<div class="product-orders-scroll"><table class="stock-data-table product-orders-table" aria-label="Заказы по товарам">
-  <thead><tr><th scope="col">Товар</th><th scope="col" class="stock-number">Заказано, шт.</th>${productOrdersMetrics.map(([, , label])=>`<th scope="col" class="stock-number">${label}</th>`).join('')}</tr></thead>
-  <tbody>${entries}</tbody><tfoot><tr><th scope="row">Итого</th>${cells(total)}</tr></tfoot>
- </table></div>${total.missingRevenue||total.missingCost||total.missingProfit?'<p class="product-orders-note">Прочерк означает, что для показателя не хватает данных.</p>':''}`;
+ const total=sumProductOrders(marketTotals);
+ const overall=markets.length>1?`<div class="product-orders-overall">${renderProductOrdersTable('Общий итог','', 'Всего Wildberries и Ozon',total)}</div>`:'';
+ const missingNote=total.missingRevenue||total.missingCost||total.missingProfit?'<p class="product-orders-note">Прочерк означает, что для показателя не хватает данных.</p>':'';
+ return coverage+sections+overall+missingNote;
 }
 
 export function mountProductOrdersReport({root,database,state={},profitForRow,now=()=>new Date()}){
@@ -346,7 +375,7 @@ export function mountProductOrdersReport({root,database,state={},profitForRow,no
   from.max=to.max=currentDay;
   const snapshots=(database.orderSnapshots??[]).filter(snapshot=>filters.source==='all'||snapshot.source===filters.source);
   result.innerHTML=renderProductOrders(snapshots.flatMap(snapshot=>snapshot.rows),database.products,profitForRow,{
-   from:filters.from,to:filters.to,today:currentDay,query:filters.query.trim().toLocaleLowerCase(),hasOrders:snapshots.length>0
+   from:filters.from,to:filters.to,today:currentDay,query:filters.query.trim().toLocaleLowerCase(),source:filters.source,hasOrders:snapshots.length>0
   });
   bindTablePhotos(result,database);
  }

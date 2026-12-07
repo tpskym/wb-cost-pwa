@@ -124,7 +124,7 @@ test('a failed save keeps the existing order coverage and resumes from it again'
  dispose();dom.window.close();
 });
 
-test('product orders report includes pending order costs and excludes known returns and cancellations',()=>{
+test('product orders report splits marketplaces and weights per-unit profit across eligible orders',()=>{
  const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
  const line=(id,source,sku,quantity,price,details={})=>({
   id,source,orderId:id,sku,name:sku,quantity,price,currency:'RUB',status:'Доставлен',substatus:'',rawStatus:'delivered',
@@ -135,6 +135,9 @@ test('product orders report includes pending order costs and excludes known retu
    line('wb-sold','wb-fbw',' A ',2,150,{orderedAt:'2026-11-30T21:15:00Z',status:'Выкуплен',rawStatus:'saleID=S1'}),
    line('wb-november','wb-fbw','A',12,150,{orderedAt:'2026-11-30T20:59:00Z'}),
    line('wb-return','wb-fbw','B',2,100,{status:'Возврат',rawStatus:'saleID=R1'}),
+  ]},
+  {source:'wb-fbs',from:'2026-11-25',to:'2026-12-07',rows:[
+   line('wb-zero-profit','wb-fbs','A',1,110,{orderedAt:'2026-12-02T08:00:00Z'}),
   ]},
   {source:'ozon-fbo',from:'2026-11-25',to:'2026-12-07',rows:[
    line('ozon-sold','ozon-fbo','A',3,200),
@@ -152,6 +155,9 @@ test('product orders report includes pending order costs and excludes known retu
   const result=()=>root.querySelector('#product-orders-results');
   const rubles=value=>value.toLocaleString('ru-RU',{style:'currency',currency:'RUB'});
   const metrics=selector=>[...result().querySelectorAll(selector+' td')].map(cell=>cell.firstChild.textContent);
+  const wb='table[aria-label="Заказы по товарам · Wildberries"]';
+  const ozon='table[aria-label="Заказы по товарам · Ozon"]';
+  const overall='table[aria-label="Общий итог"]';
   const change=(selector,value)=>{
    const field=root.querySelector(selector);
    field.value=value;
@@ -159,21 +165,29 @@ test('product orders report includes pending order costs and excludes known retu
   };
   assert.equal(root.querySelector('#product-orders-from').value,'2026-12-01');
   assert.equal(root.querySelector('#product-orders-to').value,'2026-12-07');
-  assert.equal(result().querySelector('tbody tr th strong').textContent,'Подставка');
-  assert.deepEqual(metrics('tbody tr:first-child'),['5',rubles(900),rubles(250),rubles(350)]);
-  assert.deepEqual(metrics('tbody tr:nth-child(2)'),['4',rubles(400),rubles(100),rubles(80)]);
-  assert.deepEqual(metrics('tbody tr:nth-child(3)'),['1',rubles(100),rubles(60),'—']);
-  assert.deepEqual(metrics('tbody tr:nth-child(4)'),['1','—','—','—']);
-  assert.deepEqual(metrics('tfoot'),['11',rubles(1400),rubles(410),rubles(430)]);
-  assert.match(result().textContent,/Заказано 15 шт\. · Выкуплено 7 шт\. · Без подтверждённого выкупа 4 шт\. · Возвраты и отмены 4 шт\./);
-  assert.match(result().querySelector('tfoot').textContent,/По 3 из 5 поз\./);
+  assert.equal(result().querySelector(wb+' tbody th strong').textContent,'Подставка');
+  assert.equal(result().querySelector(ozon+' tbody tr:nth-child(2) th strong').textContent,'Подставка');
+  const wbTotals=['3',rubles(410),rubles(150),rubles(80),rubles(80/3)];
+  assert.deepEqual(metrics(wb+' tbody'),wbTotals);
+  assert.deepEqual(metrics(wb+' tfoot'),wbTotals);
+  assert.deepEqual(metrics(ozon+' tbody tr:nth-child(1)'),['4',rubles(400),rubles(100),rubles(80),rubles(20)]);
+  assert.deepEqual(metrics(ozon+' tbody tr:nth-child(2)'),['3',rubles(600),rubles(150),rubles(270),rubles(90)]);
+  assert.deepEqual(metrics(ozon+' tbody tr:nth-child(3)'),['1',rubles(100),rubles(60),'—','—']);
+  assert.deepEqual(metrics(ozon+' tbody tr:nth-child(4)'),['1','—','—','—','—']);
+  assert.deepEqual(metrics(ozon+' tfoot'),['9',rubles(1100),rubles(310),rubles(350),rubles(50)]);
+  assert.deepEqual(metrics(overall+' tfoot'),['12',rubles(1510),rubles(460),rubles(430),rubles(43)]);
+  assert.match(result().textContent,/Заказано 16 шт\. · Выкуплено 8 шт\. · Без подтверждённого выкупа 4 шт\. · Возвраты и отмены 4 шт\./);
+  assert.match(result().querySelector(overall+' td:last-child').textContent,/По 4 из 6 поз\./);
   change('#product-orders-from','2026-12-04');
   change('#product-orders-query','подставка');
-  assert.deepEqual(metrics('tfoot'),['3',rubles(600),rubles(150),rubles(270)]);
+  assert.equal(result().querySelector(wb),null);
+  assert.deepEqual(metrics(overall+' tfoot'),['3',rubles(600),rubles(150),rubles(270),rubles(90)]);
   change('#product-orders-source','wb-fbw');
   assert.match(result().textContent,/заказов для расчёта нет/);
   change('#product-orders-from','2026-12-01');
-  assert.deepEqual(metrics('tfoot'),['2',rubles(300),rubles(100),rubles(80)]);
+  assert.equal(result().querySelector(ozon),null);
+  assert.equal(result().querySelector(overall),null);
+  assert.deepEqual(metrics(wb+' tfoot'),['2',rubles(300),rubles(100),rubles(80),rubles(40)]);
   change('#product-orders-to','2026-12-08');
   assert.match(result().textContent,/по сегодня включительно/);
  }finally{dispose();dom.window.close();}
