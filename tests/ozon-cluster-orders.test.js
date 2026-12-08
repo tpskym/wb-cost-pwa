@@ -53,7 +53,7 @@ test('cluster orders read all requested Ozon pages and count split orders once p
  ]);
 });
 
-test('cluster report keeps stock across dates, updates it separately and retains each source after a failed refresh',async()=>{
+test('cluster report refreshes current stock on date changes and retains each source after a failed refresh',async()=>{
  const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
  const dialogType=dom.window.HTMLDialogElement;
  dialogType.prototype.showModal=function(){this.open=true;};
@@ -112,11 +112,20 @@ test('cluster report keeps stock across dates, updates it separately and retains
  assert.deepEqual(copied,['stand-black']);
  assert.match(copy.textContent,/Скопировано/);
  assert.equal(calls,2);
- fields.from.value='2026-11-06';fields.from.dispatchEvent(new dom.window.Event('change'));
- assert.deepEqual(totals(),['—','5']);
- await loadOrders();
- assert.deepEqual(totals(),['0','5']);
+ fields.from.value='2026-11-17';await fields.from.onchange();
  assert.equal(stockCalls,1);
+ stockQuantity=6;
+ fields.from.value='2026-11-06';const autoRefresh=fields.from.onchange();
+ assert.deepEqual(totals(),['—','5']);
+ assert.equal(stockCalls,2);
+ assert.equal(fields.to.disabled,false);
+ fields.to.value='2026-11-15';await fields.to.onchange();
+ await autoRefresh;
+ assert.deepEqual(totals(),['—','6']);
+ assert.equal(calls,2);
+ await loadOrders();
+ assert.deepEqual(totals(),['0','6']);
+ assert.equal(stockCalls,2);
  stockQuantity=7;
  await loadStocks();
  assert.equal(calls,3);

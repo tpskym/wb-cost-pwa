@@ -228,7 +228,14 @@ export function mountOzonClusterOrders({root,state={},database,getCredentials,ge
   orderStatus.textContent='';
   draw();
  }
- from.onchange=to.onchange=scheme.onchange=sku.oninput=change;
+ scheme.onchange=sku.oninput=change;
+ from.onchange=to.onchange=()=>{
+  const changed=from.value!==filters.from||to.value!==filters.to;
+  change();
+  if(changed&&validDay(filters.from)&&validDay(filters.to)&&filters.from<=filters.to&&filters.to<=dayKey(now())){
+   return refresh(false);
+  }
+ };
  pickSku.onclick=()=>{
   if(pickSku.disabled||articleDialog?.open)return;
   articleDialog=openFunnelProductPicker({
@@ -252,7 +259,8 @@ export function mountOzonClusterOrders({root,state={},database,getCredentials,ge
    if(!account||!credentials.ozonKey)throw Error('Добавьте Client-Id и API-ключ Ozon в разделе «API и доступы».');
   }catch(error){status.textContent=error.message;return;}
   controller=new AbortController();
-  const {signal}=controller,controls=[from,to,sku,scheme,form.querySelector('[type="submit"]'),refreshStocks,pickSku];
+  const {signal}=controller,controls=[sku,scheme,form.querySelector('[type="submit"]'),refreshStocks,pickSku];
+  if(withOrders)controls.push(from,to);
   controls.forEach(control=>control.disabled=true);
   stop.hidden=false;
   const load=async (target,label,read,store)=>{
