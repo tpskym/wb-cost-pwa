@@ -94,6 +94,7 @@ export async function loadWbFunnel(filters,request,{onCards=()=>{},ids:knownIds}
 
 export async function loadWbFunnelReport(filters,request,{signal,onProgress=()=>{},pause=waitForApi}={}){
  const limit=1000,seen=new Set(),rows=[];
+ const ids=filters.sku?await resolveWbFunnelIds(filters.sku,request):null;
  const day=86400000,from=Date.parse(filters.from+'T00:00:00Z'),to=Date.parse(filters.to+'T00:00:00Z');
  const previous={start:new Date(from-day-(to-from)).toISOString().slice(0,10),end:new Date(from-day).toISOString().slice(0,10)};
  const comparisonFilter=!filters.earliest||previous.start>=filters.earliest?{pastPeriod:previous}:{};
@@ -104,16 +105,21 @@ export async function loadWbFunnelReport(filters,request,{signal,onProgress=()=>
    await pause(signal,20000);
   }
   signal?.throwIfAborted();
-  const data=await requestWbFunnelPage(filters,request,{...comparisonFilter,nmIds:[],orderBy:{field:'orderCount',mode:'desc'},limit,offset});
+  const batch=ids?.slice(offset,offset+limit)??[];
+  const data=await requestWbFunnelPage(filters,request,{
+   ...comparisonFilter,nmIds:batch.map(Number),orderBy:{field:'orderCount',mode:'desc'},
+   limit:ids?batch.length:limit,offset:ids?0:offset
+  });
   signal?.throwIfAborted();
   if(currency&&data.currency&&currency!==data.currency)throw Error('WB вернул отчёт в разных валютах.');
   currency??=data.currency;
   for(const {product,statistic} of data.products){
    const id=numericId(product?.nmId??product?.nmID);
+   if(ids&&id&&!batch.includes(id))continue;
    if(!id||seen.has(id))throw Error('WB вернул карточку без номера или повторил её. Отчёт не обновлён.');
    seen.add(id);
    checkWbPeriod(statistic?.selected?.period,filters);
-   const sku=typeof product.vendorCode==='string'?product.vendorCode.trim():'';
+   const sku=ids?filters.sku:typeof product.vendorCode==='string'?product.vendorCode.trim():'';
    const past=statistic?.past?.period;
    const hasPast=validDay(past?.start)&&validDay(past?.end)&&past.start<=past.end&&past.end<filters.from;
    if(hasPast)pastPeriod??=past;
@@ -121,7 +127,7 @@ export async function loadWbFunnelReport(filters,request,{signal,onProgress=()=>
    rows.push({id,sku,name:product.title||sku||'Товар WB',category:product.subjectName,
     totals:statistic?.selected?wbTotals([statistic.selected]):null,comparison});
   }
-  if(data.products.length<limit)return {rows,currency,pastPeriod};
+  if(ids?offset+limit>=ids.length:data.products.length<limit)return {rows,currency,pastPeriod,ids};
  }
  throw Error('Слишком много карточек в отчёте WB.');
 }
@@ -327,10 +333,12 @@ function groupWbRows(rows,productsBySku){
  return [...groups.values()];
 }
 
-function wbReportMarkup({rows,currency,pastPeriod},filters,productsBySku,page){
+function wbReportMarkup({rows,currency,pastPeriod,ids},filters,productsBySku,page){
+ const available=ids?rows.filter(row=>row.totals).length:0;
  const header=`<h2>Этапы воронки продаж WB</h2><p class="analytics-coverage">
   ${dateLabel(filters.from)} — ${dateLabel(filters.to)}${pastPeriod?' · Сравнение с '+dateLabel(pastPeriod.start)+' — '+dateLabel(pastPeriod.end):''}</p>`;
  if(!rows.length)return header+'<p class="analytics-empty">WB не вернул карточки за выбранный период.</p>';
+ const coverage=ids&&available<ids.length?`<p class="analytics-coverage">Получены показатели по ${available} из ${ids.length} карточек выбранного артикула.</p>`:'';
  const start=page*wbViewPageSize;
  const pageRows=groupWbRows(rows,productsBySku).flatMap(group=>group.rows.map(row=>({row,group})))
   .slice(start,start+wbViewPageSize);
@@ -350,7 +358,7 @@ function wbReportMarkup({rows,currency,pastPeriod},filters,productsBySku,page){
   if(!groups.has(group))groups.set(group,[]);
   groups.get(group).push(row);
  }
- return header+`<div class="analytics-cluster-results" role="region" aria-label="Воронка WB по товарам" tabindex="0">
+ return header+coverage+`<div class="analytics-cluster-results" role="region" aria-label="Воронка WB по товарам" tabindex="0">
   <table class="analytics-cluster-table wb-funnel-table">
    <thead><tr><th scope="col">Товар</th>${wbColumns.map(([,label])=>`<th scope="col">${label}</th>`).join('')}</tr></thead>
    ${[...groups].map(([group,members])=>`<tbody>
@@ -358,19 +366,6 @@ function wbReportMarkup({rows,currency,pastPeriod},filters,productsBySku,page){
     ${members.map(rowMarkup).join('')}</tbody>`).join('')}
   </table>
  </div>`+pagination+`<p class="analytics-coverage">${clicksPerOrderNote} Показы и CTR доступны в кабинете WB с подпиской «Джем».</p>`;
-}
-
-function wbProductMarkup(data,filters){
- const {ids,totals,currency,note}=data;
- return `<h2>Воронка товара WB</h2>
-  <p class="analytics-coverage">${escape(filters.sku)} · WB № ${escape(ids.join(', '))} · ${dateLabel(filters.from)} — ${dateLabel(filters.to)}</p>
-  <p class="analytics-coverage">${escape(note)} ${clicksPerOrderNote}</p>
-  ${totals?`<div class="analytics-cluster-results" role="region" aria-label="Воронка товара WB" tabindex="0">
-   <table class="analytics-cluster-table funnel-table">
-    <thead><tr><th scope="col">Показатель</th><th scope="col">За период</th></tr></thead>
-    <tbody>${wbColumns.map(([key,label,kind])=>`<tr><th scope="row">${label}</th><td>${formatMetric(totals,key,kind,currency)}</td></tr>`).join('')}</tbody>
-   </table>
-  </div>`:''}`;
 }
 
 function dailyReportMarkup(data,filters,market){
@@ -535,8 +530,8 @@ export function mountSalesFunnel({root,state={},database,getCredentials,getProdu
   result.hidden=!report;
   const selection={...filters,sku:selectedSku()};
   result.innerHTML=!report?'':key!=='wb-products'?dailyReportMarkup(report.data,selection,market):
-   product?wbProductMarkup(report.data,selection):wbReportMarkup(report.data,selection,productsBySku,wbPage);
-  if(report&&key==='wb-products'&&!product)bindTablePhotos(result,database);
+   wbReportMarkup(report.data,selection,productsBySku,wbPage);
+  if(report&&key==='wb-products')bindTablePhotos(result,database);
  }
  result.onclick=event=>{
   const button=event.target.closest('[data-wb-funnel-page]');
@@ -636,7 +631,7 @@ export function mountSalesFunnel({root,state={},database,getCredentials,getProdu
    }));
   };
   try{
-   const loader=key==='ozon-days'?loadOzonFunnel:key==='wb-days'?loadWbDailyFunnel:sku?loadWbFunnel:loadWbFunnelReport;
+   const loader=key==='ozon-days'?loadOzonFunnel:key==='wb-days'?loadWbDailyFunnel:loadWbFunnelReport;
    const data=await loader({from,to,sku,earliest,firstHistoryDay},call,{
     signal,summary:matchingReport('wb-products',credentials)?.data,
     onProgress:message=>{if(controller===loading)status.textContent=message;}

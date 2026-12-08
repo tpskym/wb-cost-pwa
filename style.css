@@ -1303,8 +1303,6 @@ main[data-workspace="analytics"]{max-width:none;padding-inline:clamp(16px,2vw,28
 .funnel-tabs button{min-height:44px;font-size:14px}
 .funnel-tabs button:is([aria-selected="true"],[aria-pressed="true"]){background:#e8f0da;border-color:#91a87c;color:#28432b}
 .funnel-tabs[role="tablist"]{margin-bottom:20px}
-.funnel-table th:first-child{width:56%}
-.funnel-table td{white-space:nowrap}
 .analytics-cluster-table.daily-funnel-table{table-layout:auto}
 .daily-funnel-table th[scope="col"]:not(:first-child){width:auto;min-width:92px}
 .daily-funnel-table th:first-child{white-space:nowrap}

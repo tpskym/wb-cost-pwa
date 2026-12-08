@@ -70,7 +70,7 @@ test('WB combines buyouts and cancellations when computing the rate across listi
 test('WB reads all funnel report pages with the immediately preceding period',async()=>{
  const requests=[],waits=[];
  const first=Array.from({length:1000},(_,i)=>wbEntry(i+1));
- const report=await loadWbFunnelReport(filters,async (operation,body)=>{
+ const report=await loadWbFunnelReport({...filters,sku:''},async (operation,body)=>{
   assert.equal(operation,'salesFunnel');
   assert.deepEqual(body.nmIds,[]);
   assert.deepEqual(body.pastPeriod,{start:'2026-10-22',end:'2026-10-31'});
@@ -213,8 +213,13 @@ test('funnel switches between product and daily WB data and the separate Ozon ta
  ];
  const requests=[];
  const dates={start:'2026-11-09',end:'2026-11-10'};
+ const previousDates={start:'2026-11-07',end:'2026-11-08'};
  const product=wbEntry(42);
+ product.product.vendorCode=filters.sku;
  product.statistic.selected={...wbSelected,period:dates};
+ product.statistic.past={period:previousDates};
+ const otherProduct=wbEntry(43);
+ otherProduct.statistic.selected={...wbSelected,period:dates};
  const settled=()=>new Promise(setImmediate);
  const dispose=mountSalesFunnel({
   root,getCredentials:()=>({wbToken:'test-wb',ozonClient:'91',ozonKey:'test-ozon'}),onOpenApi:()=>{},
@@ -223,15 +228,20 @@ test('funnel switches between product and daily WB data and the separate Ozon ta
   request:async(market,operation,_credentials,body)=>{
    requests.push([market,operation]);
    if(operation==='list'){
-    return {cards:[{vendorCode:filters.sku,nmID:42}]};
+    return {cards:[{vendorCode:filters.sku,nmID:42},{vendorCode:'test-sku-other',nmID:43}]};
    }
    if(operation==='salesFunnelHistory'){
+    assert.deepEqual(body.nmIds,[42]);
     return [{product:{nmId:42},currency:'RUB',history:[
      {date:dates.start,openCount:10,cartCount:2,orderCount:1,orderSum:300,buyoutCount:1},
      {date:dates.end,openCount:40,cartCount:4,orderCount:3,orderSum:900,buyoutCount:2}
     ]}];
    }
-   if(market==='wb')return {data:{currency:'RUB',products:[product]}};
+   if(market==='wb'){
+    assert.deepEqual(body.nmIds,requests.filter(([platform,op])=>platform==='wb'&&op==='salesFunnel').length===1?[42]:[]);
+    assert.deepEqual(body.pastPeriod,previousDates);
+    return {data:{currency:'RUB',products:[product,otherProduct]}};
+   }
    if(operation==='sellerInfo')return {subscription:{type:'PREMIUM'}};
    if(operation==='info')return {items:[{offer_id:filters.sku,sources:[{sku:111}]}]};
    assert.deepEqual(body.filters,[{key:'sku',op:'EQ',value:'111'}]);
@@ -242,9 +252,13 @@ test('funnel switches between product and daily WB data and the separate Ozon ta
  const selectedTab=()=>root.querySelector('[role="tab"][aria-selected="true"]').textContent;
  await settled();
  assert.equal(selectedTab(),'WB');
- assert.match(result.textContent,/Воронка товара WB/);
- const clicksRow=[...result.querySelectorAll('tbody tr')].find(row=>row.cells[0].textContent==='Кликов на заказ');
- assert.equal(clicksRow.cells[1].textContent,'6,25');
+ assert.match(result.textContent,/Этапы воронки продаж WB/);
+ assert.match(result.textContent,/Сравнение с 07\.11\.2026 — 08\.11\.2026/);
+ const selectedRows=result.querySelectorAll('tbody tr');
+ assert.equal(selectedRows.length,1);
+ assert.match(selectedRows[0].textContent,/test-sku/);
+ assert.equal(selectedRows[0].cells[clicksColumn(result)].textContent,'6,25');
+ assert.match(selectedRows[0].textContent,/\+25 %/);
  assert.equal(requests.some(([market])=>market==='ozon'),false);
  root.querySelector('[data-funnel-view="days"]').click();
  await settled();
@@ -273,6 +287,7 @@ test('funnel switches between product and daily WB data and the separate Ozon ta
  await settled();
  assert.equal(picker.textContent,'Все товары WB');
  assert.match(result.textContent,/Этапы воронки продаж WB/);
+ assert.equal(result.querySelectorAll('tbody th[scope="row"]').length,2);
  picker.click();
  dispose();
  assert.equal(dom.window.document.querySelector('dialog'),null);
