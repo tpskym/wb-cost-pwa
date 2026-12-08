@@ -15,6 +15,7 @@ const wbEntry=(id,name='Подставка')=>({product:{nmId:id,title:name,vend
   comparison:{openCountDynamic:25,cartCountDynamic:-20,conversions:{addToCartPercent:-3}}}});
 const wbReport={data:{currency:'RUB',products:[wbEntry(42)]}};
 const ozonRow=(day,metrics,sku)=>({dimensions:sku?[{id:sku},{id:day}]:[{id:day}],metrics});
+const clicksColumn=report=>[...report.querySelectorAll('thead th')].findIndex(cell=>cell.textContent==='Кликов на заказ');
 
 test('funnel endpoints use their official read-only routes and seller credentials',async()=>{
  const credentials={wbToken:'test-wb',ozonKey:'test-ozon',ozonClient:'91'};
@@ -87,6 +88,7 @@ test('WB reads all funnel report pages with the immediately preceding period',as
 test('funnel automatically loads and groups WB listings without a selection and retains the report after a failed refresh',async()=>{
  const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
  const entries=Array.from({length:41},(_,i)=>wbEntry(i+1,[0,2].includes(i)?'<Подставка>':`Товар ${i+1}`));
+ entries.at(-1).statistic.selected={...wbSelected,orderCount:0};
  const state={filters:{...filters,productId:''}};
  let fail=false,completeDateChange;
  const dateChange=new Promise(resolve=>{completeDateChange=resolve;});
@@ -120,10 +122,12 @@ test('funnel automatically loads and groups WB listings without a selection and 
  assert.match(firstRow.textContent,/12,7 %/);
  assert.match(firstRow.textContent,/\+25 %/);
  assert.match(firstRow.textContent,/-3 п\. п\./);
+ assert.equal(firstRow.cells[clicksColumn(report)].textContent,'6,25');
  assert.ok(report.querySelector('[data-copy-sku="sku-1"]'));
  report.querySelector('[data-wb-funnel-page="1"]').click();
  assert.equal(report.querySelectorAll('tbody tr').length,1);
  assert.match(report.querySelector('tbody tr').textContent,/sku-41/);
+ assert.equal(report.querySelector('tbody tr').cells[clicksColumn(report)].textContent,'—');
  fail=true;
  await form.onsubmit({preventDefault(){}});
  assert.match(root.querySelector('.analytics-status').textContent,/временно недоступен/);
@@ -239,18 +243,22 @@ test('funnel switches between product and daily WB data and the separate Ozon ta
  await settled();
  assert.equal(selectedTab(),'WB');
  assert.match(result.textContent,/Воронка товара WB/);
+ const clicksRow=[...result.querySelectorAll('tbody tr')].find(row=>row.cells[0].textContent==='Кликов на заказ');
+ assert.equal(clicksRow.cells[1].textContent,'6,25');
  assert.equal(requests.some(([market])=>market==='ozon'),false);
  root.querySelector('[data-funnel-view="days"]').click();
  await settled();
  assert.match(result.textContent,/Воронка WB по дням/);
  assert.match(result.querySelector('tfoot').textContent,/Итого за период/);
  assert.match(result.querySelector('tfoot').textContent,/1\s200/);
+ assert.deepEqual([...result.querySelectorAll('tbody tr')].map(row=>row.cells[clicksColumn(result)].textContent),['10','13,333']);
+ assert.equal(result.querySelector('tfoot tr').cells[clicksColumn(result)].textContent,'12,5');
  root.querySelector('[data-funnel-market="ozon"]').click();
  await settled();
  assert.equal(selectedTab(),'Ozon');
  assert.equal(root.querySelector('[data-funnel-wb-views]').hidden,true);
  assert.match(result.textContent,/Воронка Ozon по дням/);
- assert.deepEqual([...result.querySelectorAll('tfoot td')].map(cell=>cell.textContent),['15','162 ₽']);
+ assert.deepEqual([...result.querySelectorAll('tfoot td')].map(cell=>cell.textContent),['15','—','162 ₽']);
  assert.ok(!result.textContent.includes('WB'));
  const count=requests.length;
  root.querySelector('[data-funnel-market="wb"]').click();

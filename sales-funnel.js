@@ -3,6 +3,8 @@ import {dateRange,dayKey,validDay} from './ozon-analytics.js?v=0.2.392';
 import {bindTablePhotos,tableProductPhoto} from './marketplace-metrics.js?v=0.2.392';
 import {skuCopyButton} from './sku-copy.js?v=0.2.392';
 
+const clicksPerOrder='clicksPerOrder';
+const clicksPerOrderNote='Кликов на заказ = открытия карточки ÷ заказанные единицы.';
 const figureLabels=[
  ['impressions','Показы в поиске и категории'],
  ['opens','Открыли карточку'],
@@ -10,6 +12,7 @@ const figureLabels=[
  ['cartRate','Конверсия в корзину','percent'],
  ['wishlist','Добавили в отложенные'],
  ['ordered','Заказали, шт.'],
+ [clicksPerOrder,'Кликов на заказ'],
  ['orderRate','Конверсия в заказ','percent'],
  ['orderSum','Сумма заказов','money'],
  ['bought','Выкупили, шт.'],
@@ -24,7 +27,8 @@ const wbMetrics={opens:'openCount',cart:'cartCount',wishlist:'addToWishlist',ord
  orderSum:'orderSum',bought:'buyoutCount',buyoutSum:'buyoutSum',cancelled:'cancelCount',cancelSum:'cancelSum',share:'shareOrderPercent'};
 const wbConversions={cartRate:['addToCartPercent','cart','opens'],
  orderRate:['cartToOrderPercent','ordered','cart'],buyoutRate:['buyoutPercent','bought','bought','cancelled']};
-const wbColumns=[['share','Доля в выручке','percent'],...figureLabels.filter(([key])=>Object.hasOwn(wbMetrics,key)||Object.hasOwn(wbConversions,key))];
+const wbColumns=[['share','Доля в выручке','percent'],...figureLabels.filter(([key])=>
+ key===clicksPerOrder||Object.hasOwn(wbMetrics,key)||Object.hasOwn(wbConversions,key))];
 const ozonBasicMetrics={ordered:'ordered_units',orderSum:'revenue'};
 const ozonExtendedMetrics={...ozonBasicMetrics,impressions:'hits_view_search',opens:'hits_view_pdp',
  cart:'hits_tocart',delivered:'delivered_units',returned:'returns',cancelled:'cancellations'};
@@ -291,7 +295,9 @@ export async function loadOzonFunnel(filters,request,{signal,onProgress=()=>{},p
  return {ids,days,columns,totals,note};
 }
 
-function formatMetric(value,kind,currency){
+function formatMetric(totals,key,kind,currency){
+ let value=totals?.[key];
+ if(key===clicksPerOrder&&totals?.opens!=null&&totals.ordered>0)value=totals.opens/totals.ordered;
  const suffix=kind==='percent'?' %':kind==='money'?' '+(currency&&currency!=='RUB'?escape(currency):'₽'):'';
  return value==null?'<span aria-label="Нет данных">—</span>':format.format(value)+suffix;
 }
@@ -338,7 +344,7 @@ function wbReportMarkup({rows,currency,pastPeriod},filters,productsBySku,page){
    ${row.category?`<small>${escape(row.category)}</small>`:''}
    ${row.sku?`<span class="sku-with-copy wb-funnel-sku"><small>${escape(row.sku)}</small>${skuCopyButton(row.sku)}</span>`:''}
    <small>WB № ${row.id}</small>
-  </span></div></th>${wbColumns.map(([key,,kind])=>`<td>${formatMetric(row.totals?.[key],kind,currency)}${wbDelta(row,key)}</td>`).join('')}</tr>`;
+  </span></div></th>${wbColumns.map(([key,,kind])=>`<td>${formatMetric(row.totals,key,kind,currency)}${wbDelta(row,key)}</td>`).join('')}</tr>`;
  const groups=new Map();
  for(const {row,group} of pageRows){
   if(!groups.has(group))groups.set(group,[]);
@@ -351,39 +357,40 @@ function wbReportMarkup({rows,currency,pastPeriod},filters,productsBySku,page){
     ${group.rows.length>1?`<tr class="analytics-cluster-group"><th scope="rowgroup">${escape(group.name)}</th><td colspan="${wbColumns.length}" aria-hidden="true"></td></tr>`:''}
     ${members.map(rowMarkup).join('')}</tbody>`).join('')}
   </table>
- </div>`+pagination+'<p class="analytics-coverage">Показы и CTR доступны в кабинете WB с подпиской «Джем».</p>';
+ </div>`+pagination+`<p class="analytics-coverage">${clicksPerOrderNote} Показы и CTR доступны в кабинете WB с подпиской «Джем».</p>`;
 }
 
 function wbProductMarkup(data,filters){
  const {ids,totals,currency,note}=data;
  return `<h2>Воронка товара WB</h2>
   <p class="analytics-coverage">${escape(filters.sku)} · WB № ${escape(ids.join(', '))} · ${dateLabel(filters.from)} — ${dateLabel(filters.to)}</p>
-  <p class="analytics-coverage">${escape(note)}</p>
+  <p class="analytics-coverage">${escape(note)} ${clicksPerOrderNote}</p>
   ${totals?`<div class="analytics-cluster-results" role="region" aria-label="Воронка товара WB" tabindex="0">
    <table class="analytics-cluster-table funnel-table">
     <thead><tr><th scope="col">Показатель</th><th scope="col">За период</th></tr></thead>
-    <tbody>${wbColumns.map(([key,label,kind])=>`<tr><th scope="row">${label}</th><td>${formatMetric(totals[key],kind,currency)}</td></tr>`).join('')}</tbody>
+    <tbody>${wbColumns.map(([key,label,kind])=>`<tr><th scope="row">${label}</th><td>${formatMetric(totals,key,kind,currency)}</td></tr>`).join('')}</tbody>
    </table>
   </div>`:''}`;
 }
 
 function dailyReportMarkup(data,filters,market){
  const {days,totals,currency,note}=data;
- const columns=market==='wb'?wbColumns.filter(([key])=>key!=='share'&&days.some(day=>day.totals?.[key]!=null)):
-  figureLabels.filter(([key])=>data.columns.includes(key)).map(column=>column[0]==='cancelled'?['cancelled','Отменили, шт.']:column);
- const visibleColumns=columns.length?columns:figureLabels.filter(([key])=>key==='ordered');
- const cells=values=>visibleColumns.map(([key,,kind])=>`<td>${formatMetric(values?.[key],kind,currency)}</td>`).join('');
+ const columns=market==='wb'?wbColumns.filter(([key])=>key!=='share'&&
+  (key==='ordered'||key===clicksPerOrder||days.some(day=>day.totals?.[key]!=null))):
+  figureLabels.filter(([key])=>key===clicksPerOrder||data.columns.includes(key))
+   .map(column=>column[0]==='cancelled'?['cancelled','Отменили, шт.']:column);
+ const cells=values=>columns.map(([key,,kind])=>`<td>${formatMetric(values,key,kind,currency)}</td>`).join('');
  const cards=data.ids?.length?' · SKU '+escape(data.ids.join(', ')):'';
  const totalLabel=days.every(day=>day.totals)?'Итого за период':'Итого по загруженным дням';
  return `<h2>Воронка ${market==='wb'?'WB':'Ozon'} по дням</h2>
   <p class="analytics-coverage">${escape(filters.sku||'Все товары')}${cards} · ${dateLabel(filters.from)} — ${dateLabel(filters.to)}</p>
   <div class="analytics-cluster-results" role="region" aria-label="Воронка по дням" tabindex="0">
    <table class="analytics-cluster-table daily-funnel-table">
-    <thead><tr><th scope="col">Дата</th>${visibleColumns.map(([,label])=>`<th scope="col">${label}</th>`).join('')}</tr></thead>
+    <thead><tr><th scope="col">Дата</th>${columns.map(([,label])=>`<th scope="col">${label}</th>`).join('')}</tr></thead>
     <tbody>${days.map(day=>`<tr><th scope="row">${dateLabel(day.date)}</th>${cells(day.totals)}</tr>`).join('')}</tbody>
     <tfoot><tr><th scope="row">${totalLabel}</th>${cells(totals)}</tr></tfoot>
    </table>
-  </div><p class="analytics-coverage">${escape(note)} «—» означает отсутствие данных.</p>`;
+  </div><p class="analytics-coverage">${escape(note)} ${clicksPerOrderNote} «—» означает, что показатель недоступен.</p>`;
 }
 
 export function openFunnelProductPicker({button,products,selectedId,allLabel,hydrateProductImages=()=>{},renderPhoto,onSelect}){
