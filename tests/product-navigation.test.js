@@ -332,15 +332,18 @@ test('sale price controls recalculate the scheme payouts, profit table and saved
  assert.equal(drr.max,'30');
  const wbMinimum=Math.ceil((20+1.4*cost)/0.575-1e-9);
  assert.ok(scenario('wb','price').endsWith(money.format(wbMinimum)));
+ assert.equal($('[data-drr-edit-market="wb"]').dataset.drrPlannedPrice,String(wbMinimum));
  assert.equal(scenario('wb','ads'),money.format(wbMinimum*0.15));
  assert.ok(scenario('wb','target').endsWith(money.format(cost*0.4)));
  assert.ok(scenario('wb','profit').endsWith(money.format(wbProfitAfterAds(wbMinimum,15))));
  const ozonMinimum=Math.ceil((20+1.4*ozonCost)/0.54-1e-9);
  assert.ok(scenario('ozon','price').endsWith(money.format(Math.min(ozonMinimum,300))));
+ assert.equal($('[data-drr-edit-market="ozon"]').dataset.drrPlannedPrice,String(Math.min(ozonMinimum,300)));
  assert.ok(scenario('ozon','target').endsWith(money.format(ozonCost*0.4)));
  enter(drr,30);
  const wbWithMoreAds=Math.ceil((20+1.4*cost)/0.425-1e-9);
  assert.ok(scenario('wb','price').endsWith(money.format(wbWithMoreAds)));
+ assert.equal($('[data-drr-edit-market="wb"]').dataset.drrPlannedPrice,String(wbWithMoreAds));
  assert.equal(scenario('wb','ads'),money.format(wbWithMoreAds*0.3));
  enter(profitTarget,10000);
  assert.equal(scenario('ozon','price'),money.format(300));

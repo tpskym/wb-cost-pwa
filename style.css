@@ -541,6 +541,14 @@ main[data-workspace="prices"]{max-width:none}
 .price-cell-buttons [data-price-send]{background:#3c5c43;border-color:#3c5c43;color:#fff}
 .price-cell-buttons [data-price-send]:hover:not(:disabled){background:#2d4934;border-color:#2d4934}
 .price-cell-buttons button:focus-visible{outline:2px solid #739460;outline-offset:2px}
+.marketplace-price-dialog{width:min(500px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;padding:20px;overflow-wrap:anywhere}
+.marketplace-price-dialog .modal-head{align-items:flex-start}
+.marketplace-price-dialog .modal-head button,.marketplace-price-dialog input{min-height:44px;font-size:14px}
+.marketplace-price-dialog .price-row-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.marketplace-price-dialog .price-row-fields label{min-width:0;margin:0}
+.marketplace-price-dialog .price-row-fields label:first-child{grid-column:1/-1}
+.marketplace-price-dialog .price-cell-buttons{margin-top:20px}
+.marketplace-price-dialog .price-row-status:empty{display:none}
 .price-product{display:grid;grid-template-rows:auto minmax(72px,1fr);gap:12px;height:100%;min-width:0}
 .price-product>[data-price-photo-sku]{display:block;min-width:0;min-height:0}
 .price-product .table-product-image{width:min(54px,100%);height:72px;border-radius:10px}
@@ -899,6 +907,7 @@ main[data-workspace]>.app-header{height:auto;min-height:64px;flex-wrap:wrap;gap:
 .fbs-drr-market dd{margin:0;font-size:13px;font-weight:700;text-align:right;font-variant-numeric:tabular-nums}
 .fbs-drr-market [data-drr-price]{color:#34563b;font-size:16px}
 .fbs-drr-market p{margin:8px 0 0}
+.fbs-drr-actions{margin-top:20px}
 .fbs-price-targets{padding:12px;border:1px solid var(--profit-border,#dce4d5);border-radius:10px;background:#fff;container-type:inline-size}
 .marketplace-profit-card>.fbs-price-targets{margin-top:14px}
 .fbs-price-targets h4{margin:0 0 8px;color:var(--profit-accent,#34563b);font-size:14px}

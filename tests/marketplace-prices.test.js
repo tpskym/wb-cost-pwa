@@ -1,7 +1,62 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {JSDOM} from 'jsdom';
-import {loadMarketplacePrices,normalizePrice,submitPriceChange,mountMarketplacePrices} from '../marketplace-prices.js';
+import {loadMarketplacePrices,normalizePrice,submitPriceChange,mountMarketplacePrices,
+ openMarketplacePriceDialog,saveMarketplacePriceRow,filterPriceArticles} from '../marketplace-prices.js';
 import {marketRequest} from '../marketplace-api.js';import {blankProduct,validateDB} from '../calc.js';
 const wb=(id=1)=>({nmID:id,vendorCode:'SKU'+id,discount:10,sizes:[{price:1000,discountedPrice:900}],currencyIsoCode4217:'RUB'}),ozon=(sku='SKU1')=>({offer_id:sku,product_id:100,price:{price:'900',old_price:'1000',min_price:'600',currency_code:'RUB'}});
+test('DRR price dialog pre-fills each marketplace, publishes only after confirmation and saves the observed price',async()=>{
+ const dom=new JSDOM('<button>Изменить цену</button>');
+ const {window}=dom,{document}=window;
+ window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ window.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new window.Event('close'));};
+ const trigger=document.querySelector('button'),tick=()=>new Promise(resolve=>setImmediate(resolve));
+ const database={products:[{sku:'SKU1'},{sku:'SKU2'}],priceSnapshots:[]};
+ for(const market of ['wb','ozon']){
+  let live=market==='wb'?wb():{...ozon(),price:{...ozon().price,min_price:'100'}};
+  const writes=[];
+  const dialog=openMarketplacePriceDialog({
+   trigger,market,sku:'SKU1',plannedPrice:market==='wb'?338:245,isCurrent:()=>true,
+   readPrice:async()=>normalizePrice(market,live),
+   save:row=>saveMarketplacePriceRow(database,row,()=>true),
+   request:async(operation,body)=>{
+    if(operation==='prices')return market==='wb'?{data:{listGoods:[live]}}:{items:[live]};
+    writes.push(body);
+    if(market==='wb'){
+     const {price,discount}=body.data[0];
+     live={...live,discount,sizes:[{price,discountedPrice:price*(100-discount)/100}]};
+     return {data:{id:123}};
+    }
+    live={...live,price:{...live.price,...body.prices[0]}};
+    return {result:[{offer_id:'SKU1',updated:true}]};
+   }
+  });
+  const field=name=>dialog.querySelector(`[data-price-field="${name}"]`).value;
+  const send=()=>dialog.querySelector('[data-price-send]').onclick();
+  await tick();
+  assert.equal(field('price'),market==='wb'?'338.4':'245');
+  assert.equal(field('base'),market==='wb'?'376':'1000');
+  assert.equal(field(market==='wb'?'discount':'minimum'),market==='wb'?'10':'100');
+  const cancelled=send();
+  await tick();
+  assert.equal(writes.length,0);
+  assert.match(document.querySelector('.app-confirm p').textContent,/SKU1/);
+  document.querySelector('.app-confirm .confirm-actions button').click();
+  await cancelled;
+  assert.equal(writes.length,0);
+  const sent=send();
+  await tick();
+  document.querySelector('.app-confirm .confirm-accept').click();
+  await sent;
+  assert.deepEqual(writes,market==='wb'?[{data:[{nmID:1,price:376,discount:10}]}]:
+   [{prices:[{offer_id:'SKU1',currency_code:'RUB',price:'245.00',old_price:'1000.00',min_price:'100.00'}]}]);
+  assert.match(dialog.querySelector('[role="status"]').textContent,/подтверждено/);
+  const snapshot=database.priceSnapshots.find(item=>item.market===market);
+  assert.equal(snapshot.complete,false);
+  assert.equal(snapshot.rows[0].submission.status,'confirmed');
+  assert.deepEqual(filterPriceArticles(database,{market,price:'unknown'}),['SKU2']);
+  dialog.close();
+ }
+ dom.window.close();
+});
 test('WB reads all price pages without filtering to local cards or stock quantities',async()=>{let pages=0;const loaded=await loadMarketplacePrices('wb',async(op,body)=>{if(op==='list')return {cards:[{nmID:1001,title:'New item'}],cursor:{total:1}};assert.equal(op,'pricesAll');assert.equal(body.offset,pages*1000);return {data:{listGoods:pages++===0?Array.from({length:1000},(_,i)=>wb(i+1)):[wb(1001)]}};},{wait:async()=>{}});assert.equal(loaded.rows.length,1001);assert.equal(loaded.rows.at(-1).name,'New item');assert.equal(loaded.rows[0].price,900);});
 test('Ozon follows price cursors including new articles and fails repeated pages',async()=>{let page=0;const loaded=await loadMarketplacePrices('ozon',async(op,body)=>{if(op==='info')return {items:[]};assert.equal(op,'prices');assert.equal(body.cursor,page?'next':'');return page++?{items:[ozon('NEW')],cursor:''}:{items:[ozon()],cursor:'next'};},{wait:async()=>{}});assert.deepEqual(loaded.rows.map(r=>r.sku),['SKU1','NEW']);await assert.rejects(()=>loadMarketplacePrices('ozon',async()=>({items:[ozon()],cursor:'repeat'}),{wait:async()=>{}}),/повтор|сопоставить/);});
 test('bulk WB price read uses prices host and validates offset',async()=>{await marketRequest('wb','pricesAll',{wbToken:'x'},{offset:1000},async(url,opt)=>{assert.equal(url,'https://discounts-prices-api.wildberries.ru/api/v2/list/goods/filter?limit=1000&offset=1000');assert.equal(opt.method,'GET');return Response.json({data:{listGoods:[]}});});await assert.rejects(()=>marketRequest('wb','pricesAll',{wbToken:'x'},{offset:-1},async()=>assert.fail()),/страница/);});

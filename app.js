@@ -24,8 +24,8 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {openCostReport} from './cost-report.js?v=0.2.430';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.392';
-import {mountReleaseHistory} from './release-history.js?v=0.2.474';
-import {mountMarketplacePrices,normalizePrice} from './marketplace-prices.js?v=0.2.417';
+import {mountReleaseHistory} from './release-history.js?v=0.2.475';
+import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.475';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
 import {printProductLabel,groupLabelDesignPrompt,labelDesignPrompt,openStockLabelDialog,readLabelPdf} from './product-labels.js?v=0.2.429';
@@ -33,13 +33,13 @@ import {mountWarehouseStocks} from './warehouse-stocks.js?v=0.2.474';
 import {draftFromListingTemplate} from './listing-templates.js?v=0.2.392';
 import {mountFilamentStock,mountProductFilaments,materialColorSlots} from './filament-stock.js?v=0.2.392';
 import {mountSales} from './sales.js?v=0.2.472';
-import {sharedListingChangesApplied,applySharedListingChanges,marketRequest,pullProductBarcodes,readWbFbsCommission,readAllWBCards} from './marketplace-api.js?v=0.2.392';
+import {sharedListingChangesApplied,applySharedListingChanges,marketRequest,pullProductBarcodes,readWbFbsCommission,readAllWBCards,redact} from './marketplace-api.js?v=0.2.392';
 import {actionIcon,confirmAction,listingItem} from './listing-fields.js?v=0.2.433';
 import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0.2.392';
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.474';
+const APP_VERSION='0.2.475';
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.433';
 import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.433';
@@ -1079,6 +1079,20 @@ function marketplacePayout(product,key,price=product.marketplaces?.[key.startsWi
 }
 const profitMarkets=[['Wildberries','wbFbs','wbFbw','FBW','https://seller.wildberries.ru/profit-calculator','Открыть калькулятор'],['Ozon','ozonFbs','ozonFbo','FBO','https://calculator.ozon.ru/','Открыть калькулятор']];
 const positiveCardPrice=value=>Number.isFinite(value)&&value>0?value:null;
+async function readWbCardPriceItem(database,sku,request){
+ const listing=loadedListingForSku(database.products,sku,'wb');
+ const draft=database.products.find(row=>row.id===listing?.ownerId)?.listingDrafts?.wb;
+ const cached=database.priceSnapshots?.find(snapshot=>snapshot.market==='wb')?.rows.find(row=>row.sku===sku);
+ let nmID=Number(draft?listingItem('wb',draft).item.nmID:cached?.id);
+ if(!Number.isSafeInteger(nmID)||nmID<=0){
+  const matches=(await readAllWBCards(request,sku)).filter(item=>item.vendorCode===sku);
+  if(matches.length!==1)throw Error(matches.length?'У WB несколько карточек с этим артикулом.':'WB не нашёл карточку с этим артикулом.');
+  nmID=matches[0].nmID;
+ }
+ const item=await readWBPrice(request,nmID);
+ if(item.vendorCode&&item.vendorCode!==sku)throw Error('Артикул WB изменился. Обновите карточку.');
+ return item;
+}
 async function readCardPrices(market,sku){
  const credentials=getMarketplaceCredentials();
  const request=(operation,body)=>marketRequest(market,operation,credentials,body);
@@ -1091,16 +1105,7 @@ async function readCardPrices(market,sku){
    minimum:minimum!==null&&minimum>=0?minimum:null
   };
  }
- const listing=loadedListingForSku(db.products,sku,'wb');
- const draft=db.products.find(row=>row.id===listing?.ownerId)?.listingDrafts?.wb;
- let nmID=Number(draft&&listingItem('wb',draft).item.nmID);
- if(!Number.isSafeInteger(nmID)||nmID<=0){
-  const matches=(await readAllWBCards(request,sku)).filter(item=>item.vendorCode===sku);
-  if(matches.length!==1)throw Error(matches.length?'У WB несколько карточек с этим артикулом.':'WB не нашёл карточку с этим артикулом.');
-  nmID=matches[0].nmID;
- }
- const item=await readWBPrice(request,nmID);
- if(item.vendorCode&&item.vendorCode!==sku)throw Error('Артикул WB изменился. Обновите карточку.');
+ const item=await readWbCardPriceItem(db,sku,request);
  const row=normalizePrice('wb',item);
  if(row.currency!=='RUB')throw Error('Калькулятор принимает цены в рублях.');
  const differentSizePrices=new Set((item.sizes||[]).map(size=>size.discountedPrice??size.price)).size>1;
@@ -1559,6 +1564,7 @@ function renderFbsDrrPrices(p,r){
  }
  host.innerHTML=[['wb','WB FBS'],['ozon','Ozon FBS']].map(([market,title])=>{
   const plan=fbsPricePlan(p,r,market);
+  let plannedPrice=null;
   let content='<p>Заполните себестоимость, налог, комиссию, эквайринг и расходы FBS.</p>';
   if(plan){
    const {key,atZero,limit,threshold}=plan;
@@ -1570,6 +1576,7 @@ function renderFbsDrrPrices(p,r){
    if(price===null){
     content='<p>Цель недостижима при этих тарифах и ДРР.</p>';
    }else{
+    plannedPrice=price;
     const ads=price*rate/100;
     const profit=marketplaceProfitAmount(p,r,key,price).amount-ads;
     content=`<dl>
@@ -1580,12 +1587,43 @@ function renderFbsDrrPrices(p,r){
     </dl>${capped?`<p>Цель недостижима при лимите ${rub(limit)}.</p>`:''}`;
    }
   }
-  return `<div class="fbs-drr-market" data-drr-market="${market}"><h5>${title}</h5>${content}</div>`;
+  return `<div class="fbs-drr-market" data-drr-market="${market}"><h5>${title}</h5>${content}
+   <div class="price-cell-buttons fbs-drr-actions"><button type="button" aria-haspopup="dialog"
+    data-drr-edit-market="${market}" data-drr-planned-price="${plannedPrice??''}" ${p.sku?.trim()?'':'disabled'}>Изменить цену ${market==='wb'?'WB':'Ozon'}</button></div>
+  </div>`;
  }).join('');
+}
+
+function editFbsDrrPrice(trigger,source){
+ const database=db,sku=source.sku?.trim(),market=trigger.dataset.drrEditMarket;
+ if(!sku||fullBackupBusy||recoveryRaw)return;
+ const credentials=getMarketplaceCredentials();
+ const request=(operation,body)=>marketRequest(market,operation,credentials,body);
+ const getSavedRow=()=>database.priceSnapshots?.find(snapshot=>snapshot.market===market)?.rows.find(row=>row.sku===sku);
+ const isCurrent=()=>{
+  if(db!==database||product()!==source||source.sku?.trim()!==sku||fullBackupBusy||recoveryRaw)return false;
+  const current=getMarketplaceCredentials();
+  return market==='wb'?current.wbToken===credentials.wbToken:
+   current.ozonClient===credentials.ozonClient&&current.ozonKey===credentials.ozonKey;
+ };
+ return openMarketplacePriceDialog({
+  trigger,market,sku,plannedPrice:Number(trigger.dataset.drrPlannedPrice),request,isCurrent,getSavedRow,
+  readPrice:async()=>{
+   if(market==='wb')return normalizePrice(market,{...await readWbCardPriceItem(database,sku,request),vendorCode:sku,title:source.name});
+   const price=await readOzonPrice(request,sku);
+   return normalizePrice(market,{offer_id:sku,product_id:getSavedRow()?.id,name:source.name,price});
+  },
+  save:row=>isCurrent()&&saveMarketplacePriceRow(database,row,save),
+  formatError:error=>redact(error.message,credentials)
+ });
 }
 
 function bindFbsDrrControls(){
  const slider=$('#fbs-drr-rate'),profit=$('#fbs-drr-profit'),readout=$('#fbs-drr-rate-value');
+ $('[data-fbs-drr-results]').onclick=event=>{
+  const trigger=event.target.closest('[data-drr-edit-market]');
+  if(trigger)editFbsDrrPrice(trigger,product());
+ };
  const recalculate=()=>{
   const p=product();
   renderFbsDrrPrices(p,calculate(p));

@@ -12,6 +12,29 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const money=v=>v===null||v===undefined?'—':new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(Number(v));
 const number=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?null:Number(v);
 export function calculatedWBPrice(base,discount){return Number.isSafeInteger(base)&&base>0&&Number.isInteger(discount)&&discount>=0&&discount<=99?discountedPrice(base,discount):null;}
+function wbPricePreset(amount,discount){
+ const base=wbBaseFromFinal(amount,discount);
+ if(base===null)return amount;
+ const total=calculatedWBPrice(base,discount);
+ return total>=amount?total:calculatedWBPrice(base+1,discount);
+}
+function priceFields(market,values,disabled=false){
+ const wb=market==='wb';
+ const input=(key,label)=>`<label>${label}<input data-no-stepper data-price-field="${key}" type="number" min="0" step="${wb&&key!=='price'?'1':'0.01'}" value="${esc(values[key]??'')}" ${wb&&key==='base'?'readonly':''} ${disabled?'disabled':''}></label>`;
+ return `<div class="price-row-fields">${input('price',wb?'Конечная цена, ₽':'Цена продажи, ₽')}
+  ${wb?input('discount','Скидка, %')+input('base','Начальная, ₽ · автоматически'):
+  input('base','Зачёркнутая, ₽ · 0 — нет')+input('minimum','Минимальная, ₽')}</div>`;
+}
+function readPriceFields(root,market){
+ const get=key=>number(root.querySelector(`[data-price-field="${key}"]`).value);
+ const price=get('price');
+ if(market==='ozon')return {price,base:get('base'),minimum:get('minimum')};
+ const discount=get('discount');
+ return {price,discount,base:wbBaseFromFinal(price,discount)};
+}
+function matchesSubmission(row,submission){
+ return !!submission&&['base','price','discount','minimum'].every(field=>row[field]===submission.expected[field]);
+}
 export function normalizePrice(market,item){
  if(market==='wb'){const base=wbPriceValue(item),sale=[...new Set((item.sizes||[]).map(s=>number(s.discountedPrice)))];return {sku:String(item.vendorCode||''),name:String(item.title||item.vendorCode||''),market,id:Number(item.nmID),currency:item.currencyIsoCode4217||'RUB',base,price:sale.length===1?sale[0]:(base===null||number(item.discount)===null?null:discountedPrice(base,number(item.discount))),discount:number(item.discount),minimum:null,raw:item};}
  const p=item.price||{};return {sku:String(item.offer_id||''),name:String(item.name||item.offer_id||''),market,id:String(item.product_id||''),currency:p.currency_code||'RUB',base:number(p.old_price),price:number(p.price),discount:null,minimum:number(p.min_price),raw:p};
@@ -51,11 +74,126 @@ export async function submitPriceChange(row,values,{request,confirm,save=()=>{},
  var saveResult=save();if(saveResult===false||(saveResult?.then&&await saveResult===false)){if(previousSubmission)row.submission=previousSubmission;else delete row.submission;throw Error('Не удалось сохранить изменение. Цена не отправлена.');}
  try{const result=await request('setPrice',body);if(row.market==='ozon'){const entry=result.result?.find(r=>r.offer_id===row.sku);if(!entry||entry.errors?.length||!entry.updated){row.submission.status=entry?'rejected':'unknown';throw Error(entry?.errors?.map(e=>e.message||e.code).join('; ')||'Ozon не подтвердил изменение цены');}row.submission.status='accepted';}else{if(result.error===true){row.submission.status='rejected';throw Error(result.errorText||'WB отклонил изменение цены');}if(!result.data?.id){row.submission.status='unknown';throw Error('WB не вернул номер задачи. Проверьте цену перед повторной отправкой.');}row.submission.taskId=String(result.data.id);row.submission.status='accepted';}save();return true;}catch(error){if(row.submission.status==='sending')row.submission.status=error.status>=400&&error.status<500&&![408,429].includes(error.status)?'rejected':'unknown';save();throw error;}
 }
+export async function saveMarketplacePriceRow(database,row,save){
+ const previous=database.priceSnapshots;
+ const snapshot=previous?.find(item=>item.market===row.market);
+ const next=snapshot?{...snapshot,rows:[...snapshot.rows]}:
+  {market:row.market,updatedAt:new Date().toISOString(),complete:false,rows:[]};
+ const index=next.rows.findIndex(item=>item.sku===row.sku);
+ next.rows[index<0?next.rows.length:index]=row;
+ const snapshots=(previous??[]).filter(item=>item!==snapshot).concat(next);
+ database.priceSnapshots=snapshots;
+ let saved=false;
+ try{
+  saved=await save()!==false;
+  return saved;
+ }finally{
+  if(!saved&&database.priceSnapshots===snapshots)database.priceSnapshots=previous;
+ }
+}
+export function openMarketplacePriceDialog({trigger,market,sku,plannedPrice,readPrice,request,save,
+ getSavedRow,isCurrent,formatError=error=>error.message}){
+ const doc=trigger.ownerDocument;
+ if(doc.querySelector('.marketplace-price-dialog[open]'))return;
+ const label=market==='wb'?'WB':'Ozon',wb=market==='wb';
+ const dialog=doc.createElement('dialog');
+ dialog.className='marketplace-price-dialog';
+ dialog.setAttribute('aria-labelledby','marketplace-price-dialog-title');
+ dialog.innerHTML=`<div class="modal-head"><h2 id="marketplace-price-dialog-title">Изменить цену ${label}</h2><button type="button" data-price-close>Закрыть</button></div>
+  <p>${esc(sku)}</p>
+  <p data-current-price hidden></p>
+  <div data-price-fields hidden></div>
+  <p class="price-row-status" role="status"></p>
+  <div class="price-cell-buttons"><button type="button" data-price-send disabled>Отправить цену</button>
+   <button type="button" data-price-check>Проверить / получить</button></div>`;
+ const $=selector=>dialog.querySelector(selector);
+ const fields=$('[data-price-fields]'),current=$('[data-current-price]'),status=$('[role="status"]');
+ const send=$('[data-price-send]'),check=$('[data-price-check]'),close=$('[data-price-close]');
+ let row,busy=false,editable=false;
+ const isAlive=()=>dialog.open&&dialog.isConnected&&isCurrent();
+ const busyState=value=>{
+  busy=value;
+  close.disabled=check.disabled=busy;
+  send.disabled=busy||!editable;
+  for(const field of fields.querySelectorAll('input'))field.disabled=busy;
+ };
+ function draw(usePlannedPrice){
+  current.textContent='Цена на площадке '+money(row.price)+' '+(row.currency==='RUB'?'₽':row.currency);
+  current.hidden=false;
+  editable=row.currency==='RUB'&&(!wb||(!row.raw.editableSizePrice&&row.base!==null));
+  fields.hidden=!editable;
+  if(!editable){
+   status.textContent=row.currency!=='RUB'?'Редактирование доступно для цен в рублях.':'У товара цены по размерам. Измените их в кабинете WB.';
+   return;
+  }
+  const values={...row};
+  if(usePlannedPrice&&plannedPrice>0&&plannedPrice<=100000000){
+   values.price=wb?wbPricePreset(plannedPrice,row.discount):plannedPrice;
+   if(wb)values.base=wbBaseFromFinal(values.price,row.discount);
+  }
+  fields.innerHTML=priceFields(market,values,busy)+(wb?'<p>После округления WB <output data-wb-calculated></output></p>':'');
+  if(wb)fields.oninput=()=>{
+   const values=readPriceFields(fields,market);
+   fields.querySelector('[data-price-field="base"]').value=values.base??'';
+   $('[data-wb-calculated]').textContent=money(calculatedWBPrice(values.base,values.discount))+' ₽';
+  };
+  fields.oninput?.();
+ }
+ async function run(sending){
+  if(busy||!isAlive())return;
+  busyState(true);
+  status.textContent='Проверяю актуальную цену…';
+  let sent=false;
+  try{
+   const initial=!row;
+   if(sending){
+    sent=await submitPriceChange(row,readPriceFields(fields,market),{
+     request,isAlive,save:()=>save(row),confirm:message=>confirmAction(message,{
+      title:'Подтвердите изменение цены '+label,accept:'Отправить цену',document:doc
+     })
+    });
+    if(!sent){status.textContent='Изменение отменено.';return;}
+    status.textContent='Цена отправлена. Проверяю применение…';
+   }
+   let latest=initial?await readPrice():await freshPrice(row,request);
+   if(!isAlive())return;
+   const saved=initial?getSavedRow?.():row;
+   const submission=saved?.submission;
+   if(sent&&!matchesSubmission(latest,submission)){
+    await new Promise(resolve=>setTimeout(resolve,1000));
+    if(!isAlive())return;
+    latest=await freshPrice(row,request);
+    if(!isAlive())return;
+   }
+   row={...latest,imageUrl:latest.imageUrl||saved?.imageUrl||''};
+   if(submission&&String(saved.id)===String(row.id))row.submission={...submission};
+   const applied=matchesSubmission(row,row.submission);
+   if(applied)row.submission.status='confirmed';
+   status.textContent=applied?'Применение цены подтверждено.':
+    sent?'Цена отправлена. Площадка ещё не подтвердила применение.':
+    row.submission&&row.submission.status!=='rejected'?'Цена получена. Применение отправленной цены пока не подтверждено.':'';
+   draw(initial);
+   if(!initial&&await save(row)===false)status.textContent+=' Не удалось сохранить полученную цену в приложении.';
+  }catch(error){
+   if(isAlive())status.textContent=(sent?'Цена отправлена. Не удалось проверить применение. ':'')+formatError(error);
+  }finally{if(dialog.open)busyState(false);}
+ }
+ send.onclick=()=>run(true);
+ check.onclick=()=>run(false);
+ close.onclick=()=>dialog.close();
+ dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
+ dialog.addEventListener('close',()=>{dialog.remove();if(trigger.isConnected)trigger.focus({preventScroll:true});},{once:true});
+ doc.body.append(dialog);
+ dialog.showModal();
+ run(false);
+ return dialog;
+}
+
 export function filterPriceArticles(database,{market='all',query='',groups=null,price='',stock=''}={}){
- const products=new Map((database.products||[]).map(p=>[p.sku,p])),skus=new Set(products.keys()),priceRows=new Map(),stockRows=new Map(),names=new Map(),snapshots=new Set((database.priceSnapshots||[]).map(s=>s.market)),markets=market==='all'?['wb','ozon']:[market],q=query.trim().toLocaleLowerCase('ru');
+ const products=new Map((database.products||[]).map(p=>[p.sku,p])),skus=new Set(products.keys()),priceRows=new Map(),stockRows=new Map(),names=new Map(),snapshots=new Set((database.priceSnapshots||[]).filter(s=>s.complete!==false).map(s=>s.market)),markets=market==='all'?['wb','ozon']:[market],q=query.trim().toLocaleLowerCase('ru');
  for(const snapshot of database.priceSnapshots||[])for(const row of snapshot.rows){skus.add(row.sku);priceRows.set(row.market+':'+row.sku,row);names.set(row.sku,(names.get(row.sku)||'')+' '+(row.name||''));}
  for(const snapshot of database.stockSnapshots||[])for(const row of snapshot.rows){skus.add(row.sku);const key=snapshot.source.split('-')[0]+':'+row.sku;if(!stockRows.has(key))stockRows.set(key,[]);stockRows.get(key).push(row);}
- return [...skus].filter(Boolean).filter(sku=>{const product=products.get(sku);if(groups&&!groups.has(product?.productGroup||'__ungrouped__'))return false;if(![sku,product?.name,product?.productGroup,names.get(sku)].filter(Boolean).join(' ').toLocaleLowerCase('ru').includes(q))return false;return markets.some(m=>{const row=priceRows.get(m+':'+sku),effective=row?.market==='wb'?(calculatedWBPrice(row.base,row.discount)??row.price):row?.price,hasPrice=!snapshots.has(m)?null:!!(Number.isFinite(effective)&&effective>0),hasStock=stockPresence(stockRows.get(m+':'+sku)||[]);return presenceMatches(hasPrice,price)&&presenceMatches(hasStock,stock);});}).sort((a,b)=>a.localeCompare(b,'ru',{numeric:true}));
+ return [...skus].filter(Boolean).filter(sku=>{const product=products.get(sku);if(groups&&!groups.has(product?.productGroup||'__ungrouped__'))return false;if(![sku,product?.name,product?.productGroup,names.get(sku)].filter(Boolean).join(' ').toLocaleLowerCase('ru').includes(q))return false;return markets.some(m=>{const row=priceRows.get(m+':'+sku),effective=row?.market==='wb'?(calculatedWBPrice(row.base,row.discount)??row.price):row?.price,hasPrice=row||snapshots.has(m)?Number.isFinite(effective)&&effective>0:null,hasStock=stockPresence(stockRows.get(m+':'+sku)||[]);return presenceMatches(hasPrice,price)&&presenceMatches(hasStock,stock);});}).sort((a,b)=>a.localeCompare(b,'ru',{numeric:true}));
 }
 const costPriceKinds=[
  ['breakEven','Без убытка'],['minimumWorking','Минимальная'],['suggested','Предлагаемая'],['roiWithReserve','ROI 80% + 10 ₽']
@@ -138,7 +276,6 @@ export function mountMarketplacePrices({root,database,save,getCredentials,getCos
   </div>
  </div>`;
  const key=row=>row.market+':'+row.sku,allRows=()=>database.priceSnapshots.flatMap(s=>s.rows);
- const input=(row,k,label,value)=>`<label>${label}<input data-no-stepper data-price-field="${k}" type="number" min="0" step="${row.market==='wb'&&k!=='price'?'1':'0.01'}" value="${esc(value??'')}" ${row.market==='wb'&&k==='base'?'readonly':''} ${busy?'disabled':''}></label>`;
  function submissionStatus(row){
   const submission=row.submission;
   if(!submission)return '';
@@ -157,9 +294,7 @@ export function mountMarketplacePrices({root,database,save,getCredentials,getCos
   const sale=wb&&!draft&&!(values.price>0)?total:values.price;
   return `<div class="price-cell">
    ${wb?`<div class="price-calculated"><small>Фактический итог после округления WB</small><output class="price-current" data-wb-calculated aria-live="polite">${money(total)} ${currency}</output><small>На площадке при загрузке: ${money(row.price)} ${currency}</small></div>`:`<strong class="price-current">${money(row.price)} ${currency}</strong>`}
-   <div class="price-row-fields">${input(row,'price',wb?'Конечная цена, ₽':'Цена продажи, ₽',sale)}
-    ${wb?input(row,'discount','Скидка, %',values.discount)+input(row,'base','Начальная, ₽ · автоматически',values.base):
-    input(row,'base','Зачёркнутая, ₽ · 0 — нет',values.base)+input(row,'minimum','Минимальная, ₽',values.minimum)}</div>
+   ${priceFields(row.market,{...values,price:sale},busy)}
    ${quoteMarkup(entry,values)}
    <div class="price-cell-actions">
     <small class="price-row-status" role="status">${submissionStatus(row)}</small>
@@ -214,18 +349,15 @@ export function mountMarketplacePrices({root,database,save,getCredentials,getCos
   $('#prices-prev').hidden=$('#prices-next').hidden=pages===1;
   $('#prices-prev').disabled=page===0;
   $('#prices-next').disabled=page===pages-1;
-  $('#prices-freshness').innerHTML=database.priceSnapshots.map(s=>'<strong>'+(s.market==='wb'?'WB':'Ozon')+'</strong>'+renderFreshness(s.updatedAt)).join('');
+  $('#prices-freshness').innerHTML=database.priceSnapshots.map(s=>'<strong>'+(s.market==='wb'?'WB':'Ozon')+'</strong>'+
+   (s.complete===false?'<small>Цены отдельных карточек</small>':renderFreshness(s.updatedAt))).join('');
   bindTablePhotos(root,database);
   loadLocalPhotos();
   mountFreshness(root);
  }
  function openGroups(){const universe=filterPriceArticles(database),grouped=new Map();for(const sku of universe){const p=database.products.find(p=>p.sku===sku),name=p?.productGroup||'__ungrouped__';if(!grouped.has(name))grouped.set(name,[]);grouped.get(name).push(sku);}const names=[...grouped.keys()].sort((a,b)=>a.localeCompare(b,'ru',{numeric:true})),chosen=new Set(selectedGroups===null?names:selectedGroups),dialog=doc.createElement('dialog');groupDialog=dialog;dialog.className='price-groups-dialog';dialog.setAttribute('aria-labelledby','price-groups-title');dialog.innerHTML='<header><div><small>ФИЛЬТР ТОВАРОВ</small><h2 id="price-groups-title">Выберите группы</h2></div><button type="button" data-price-groups-close aria-label="Закрыть выбор групп">×</button></header><input type="search" data-price-groups-search placeholder="Название группы или артикул" aria-label="Поиск групп"><div class="price-group-tools"><strong data-price-groups-count></strong><span><button type="button" data-price-groups-all>Выбрать все</button><button type="button" data-price-groups-none>Снять все</button></span></div><div class="price-group-options"></div><footer><button type="button" data-price-groups-apply>Показать товары</button><button type="button" data-price-groups-close>Отмена</button></footer>';
  const drawGroups=()=>{const query=dialog.querySelector('[data-price-groups-search]').value.trim().toLocaleLowerCase('ru');dialog.querySelector('[data-price-groups-count]').textContent='Выбрано '+chosen.size+' из '+names.length;dialog.querySelector('.price-group-options').innerHTML=names.filter(name=>[name,...grouped.get(name)].join(' ').toLocaleLowerCase('ru').includes(query)).map(name=>`<label class="price-group-option"><input type="checkbox" data-price-group="${esc(name)}" ${chosen.has(name)?'checked':''}><span><strong>${esc(name==='__ungrouped__'?'Без группы':name)}</strong><small>Артикулов: ${grouped.get(name).length}</small></span></label>`).join('')||'<p>Группы не найдены</p>';};doc.body.append(dialog);drawGroups();dialog.querySelector('[data-price-groups-search]').oninput=drawGroups;dialog.querySelector('.price-group-options').onchange=event=>{const input=event.target;if(!input.matches('[data-price-group]'))return;if(input.checked)chosen.add(input.dataset.priceGroup);else chosen.delete(input.dataset.priceGroup);dialog.querySelector('[data-price-groups-count]').textContent='Выбрано '+chosen.size+' из '+names.length;};dialog.querySelector('[data-price-groups-all]').onclick=()=>{names.forEach(name=>chosen.add(name));drawGroups();};dialog.querySelector('[data-price-groups-none]').onclick=()=>{chosen.clear();drawGroups();};dialog.querySelector('[data-price-groups-apply]').onclick=()=>{selectedGroups=chosen.size===names.length?null:new Set(chosen);page=0;draw();dialog.close();};dialog.querySelectorAll('[data-price-groups-close]').forEach(button=>button.onclick=()=>dialog.close());dialog.addEventListener('close',()=>{groupDialog=null;dialog.remove();$('#prices-groups')?.focus({preventScroll:true});},{once:true});dialog.showModal();}
- const readValues=(cell,row)=>{
-  const values=Object.fromEntries([...cell.querySelectorAll('[data-price-field]')].map(el=>[el.dataset.priceField,number(el.value)]));
-  if(row.market==='wb')values.base=wbBaseFromFinal(values.price,values.discount);
-  return values;
- };
+ const readValues=(cell,row)=>readPriceFields(cell,row.market);
  function updateDraft(cell,row){
   const values=readValues(cell,row);
   edits.set(key(row),values);
@@ -243,15 +375,7 @@ export function mountMarketplacePrices({root,database,save,getCredentials,getCos
  }
  function applyPreset(cell,row,amount,destination){
   const field=cell.querySelector(`[data-price-field="${destination}"]`);
-  if(row.market==='wb'){
-   const discount=number(cell.querySelector('[data-price-field="discount"]').value);
-   const nearest=wbBaseFromFinal(amount,discount);
-   if(nearest!==null){
-    const total=calculatedWBPrice(nearest,discount);
-    // Keep the seller discount and make sure rounding never takes the price below the target.
-    amount=total>=amount?total:calculatedWBPrice(nearest+1,discount);
-   }
-  }
+  if(row.market==='wb')amount=wbPricePreset(amount,number(cell.querySelector('[data-price-field="discount"]').value));
   field.value=String(amount);
   const values=updateDraft(cell,row);
   const status=cell.querySelector('[data-price-preset-status]');
@@ -303,15 +427,14 @@ export function mountMarketplacePrices({root,database,save,getCredentials,getCos
     status.textContent='Цена отправлена. Проверяю применение…';
    }
    const submission=row.submission;
-   const matchesSubmission=price=>submission&&['base','price','discount','minimum'].every(field=>price[field]===submission.expected[field]);
    let latest=await freshPrice(row,priceRequest);
-   if(sent&&!matchesSubmission(latest)){
+   if(sent&&!matchesSubmission(latest,submission)){
     status.textContent='Цена отправлена. Проверю повторно через секунду…';
     await new Promise(resolve=>setTimeout(resolve,1000));
     if(!isAlive())return;
     latest=await freshPrice(row,priceRequest);
    }
-   const applied=matchesSubmission(latest);
+   const applied=matchesSubmission(latest,submission);
    if(applied)submission.status='confirmed';
    received=!sent||applied||!samePrice(row,latest);
    Object.assign(row,latest);
