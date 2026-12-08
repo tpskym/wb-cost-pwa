@@ -9,7 +9,7 @@ const posting=(number,order,cluster,quantity,offer='stand-white')=>({
  posting_number:number,order_number:order,in_process_at:'2026-11-05T08:00:00Z',
  financial_data:{cluster_to:cluster},products:[{offer_id:offer,quantity}]
 });
-const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+const stock=(clusterId,clusterName,sku,available,name=sku)=>({clusterId,clusterName,sku,name,available});
 
 test('cluster orders read all requested Ozon pages and count split orders once per destination',async()=>{
  const root=posting('10-1-1','10-1','Москва, МО и Дальние регионы',2);
@@ -27,48 +27,86 @@ test('cluster orders read all requested Ozon pages and count split orders once p
  assert.ok(calls.every(call=>call.body.with.financial_data===true));
  assert.equal(calls[0].body.filter.since,'2026-10-31T21:00:00.000Z');
  assert.throws(()=>clusterOrdersPeriod('2026-11-31',today,today),/корректный период/);
- assert.deepEqual(summarizeOzonClusters(rows,{sku:'stand-white'}),{
-  orders:2,units:7,rows:[
-   {cluster:'Казань',orders:1,units:3},
-   {cluster:'Москва, МО и Дальние регионы',orders:1,units:3},
-   {cluster:null,orders:1,units:1}
-  ]
- });
- assert.deepEqual(summarizeOzonClusters(rows,{sku:'stand-white',scheme:'fbo'}),{orders:1,units:3,rows:[{cluster:'Казань',orders:1,units:3}]});
+ const stockRows=[
+  stock('1','Москва,  МО и дальние регионы','stand-white',5),
+  stock('1','Москва,  МО и дальние регионы','stand-white',2),
+  stock('1','Москва,  МО и дальние регионы','stand-white',null),
+  stock('1','Москва,  МО и дальние регионы','stand-green',3),
+  stock('2','Казань','stand-white',0)
+ ];
+ const report=summarizeOzonClusters(rows,stockRows,{sku:'stand-white'});
+ assert.equal(report.orders,2);
+ assert.equal(report.available,7);
+ assert.equal(report.partial,true);
+ assert.deepEqual(report.sections.map(section=>[section.name,section.orders,section.available,section.partial,section.products[0].orders]),[
+  ['Казань',1,0,false,1],
+  ['Москва,  МО и дальние регионы',1,7,true,1],
+  ['Кластер доставки не указан',1,null,false,1]
+ ]);
+ const fbo=summarizeOzonClusters(rows,stockRows,{sku:'stand-white',scheme:'fbo'});
+ assert.equal(fbo.orders,1);
+ assert.equal(fbo.sections.find(section=>section.available===7).orders,0);
+ const moscow=summarizeOzonClusters(rows,stockRows).sections.find(section=>section.available===10);
+ assert.deepEqual(moscow.products.map(product=>[product.sku,product.orders,product.available]),[
+  ['stand-green',0,3],['stand-white',1,7]
+ ]);
 });
 
-test('cluster report filters loaded data by seller article and scheme and keeps the result after a failed refresh',async()=>{
+test('cluster report keeps stock across dates, updates it separately and retains each source after a failed refresh',async()=>{
  const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
  const state={};
- let client='123',calls=0,failed=false;
+ let client='123',calls=0,stockCalls=0,orderFailed=false,stockFailed=false,stockQuantity=5;
  const options={
   root,state,getCredentials:()=>({ozonClient:client,ozonKey:'demo-key'}),getProducts:()=>[{sku:'stand-white'}],
   now:()=>new Date('2026-11-16T12:00:00Z'),
   request:async operation=>{
    calls++;
-   if(failed)throw Error('Ozon временно недоступен.');
+   if(orderFailed)throw Error('Ozon временно недоступен.');
    return {postings:[operation==='ozonFbs'?posting('1-1-1','1-1','Тверь',1):
     posting('2-1-1','2-1','<Казань>',3,'stand-black')],has_next:false};
-  }
+  },
+  loadStocks:async()=>{
+   stockCalls++;
+   if(stockFailed)throw Error('Остатки временно недоступны.');
+   return [stock('1','<Казань>','stand-black',stockQuantity,'Подставка'),stock('2','Самара','stand-green',4)];
+  },
  };
  const dispose=mountOzonClusterOrders(options);
- const fields=root.querySelector('form').elements;
- root.querySelector('#ozon-clusters-refresh').click();
- await tick();
+ const form=root.querySelector('form'),fields=form.elements;
+ const loadOrders=()=>form.onsubmit(new dom.window.Event('submit',{cancelable:true}));
+ const loadStocks=()=>root.querySelector('[data-clusters-stocks]').onclick();
+ const totals=()=>[...root.querySelectorAll('tfoot td')].map(cell=>cell.textContent);
+ await loadOrders();
  const table=root.querySelector('table');
  assert.equal(calls,2);
- assert.deepEqual([...table.querySelectorAll('tfoot td')].map(cell=>cell.textContent),['2','4']);
+ assert.equal(stockCalls,1);
+ assert.deepEqual(totals(),['2','9']);
  assert.equal(table.querySelector('tbody tr th').textContent,'<Казань>');
+ assert.match(table.querySelector('tbody').textContent,/Подставка/);
+ assert.match(table.textContent,/Самара/);
  assert.doesNotMatch(table.innerHTML,/<Казань>/);
 
  fields.scheme.value='fbo';fields.scheme.dispatchEvent(new dom.window.Event('change'));
  fields.sku.value='stand-black';fields.sku.dispatchEvent(new dom.window.Event('input'));
- assert.deepEqual([...root.querySelectorAll('tfoot td')].map(cell=>cell.textContent),['1','3']);
+ assert.deepEqual(totals(),['1','5']);
  assert.equal(calls,2);
- failed=true;
- root.querySelector('#ozon-clusters-refresh').click();
- await tick();
- assert.match(root.querySelector('[role="status"]').textContent,/временно недоступен/);
+ fields.from.value='2026-11-06';fields.from.dispatchEvent(new dom.window.Event('change'));
+ assert.deepEqual(totals(),['—','5']);
+ await loadOrders();
+ assert.deepEqual(totals(),['0','5']);
+ assert.equal(stockCalls,1);
+ stockQuantity=7;
+ await loadStocks();
+ assert.equal(calls,3);
+ assert.deepEqual(totals(),['0','7']);
+ stockFailed=true;
+ await loadStocks();
+ assert.match(root.querySelector('[data-clusters-stocks-status]').textContent,/временно недоступны/);
+ assert.deepEqual(totals(),['0','7']);
+ orderFailed=true;
+ await loadOrders();
+ assert.match(root.querySelector('[data-clusters-orders-status]').textContent,/временно недоступен/);
+ assert.deepEqual(totals(),['0','7']);
  assert.match(root.querySelector('tbody').textContent,/<Казань>/);
  dispose();
  client='456';

@@ -1,11 +1,44 @@
 import {dayKey,validDay} from './ozon-analytics.js?v=0.2.392';
 import {orderRequest,readOzonPostingPages} from './marketplace-orders.js?v=0.2.429';
+import {redact} from './marketplace-api.js?v=0.2.392';
+import {bindTablePhotos,tableProductPhoto} from './marketplace-metrics.js?v=0.2.392';
 
 const sourcesByScheme={all:['ozon-fbs','ozon-fbo'],fbs:['ozon-fbs'],fbo:['ozon-fbo']};
 const text=value=>typeof value==='string'?value.trim():'';
 const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const integers=new Intl.NumberFormat('ru-RU');
 const dateLabel=date=>date.split('-').reverse().join('.');
+const compareText=(a,b)=>a.localeCompare(b,'ru',{numeric:true});
+export const clusterNameKey=name=>name.trim().toLocaleLowerCase('ru').replace(/ё/g,'е').replace(/\s+/g,' ').replace(/ *, */g,',');
+
+export function groupOzonClusterStocks(rows){
+ const clusters=new Map();
+ for(const row of rows){
+  const id=text(row.clusterId),name=text(row.clusterName);
+  const key=id?'id:'+id:name?'name:'+clusterNameKey(name):'';
+  if(!clusters.has(key))clusters.set(key,{key,name,fallback:id?'Кластер № '+id:'Кластер не указан',rows:[]});
+  const cluster=clusters.get(key);
+  if(!cluster.name&&name)cluster.name=name;
+  cluster.rows.push(row);
+ }
+ return clusters;
+}
+
+export function namedOzonStockClusters(clusters){
+ const byName=new Map();
+ for(const cluster of clusters){
+  if(!cluster.name)continue;
+  const key=clusterNameKey(cluster.name);
+  byName.set(key,byName.has(key)?null:cluster);
+ }
+ return byName;
+}
+
+export function clusterAvailableStock(rows){
+ const known=rows.filter(row=>Number.isFinite(row.available)&&row.available>=0);
+ return {available:known.length?known.reduce((sum,row)=>sum+row.available,0):null,
+  partial:known.length>0&&known.length<rows.length};
+}
 
 export function clusterOrdersPeriod(from,to,today){
  if(!validDay(from)||!validDay(to)||from>to||to>today)throw Error('Укажите корректный период до сегодняшнего дня включительно.');
@@ -48,118 +81,182 @@ export function requestOzonClusterOrders(period,scheme,credentials,{request=orde
  return loadOzonClusterOrders(period,scheme,call,{signal,onProgress});
 }
 
-export function summarizeOzonClusters(postings,{sku='',scheme='all'}={}){
- const clusters=new Map(),uniqueOrders=new Set();
- let units=0;
- for(const posting of postings){
+export function summarizeOzonClusters(postings,stockRows,{sku='',scheme='all',productsBySku=new Map()}={}){
+ const clusters=groupOzonClusterStocks(stockRows??[]);
+ const stockByName=namedOzonStockClusters(clusters.values()),uniqueOrders=new Set();
+ const makeProduct=(cluster,sku,name)=>{
+  const key=sku?'sku:'+sku:'name:'+name;
+  if(!cluster.products.has(key))cluster.products.set(key,{
+   sku,name:productsBySku.get(sku)?.name||name||sku||'Артикул не указан',orders:new Set(),stocks:[]
+  });
+  return cluster.products.get(key);
+ };
+ for(const cluster of clusters.values()){
+  cluster.products=new Map();
+  cluster.orders=new Set();
+  for(const row of cluster.rows){
+   if(!sku||row.sku===sku)makeProduct(cluster,row.sku,text(row.name)).stocks.push(row);
+  }
+ }
+ for(const posting of postings??[]){
   if(!sourcesByScheme[scheme]?.includes(posting.source))continue;
   const products=sku?posting.products.filter(product=>product.sku===sku):posting.products;
   if(!products.length)continue;
-  const quantity=products.reduce((sum,product)=>sum+product.quantity,0);
-  if(!clusters.has(posting.cluster))clusters.set(posting.cluster,{orders:new Set(),units:0});
-  const group=clusters.get(posting.cluster);
-  group.orders.add(posting.orderNumber);
-  group.units+=quantity;
+  const nameKey=clusterNameKey(posting.cluster||''),stockCluster=stockByName.get(nameKey),key='orders:'+nameKey;
+  if(!stockCluster&&!clusters.has(key))clusters.set(key,{name:posting.cluster||'',fallback:'Кластер доставки не указан',
+   rows:[],orders:new Set(),products:new Map(),ambiguous:stockCluster===null});
+  const cluster=stockCluster||clusters.get(key);
+  cluster.orders.add(posting.orderNumber);
+  for(const {sku,name} of products)makeProduct(cluster,sku,name).orders.add(posting.orderNumber);
   uniqueOrders.add(posting.orderNumber);
-  units+=quantity;
  }
- const rows=[...clusters].map(([cluster,group])=>({cluster,orders:group.orders.size,units:group.units}));
- rows.sort((a,b)=>Number(a.cluster===null)-Number(b.cluster===null)||b.orders-a.orders||
-  (a.cluster??'').localeCompare(b.cluster??'','ru'));
- return {rows,orders:uniqueOrders.size,units};
+ const sections=[...clusters.values()].filter(cluster=>cluster.products.size).map(cluster=>{
+  const ordersKnown=postings!=null&&(!cluster.rows.length||(cluster.name&&stockByName.get(clusterNameKey(cluster.name))!==null));
+  return {
+   name:cluster.name?(cluster.ambiguous?cluster.name+' · заказы':cluster.name):cluster.fallback,
+   unnamed:!cluster.name,orders:ordersKnown?cluster.orders.size:null,
+   ...clusterAvailableStock(cluster.rows.filter(row=>!sku||row.sku===sku)),
+   products:[...cluster.products.values()].sort((a,b)=>compareText(a.name,b.name)||compareText(a.sku,b.sku))
+    .map(product=>({sku:product.sku,name:product.name,orders:ordersKnown?product.orders.size:null,...clusterAvailableStock(product.stocks)}))
+  };
+ });
+ sections.sort((a,b)=>Number(a.unnamed)-Number(b.unnamed)||(b.orders??0)-(a.orders??0)||compareText(a.name,b.name));
+ return {sections,orders:postings==null?null:uniqueOrders.size,
+  ...clusterAvailableStock(stockRows?.filter(row=>!sku||row.sku===sku)??[])};
 }
 
-function renderResults({rows,orders,units},filters){
- if(!rows.length)return '<p class="analytics-empty">Заказов за выбранный период и по этому фильтру нет.</p>';
- const format=value=>integers.format(value);
- return `<p class="analytics-coverage">${dateLabel(filters.from)} — ${dateLabel(filters.to)} · ${filters.scheme==='all'?'FBS и FBO':filters.scheme.toUpperCase()} · ${filters.sku?escape(filters.sku):'все артикулы'}</p>
-  <div class="analytics-cluster-results" role="region" aria-label="Заказы по кластерам доставки" tabindex="0">
+function renderResults({sections,orders,available,partial},productsBySku){
+ if(!sections.length)return '';
+ const number=value=>value===null?'—':integers.format(value);
+ const counts=(orders,available,partial)=>`<td>${number(orders)}</td><td>${number(available)}${partial?' + ?':''}</td>`;
+ return `<div class="analytics-cluster-results" role="region" aria-label="Заказы и остатки по кластерам Ozon" tabindex="0">
    <table class="analytics-cluster-table">
-    <thead><tr><th scope="col">Кластер доставки</th><th scope="col">Заказы</th><th scope="col">Штук</th></tr></thead>
-    <tbody>${rows.map(row=>`<tr ${row.cluster===null?'class="analytics-cluster-unknown"':''}><th scope="row">${escape(row.cluster??'Кластер не указан')}</th><td>${format(row.orders)}</td><td>${format(row.units)}</td></tr>`).join('')}</tbody>
-    <tfoot><tr><th scope="row">Всего</th><td>${format(orders)}</td><td>${format(units)}</td></tr></tfoot>
+    <thead><tr><th scope="col">Кластер / товар</th><th scope="col">Заказы за период</th><th scope="col">Остаток FBO, шт.</th></tr></thead>
+    ${sections.map(section=>`<tbody>
+     <tr class="analytics-cluster-group${section.unnamed?' analytics-cluster-unknown':''}"><th scope="rowgroup">${escape(section.name)}</th>${counts(section.orders,section.available,section.partial)}</tr>
+     ${section.products.map(product=>`<tr><th scope="row"><div class="table-product-with-photo">
+      ${tableProductPhoto(product,productsBySku.get(product.sku),'ozon')}
+      <span class="table-product-copy"><strong>${escape(product.name)}</strong>${product.sku&&product.name!==product.sku?`<small>${escape(product.sku)}</small>`:''}</span>
+     </div></th>${counts(product.orders,product.available,product.partial)}</tr>`).join('')}
+    </tbody>`).join('')}
+    <tfoot><tr><th scope="row">Всего</th>${counts(orders,available,partial)}</tr></tfoot>
    </table>
-  </div>
-  <p class="analytics-coverage">Учитываются все статусы. Заказы считаются по уникальным номерам в каждом кластере и в общем итоге.</p>`;
+  </div>`;
 }
 
-export function mountOzonClusterOrders({root,state={},getCredentials,getProducts=()=>[],onOpenApi,request=orderRequest,now=()=>new Date()}){
+export function mountOzonClusterOrders({root,state={},database,getCredentials,getProducts=()=>[],onOpenApi,
+ request=orderRequest,loadStocks,now=()=>new Date()}){
  const today=dayKey(now());
  const filters=state.filters??={from:today.slice(0,8)+'01',to:today,sku:'',scheme:'all'};
  let controller=null,disposed=false;
  root.innerHTML=`<section class="panel ozon-analytics">
-  <div class="analytics-heading"><h1>Заказы по кластерам Ozon</h1><button type="button" data-clusters-api>Настроить доступ Ozon</button></div>
+  <div class="analytics-heading"><h1>Заказы и остатки по кластерам Ozon</h1><button type="button" data-clusters-api>Настроить доступ Ozon</button></div>
   <form class="analytics-controls analytics-cluster-controls">
    <label>С даты<input type="date" name="from" value="${escape(filters.from)}" max="${today}" required></label>
    <label>По дату<input type="date" name="to" value="${escape(filters.to)}" max="${today}" required></label>
-   <label>Схема<select name="scheme" class="ui-select"><option value="all">FBS и FBO</option><option value="fbs">Только FBS</option><option value="fbo">Только FBO</option></select></label>
+   <label>Схема заказов<select name="scheme" class="ui-select"><option value="all">FBS и FBO</option><option value="fbs">Только FBS</option><option value="fbo">Только FBO</option></select></label>
    <label>Артикул продавца<input name="sku" type="search" value="${escape(filters.sku)}" list="ozon-cluster-skus" placeholder="Все артикулы" autocomplete="off"></label>
    <datalist id="ozon-cluster-skus"></datalist>
-   <div class="analytics-cluster-actions"><button type="submit" class="primary" id="ozon-clusters-refresh">Загрузить из Ozon</button><button type="button" data-clusters-stop hidden>Стоп</button></div>
+   <div class="analytics-cluster-actions">
+    <button type="submit" class="primary" id="ozon-clusters-refresh">Загрузить заказы</button>
+    <button type="button" data-clusters-stocks>Обновить остатки FBO</button>
+    <button type="button" data-clusters-stop hidden>Стоп</button>
+   </div>
   </form>
-  <p class="analytics-status" role="status"></p>
+  <p class="analytics-status" role="status" data-clusters-orders-status></p>
+  <p class="analytics-status" role="status" data-clusters-stocks-status></p>
   <div data-cluster-results></div>
  </section>`;
- const form=root.querySelector('form'),status=root.querySelector('[role="status"]'),result=root.querySelector('[data-cluster-results]');
- const stop=root.querySelector('[data-clusters-stop]');
+ const form=root.querySelector('form'),result=root.querySelector('[data-cluster-results]');
+ const orderStatus=root.querySelector('[data-clusters-orders-status]'),stockStatus=root.querySelector('[data-clusters-stocks-status]');
+ const stop=root.querySelector('[data-clusters-stop]'),refreshStocks=root.querySelector('[data-clusters-stocks]');
  const {from,to,sku,scheme}=form.elements;
  scheme.value=filters.scheme;
 
  const clientId=()=>String(getCredentials().ozonClient||'').trim();
+ const snapshot=()=>state.stocks?.clientId===clientId()?state.stocks:null;
  const remember=()=>Object.assign(filters,{from:from.value,to:to.value,sku:sku.value.trim(),scheme:scheme.value});
  function updateArticles(){
   const articles=new Set(getProducts().map(product=>text(product.sku)).filter(Boolean));
   if(state.report?.clientId===clientId()){
    for(const posting of state.report.postings)for(const product of posting.products)if(product.sku)articles.add(product.sku);
   }
-  root.querySelector('datalist').innerHTML=[...articles].sort((a,b)=>a.localeCompare(b,'ru',{numeric:true}))
+  for(const row of snapshot()?.rows??[])if(row.sku)articles.add(row.sku);
+  root.querySelector('datalist').innerHTML=[...articles].sort(compareText)
    .map(article=>`<option value="${escape(article)}"></option>`).join('');
  }
  function draw(){
   const report=state.report;
   const available=report?.clientId===clientId()&&report.from===filters.from&&report.to===filters.to&&
    (report.scheme==='all'||report.scheme===filters.scheme);
-  result.innerHTML=available?renderResults(summarizeOzonClusters(report.postings,filters),filters):
-   '<p class="analytics-empty">Выберите период и нажмите «Загрузить из Ozon». Артикул можно указать до или после загрузки.</p>';
+  const stocks=snapshot(),productsBySku=new Map(getProducts().map(product=>[text(product.sku),product]));
+  const data=summarizeOzonClusters(available?report.postings:null,stocks?.rows,{...filters,productsBySku});
+  const period=validDay(filters.from)&&validDay(filters.to)?`${dateLabel(filters.from)} — ${dateLabel(filters.to)}`:'';
+  const stockTime=stocks?.updatedAt.toLocaleString('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'});
+  const details=[
+   available?`Заказы за ${period}`:'Заказы за выбранный период не загружены',
+   stockTime?`Остатки FBO на ${stockTime} МСК`:'Остатки FBO ещё не загружены'
+  ];
+  result.innerHTML=`<p class="analytics-coverage">${details.join(' · ')}</p>`+
+   (data.sections.length?renderResults(data,productsBySku):
+    `<p class="analytics-empty">${available||stocks?'По выбранным условиям строк нет.':'Выберите период и загрузите заказы.'}</p>`)+
+   '<p class="analytics-coverage">Заказы считаются по уникальным номерам, включая отмены. Остаток FBO — товары, доступные к продаже на складах кластера. «—» означает, что данных нет, «+ ?» — что остаток известен частично.</p>';
+  bindTablePhotos(result,database);
  }
  function change(){
   remember();
-  status.textContent='';
+  orderStatus.textContent='';
   draw();
  }
  from.onchange=to.onchange=scheme.onchange=sku.oninput=change;
  root.querySelector('[data-clusters-api]').onclick=onOpenApi;
  stop.onclick=()=>controller?.abort();
 
- form.onsubmit=async event=>{
-  event.preventDefault();
+ async function refresh(withOrders){
   if(controller)return;
   remember();
-  let period;
-  try{period=clusterOrdersPeriod(filters.from,filters.to,dayKey(now()));}
-  catch(error){status.textContent=error.message;return;}
   const credentials={...getCredentials()},account=clientId(),selection={...filters};
-  if(!account||!credentials.ozonKey){status.textContent='Добавьте Client-Id и API-ключ Ozon в разделе «API и доступы».';return;}
+  const status=withOrders?orderStatus:stockStatus;
+  let period;
+  try{
+   if(withOrders)period=clusterOrdersPeriod(filters.from,filters.to,dayKey(now()));
+   if(!account||!credentials.ozonKey)throw Error('Добавьте Client-Id и API-ключ Ozon в разделе «API и доступы».');
+  }catch(error){status.textContent=error.message;return;}
   controller=new AbortController();
-  const {signal}=controller,controls=[from,to,sku,scheme,form.querySelector('[type="submit"]')];
+  const {signal}=controller,controls=[from,to,sku,scheme,form.querySelector('[type="submit"]'),refreshStocks];
   controls.forEach(control=>control.disabled=true);
   stop.hidden=false;
-  status.textContent='Получаем заказы Ozon…';
+  const load=async (target,label,read,store)=>{
+   const onProgress=message=>{if(!disposed&&!signal.aborted)target.textContent=message;};
+   onProgress(`Загружаем ${label}…`);
+   try{
+    const data=await read(onProgress);
+    signal.throwIfAborted();
+    if(clientId()!==account)throw Error('Кабинет Ozon изменился. Повторите загрузку.');
+    store(data);
+    updateArticles();
+    draw();
+    target.textContent=`Загружены ${label}.`;
+   }catch(error){
+    if(!disposed)target.textContent=signal.aborted?'Загрузка остановлена.':redact(`${label}: ${error.message}`,credentials);
+   }
+  };
   try{
-   const postings=await requestOzonClusterOrders(period,selection.scheme,credentials,{request,signal,onProgress:message=>status.textContent=message});
-   signal.throwIfAborted();
-   if(clientId()!==account)throw Error('Кабинет Ozon изменился. Загрузите отчёт ещё раз.');
-   state.report={clientId:account,from:selection.from,to:selection.to,scheme:selection.scheme,postings};
-   updateArticles();
-   draw();
-   status.textContent='Данные Ozon обновлены.';
-  }catch(error){
-   if(!disposed)status.textContent=signal.aborted?'Загрузка остановлена.':error.message;
+   const operations=[];
+   if(withOrders)operations.push(load(orderStatus,'заказы Ozon',
+    onProgress=>requestOzonClusterOrders(period,selection.scheme,credentials,{request,signal,onProgress}),
+    postings=>{state.report={clientId:account,from:selection.from,to:selection.to,scheme:selection.scheme,postings};}));
+   if(!withOrders||!snapshot())operations.push(load(stockStatus,'остатки Ozon FBO',
+    onProgress=>loadStocks(credentials,{signal,onProgress}),
+    rows=>{state.stocks={clientId:account,updatedAt:now(),rows};}));
+   await Promise.all(operations);
   }finally{
    controller=null;
    if(!disposed){controls.forEach(control=>control.disabled=false);stop.hidden=true;}
   }
- };
+ }
+ form.onsubmit=event=>{event.preventDefault();return refresh(true);};
+ refreshStocks.onclick=()=>refresh(false);
  updateArticles();
  draw();
  return ()=>{disposed=true;controller?.abort();};

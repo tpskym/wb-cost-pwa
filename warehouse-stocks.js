@@ -7,7 +7,8 @@ import {tableProductPhoto,bindTablePhotos,enrichRowPhotos} from './marketplace-m
 import {blankProduct} from './calc.js?v=0.2.430';
 import {marketRequest,readAllWBCards,listBody,redact} from './marketplace-api.js?v=0.2.392';
 import {dayKey} from './ozon-analytics.js?v=0.2.392';
-import {clusterOrdersPeriod,requestOzonClusterOrders} from './ozon-cluster-orders.js?v=0.2.461';
+import {clusterOrdersPeriod,requestOzonClusterOrders,clusterNameKey,groupOzonClusterStocks,namedOzonStockClusters,
+ clusterAvailableStock} from './ozon-cluster-orders.js?v=0.2.474';
 const schemes={'wb-fbs':'WB · FBS','wb-fbw':'WB · FBW','ozon-fbs':'Ozon · FBS','ozon-fbo':'Ozon · FBO'},num=v=>v!==null&&v!==undefined&&Number.isFinite(Number(v))?Number(v):null;
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const rowLabel=n=>n%100>=11&&n%100<=14?'строк':n%10===1?'строка':n%10>=2&&n%10<=4?'строки':'строк';
@@ -18,7 +19,6 @@ export async function loadWarehouseStocks(source,request,{wait=ms=>new Promise(r
 
  else if(source==='ozon-fbs'||source==='ozon-fbo'){const products=await ozonProducts(request);for(let i=0;i<products.length;i+=100){const batch=products.slice(i,i+100);if(source==='ozon-fbs'){let cursor='';const seen=new Set();for(;;){const r=await request('warehouseFbs',{offer_id:batch.map(p=>p.offer_id),limit:1000,cursor});if(!Array.isArray(r.products))throw Error('Остатки складов Ozon FBS не получены');for(const s of r.products)rows.push({sku:s.offer_id||'',name:s.offer_id||'',barcode:'',warehouse:s.warehouse_name||String(s.warehouse_id),warehouseId:Number(s.warehouse_id),catalogActive:true,available:num(s.free_stock),reserved:num(s.reserved),toCustomer:null,fromCustomer:null});if(!r.has_next)break;if(!r.cursor||seen.has(r.cursor))throw Error('Ozon повторил страницу остатков');seen.add(r.cursor);cursor=r.cursor;}for(const product of batch)if(!rows.some(r=>r.sku===product.offer_id))rows.push({sku:product.offer_id,name:product.offer_id,barcode:'',warehouse:'Остаток не задан',catalogActive:true,available:null,reserved:null,toCustomer:null,fromCustomer:null});}else{const info=await request('info',{offer_id:batch.map(p=>p.offer_id),product_id:[],sku:[]}),items=info.items||info.result?.items;if(!Array.isArray(items)||batch.some(p=>!items.some(s=>s.offer_id===p.offer_id)))throw Error('Не удалось получить SKU всех товаров Ozon');const skus=[...new Set(items.map(p=>String(p.sku||'')).filter(s=>/^\d+$/.test(s)&&Number(s)>0))];if(!skus.length)continue;const r=await request('warehouseFbo',{skus});if(!Array.isArray(r.items))throw Error('Аналитика остатков Ozon FBO не получена');for(const s of r.items)rows.push({sku:s.offer_id||'',name:s.name||s.offer_id||'',barcode:'',warehouse:s.warehouse_name||String(s.warehouse_id),clusterId:String(s.cluster_id||'').trim().replace(/^0$/,''),clusterName:String(s.cluster_name||'').trim(),available:num(s.available_stock_count),reserved:null,toCustomer:num(s.outbound_pending_delivery),fromCustomer:num(s.return_from_customer_stock_count)});}}}else throw Error('Неизвестная схема остатков');return rows;}
 const stockOrder=(a,b)=>a.localeCompare(b,'ru',{numeric:true});
-const clusterNameKey=name=>name.trim().toLocaleLowerCase('ru').replace(/ё/g,'е').replace(/\s+/g,' ').replace(/ *, */g,',');
 const clusterOrderState=new WeakMap();
 
 function orderedClusterProducts(postings){
@@ -37,7 +37,7 @@ function orderedClusterProducts(postings){
 }
 
 function stockByCluster(rows,products,query,presence,ordered){
- const clusters=new Map();
+ const clusters=groupOzonClusterStocks(rows);
  const addProduct=(cluster,sku,apiName)=>{
   const name=products.get(sku)?.name||apiName||sku||'Артикул не указан';
   if(!cluster.products.has(sku))cluster.products.set(sku,{sku,name,matches:false,stocks:[],ordered:0});
@@ -45,22 +45,12 @@ function stockByCluster(rows,products,query,presence,ordered){
   product.matches||=[sku,apiName,name].join(' ').toLocaleLowerCase().includes(query);
   return product;
  };
- for(const row of rows){
-  const id=typeof row.clusterId==='string'?row.clusterId:'';
-  const clusterName=typeof row.clusterName==='string'?row.clusterName:'';
-  const key=id?'id:'+id:clusterName?'name:'+clusterName:'';
-  if(!clusters.has(key))clusters.set(key,{key,name:clusterName||'',fallback:id?'Кластер № '+id:'Кластер не указан',products:new Map()});
-  const cluster=clusters.get(key);
-  if(!cluster.name&&clusterName)cluster.name=clusterName;
-  addProduct(cluster,row.sku,row.name).stocks.push(row);
+ for(const cluster of clusters.values()){
+  cluster.products=new Map();
+  for(const row of cluster.rows)addProduct(cluster,row.sku,row.name).stocks.push(row);
  }
  if(ordered){
-  const byName=new Map();
-  for(const cluster of clusters.values()){
-   if(!cluster.name)continue;
-   const key=clusterNameKey(cluster.name);
-   byName.set(key,byName.has(key)?null:cluster);
-  }
+  const byName=namedOzonStockClusters(clusters.values());
   for(const [nameKey,group] of ordered){
    if(!group.products.size)continue;
    const stockCluster=byName.get(nameKey),key='orders:'+nameKey;
@@ -78,12 +68,11 @@ function stockByCluster(rows,products,query,presence,ordered){
   .flatMap(cluster=>[...cluster.products.values()]
    .filter(product=>product.matches&&presenceMatches(stockPresence(product.stocks),presence))
    .sort((a,b)=>stockOrder(a.name,b.name)||stockOrder(a.sku,b.sku))
-   .map(({sku,name,stocks,ordered:quantity})=>{
-    const known=stocks.filter(row=>Number.isFinite(row.available)&&row.available>=0);
-    return {sku,name,clusterKey:cluster.key,clusterName:cluster.name||cluster.fallback,
+   .map(({sku,name,stocks,ordered:quantity})=>({
+     sku,name,clusterKey:cluster.key,clusterName:cluster.name||cluster.fallback,
      ordered:ordered&&!cluster.unmatchedOrders&&(cluster.name||cluster.ordersOnly)?quantity:null,
-     available:known.length?known.reduce((sum,row)=>sum+row.available,0):null,partial:known.length>0&&known.length<stocks.length};
-   }));
+     ...clusterAvailableStock(stocks)
+   })));
 }
 
 function renderClusterStocks(rows,products){

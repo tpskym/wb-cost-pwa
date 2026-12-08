@@ -1,6 +1,7 @@
 import {marketRequest} from './marketplace-api.js?v=0.2.392';
 import {accrualBreakdownVersion,analyticsGroups,dayKey,dateRange,parseAccrualTypes,fetchAccrualDay,analyticsPeriods,aggregateDays} from './ozon-analytics.js?v=0.2.392';
-import {mountOzonClusterOrders} from './ozon-cluster-orders.js?v=0.2.461';
+import {mountOzonClusterOrders} from './ozon-cluster-orders.js?v=0.2.474';
+import {loadWarehouseStocks} from './warehouse-stocks.js?v=0.2.474';
 import {mountSalesFunnel} from './sales-funnel.js?v=0.2.440';
 import {mountOzonPromotion} from './ozon-promotion-ui.js?v=0.2.447';
 import {loadWbAccrualDays,requestWbFinanceReport,wbAccrualDays,wbAnalyticsGroups,wbSellerId} from './wb-analytics.js?v=0.2.397';
@@ -23,7 +24,17 @@ const standardRows={
  returns:['Возврат выручки','Баллы за скидки','Программы партнёров'],
  commission:['Вознаграждение за продажу','Возврат вознаграждения']
 };
-const reports=[['accruals','Начисления WB и Ozon'],['product-orders','Заказы по товарам'],['clusters','Заказы по кластерам Ozon'],['funnel','Воронка'],['promotion','Поиск и продвижение Ozon']];
+const reports=[['accruals','Начисления WB и Ozon'],['product-orders','Заказы по товарам'],['clusters','Заказы и остатки по кластерам Ozon'],['funnel','Воронка'],['promotion','Поиск и продвижение Ozon']];
+
+function requestClusterStocks(credentials,{signal,onProgress}){
+ const request=(operation,body)=>{
+  signal.throwIfAborted();
+  return marketRequest('ozon',operation,credentials,body,(url,options)=>fetch(url,{
+   ...options,signal:AbortSignal.any([signal,options.signal].filter(Boolean))
+  }));
+ };
+ return loadWarehouseStocks('ozon-fbo',request,{onProgress,wait:ms=>pause(ms,signal)});
+}
 
 export function mountAnalyticsWorkspace({root,state,database,profitForRow,saveOrders,getState,commitDay,getWbState,commitWbDays,getCredentials,getProducts,getSelectedProductId,hydrateProductImages,getPromotion,savePromotion,onOpenApi}){
  root.innerHTML=`
@@ -42,7 +53,7 @@ export function mountAnalyticsWorkspace({root,state,database,profitForRow,saveOr
  const mount={
   accruals:root=>mountAccrualAnalytics({root,getState,commitDay,getWbState,commitWbDays,getCredentials,onOpenApi}),
   'product-orders':root=>mountProductOrdersReport({root,database,state:state.productOrders??={},profitForRow,save:saveOrders,getCredentials}),
-  clusters:root=>mountOzonClusterOrders({root,state:state.clusters,getCredentials,getProducts,onOpenApi}),
+  clusters:root=>mountOzonClusterOrders({root,state:state.clusters??={},database,getCredentials,getProducts,onOpenApi,loadStocks:requestClusterStocks}),
   funnel:root=>mountSalesFunnel({root,state:state.funnel??={},getCredentials,getProducts,getSelectedProductId,hydrateProductImages,onOpenApi}),
   promotion:root=>mountOzonPromotion({root,state:state.promotion??={},getCredentials,getProducts,getSelectedProductId,
    hydrateProductImages,getPromotion,savePromotion,onOpenApi})
