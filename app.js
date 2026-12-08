@@ -24,7 +24,7 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {openCostReport} from './cost-report.js?v=0.2.430';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.392';
-import {mountReleaseHistory} from './release-history.js?v=0.2.472';
+import {mountReleaseHistory} from './release-history.js?v=0.2.473';
 import {mountMarketplacePrices,normalizePrice} from './marketplace-prices.js?v=0.2.417';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
@@ -39,7 +39,7 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.472';
+const APP_VERSION='0.2.473';
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.433';
 import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.433';
@@ -1430,25 +1430,31 @@ function marketplaceProfitAmount(p,r,key,price=p.marketplaces?.[key.startsWith('
  const cost=marketplaceUnitCost(r,key);
  return {amount:payout-tax-cost-(surcharge??0),cost,tax,surcharge,partial:!!r.missing.length||surcharge===null};
 }
-function fbsPriceTargets(p,r,market){
+function fbsPricePlan(p,r,market){
  const key=market==='ozon'?'ozonFbs':'wbFbs';
  const atZero=marketplaceProfitAmount(p,r,key,0);
  if(!atZero)return null;
  const {commission,delivery,acceptance}=marketplacePayoutTerms(p,key);
- const retained=1-(commission+p.tax)/100;
  const fixed=delivery+acceptance+atZero.cost+(atZero.surcharge??0);
  const limit=market==='ozon'?ozonSalePriceLimit:Infinity;
- const threshold=target=>{
+ const threshold=(target,drr=0)=>{
   if(atZero.amount>=target)return 0;
+  const retained=1-(commission+p.tax+drr)/100;
   if(retained<=0)return null;
   // Payout is rounded to cents, so check the whole ruble candidates around the threshold.
   const first=Math.max(1,Math.ceil((target+fixed-0.005)/retained));
   const last=Math.ceil((target+fixed+0.005)/retained);
   if(!Number.isSafeInteger(first)||first>limit)return null;
-  const reaches=price=>marketplaceProfitAmount(p,r,key,price).amount+1e-9>=target;
+  const reaches=price=>marketplaceProfitAmount(p,r,key,price).amount-price*drr/100+1e-9>=target;
   for(let price=first;price<=Math.min(last,limit,first+300);price++)if(reaches(price))return price;
   return Number.isSafeInteger(last)&&last<=limit&&reaches(last)?last:null;
  };
+ return {key,atZero,limit,threshold};
+}
+function fbsPriceTargets(p,r,market){
+ const plan=fbsPricePlan(p,r,market);
+ if(!plan)return null;
+ const {key,atZero,limit,threshold}=plan;
  const workingProfit=atZero.cost*0.4;
  const suggestedProfit=atZero.cost*0.8;
  const roiWithReserveProfit=suggestedProfit+10;
@@ -1535,6 +1541,69 @@ function renderFbsPriceTargets(p,r,market){
  const content=fbsPriceTargetContent(p,r,market);
  for(const host of document.querySelectorAll(`[data-fbs-prices="${market}"]`))host.innerHTML=content;
 }
+const fbsDrrStorage='workshop-fbs-drr-v1';
+const fbsDrr={rate:15,profitPercent:40};
+try{
+ const saved=JSON.parse(localStorage.getItem(fbsDrrStorage));
+ if(Number.isInteger(saved?.rate)&&saved.rate>=10&&saved.rate<=30)fbsDrr.rate=saved.rate;
+ if(Number.isFinite(saved?.profitPercent)&&saved.profitPercent>=0)fbsDrr.profitPercent=saved.profitPercent;
+}catch{}
+
+function renderFbsDrrPrices(p,r){
+ const host=$('[data-fbs-drr-results]');
+ if(!host)return;
+ const {rate,profitPercent}=fbsDrr;
+ if(profitPercent===null){
+  host.innerHTML='<p>Укажите целевую прибыль от себестоимости, от 0%.</p>';
+  return;
+ }
+ host.innerHTML=[['wb','WB FBS'],['ozon','Ozon FBS']].map(([market,title])=>{
+  const plan=fbsPricePlan(p,r,market);
+  let content='<p>Заполните себестоимость, налог, комиссию, эквайринг и расходы FBS.</p>';
+  if(plan){
+   const {key,atZero,limit,threshold}=plan;
+   const target=atZero.cost*profitPercent/100;
+   const minimum=threshold(target,rate);
+   const capped=minimum===null&&Number.isFinite(limit);
+   const price=capped?limit:minimum;
+   const amount=value=>(atZero.partial?'≈ ':'')+rub(value);
+   if(price===null){
+    content='<p>Цель недостижима при этих тарифах и ДРР.</p>';
+   }else{
+    const ads=price*rate/100;
+    const profit=marketplaceProfitAmount(p,r,key,price).amount-ads;
+    content=`<dl>
+     <div><dt>${capped?'Цена при лимите':'Цена продажи от'}</dt><dd data-drr-price>${capped?rub(price):amount(price)}</dd></div>
+     <div><dt>Расход на рекламу</dt><dd data-drr-ads>${rub(ads)}</dd></div>
+     <div><dt>Чистая прибыль</dt><dd data-drr-profit>${amount(profit)}</dd></div>
+     <div><dt>Цель по прибыли</dt><dd data-drr-target>${amount(target)}</dd></div>
+    </dl>${capped?`<p>Цель недостижима при лимите ${rub(limit)}.</p>`:''}`;
+   }
+  }
+  return `<div class="fbs-drr-market" data-drr-market="${market}"><h5>${title}</h5>${content}</div>`;
+ }).join('');
+}
+
+function bindFbsDrrControls(){
+ const slider=$('#fbs-drr-rate'),profit=$('#fbs-drr-profit'),readout=$('#fbs-drr-rate-value');
+ const recalculate=()=>{
+  const p=product();
+  renderFbsDrrPrices(p,calculate(p));
+ };
+ slider.oninput=()=>{
+  fbsDrr.rate=slider.valueAsNumber;
+  readout.textContent=fbsDrr.rate+'%';
+  recalculate();
+ };
+ profit.oninput=()=>{
+  const value=profit.valueAsNumber;
+  fbsDrr.profitPercent=Number.isFinite(value)&&value>=0?value:null;
+  recalculate();
+ };
+ slider.onchange=profit.onchange=()=>{
+  try{localStorage.setItem(fbsDrrStorage,JSON.stringify(fbsDrr));}catch{}
+ };
+}
 function mountFbsPriceReportButton(){
  const button=document.createElement('button');
  button.type='button';
@@ -1601,6 +1670,7 @@ function renderMarketplaceProfit(p,r){
  const summary=$('.image-profit-summary [data-product-profit-summary]');
  if(summary)summary.innerHTML=profitSummary(p,r);
  const rate=p.tax;
+ renderFbsDrrPrices(p,r);
  for(const [,fbs,warehouse] of profitMarkets){
   const market=fbs==='ozonFbs'?'ozon':'wb';
   renderFbsPriceTargets(p,r,market);
@@ -1666,8 +1736,21 @@ function renderResults(){
  $('#results').innerHTML=`
   <div class="big-number"><small>Себестоимость изделия</small><strong>${costLabel(r.cost)}</strong><span>с учётом общего короба</span></div>
   <div class="big-number ozon-fbs-cost"><small>Ozon FBS без общего короба</small><strong>${costLabel(marketplaceUnitCost(r,'ozonFbs'))}</strong></div>
-  <div class="fbs-price-summary"><div class="fbs-price-targets" data-fbs-prices="wb"></div><div class="fbs-price-targets" data-fbs-prices="ozon"></div></div><div class="result-warning ${partial?'':'complete'}">${r.invalid.length?'Исправьте некорректные значения':partial?`Частичный расчёт · не заполнено ${r.missing.length} полей`:'Все статьи себестоимости заполнены'}</div><div class="cost-list">${r.rows.map(([label,value])=>`<div><span>${label}</span><b>${rub(value)}</b></div>`).join('')}</div><details><summary>Незаполненные и ошибочные поля себестоимости</summary><ul>${[...r.invalid,...r.missing].map(k=>`<li>${esc(fields.find(f=>f[0]===k)?.[1]||k)}</li>`).join('')||'<li>Нет</li>'}</ul></details>`;
+  <div class="fbs-price-summary"><div class="fbs-price-targets" data-fbs-prices="wb"></div><div class="fbs-price-targets" data-fbs-prices="ozon"></div></div>
+  <section class="fbs-drr-panel" aria-labelledby="fbs-drr-title">
+   <h4 id="fbs-drr-title">Цена продажи с учётом ДРР</h4>
+   <div class="fbs-drr-controls">
+    <div><div class="fbs-drr-slider-label"><label for="fbs-drr-rate">ДРР от цены продажи</label><output id="fbs-drr-rate-value" for="fbs-drr-rate">${fbsDrr.rate}%</output></div>
+     <input id="fbs-drr-rate" type="range" min="10" max="30" step="1" value="${fbsDrr.rate}">
+     <div class="fbs-drr-range"><span>10%</span><span>30%</span></div>
+    </div>
+    <label for="fbs-drr-profit">Целевая чистая прибыль от себестоимости, % <input id="fbs-drr-profit" type="number" min="0" step="any" data-no-stepper value="${fbsDrr.profitPercent??''}"></label>
+   </div>
+   <div class="fbs-drr-results" data-fbs-drr-results></div>
+  </section>
+  <div class="result-warning ${partial?'':'complete'}">${r.invalid.length?'Исправьте некорректные значения':partial?`Частичный расчёт · не заполнено ${r.missing.length} полей`:'Все статьи себестоимости заполнены'}</div><div class="cost-list">${r.rows.map(([label,value])=>`<div><span>${label}</span><b>${rub(value)}</b></div>`).join('')}</div><details><summary>Незаполненные и ошибочные поля себестоимости</summary><ul>${[...r.invalid,...r.missing].map(k=>`<li>${esc(fields.find(f=>f[0]===k)?.[1]||k)}</li>`).join('')||'<li>Нет</li>'}</ul></details>`;
 
+ bindFbsDrrControls();
  renderMarketplaceProfit(p,r);
  renderFullCalculation(p,r);
 
