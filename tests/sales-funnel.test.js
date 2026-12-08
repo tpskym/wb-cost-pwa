@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {JSDOM} from 'jsdom';
-import {loadOzonFunnel,loadWbFunnel,loadWbFunnelReport,mountSalesFunnel} from '../sales-funnel.js';
+import {loadOzonFunnel,loadWbFunnel,loadWbFunnelReport,loadWbDailyFunnel,mountSalesFunnel} from '../sales-funnel.js';
 import {marketRequest} from '../marketplace-api.js';
 
 const filters={from:'2026-11-01',to:'2026-11-10',sku:'test-sku'};
@@ -14,12 +14,13 @@ const wbEntry=(id,name='Подставка')=>({product:{nmId:id,title:name,vend
  statistic:{selected:wbSelected,past:{period:{start:'2026-10-22',end:'2026-10-31'}},
   comparison:{openCountDynamic:25,cartCountDynamic:-20,conversions:{addToCartPercent:-3}}}});
 const wbReport={data:{currency:'RUB',products:[wbEntry(42)]}};
-const ozonRow=(id,metrics)=>({dimensions:[{id}],metrics});
+const ozonRow=(day,metrics,sku)=>({dimensions:sku?[{id:sku},{id:day}]:[{id:day}],metrics});
 
 test('funnel endpoints use their official read-only routes and seller credentials',async()=>{
  const credentials={wbToken:'test-wb',ozonKey:'test-ozon',ozonClient:'91'};
  for(const [market,operation,expected] of [
   ['wb','salesFunnel','https://seller-analytics-api.wildberries.ru/api/analytics/v3/sales-funnel/products'],
+  ['wb','salesFunnelHistory','https://seller-analytics-api.wildberries.ru/api/analytics/v3/sales-funnel/products/history'],
   ['ozon','salesFunnel','https://api-seller.ozon.ru/v1/analytics/data'],
   ['ozon','sellerInfo','https://api-seller.ozon.ru/v1/seller/info']
  ]){
@@ -106,7 +107,7 @@ test('funnel automatically loads and groups WB listings without a selection and 
   }
  });
  const form=root.querySelector('form');
- const report=root.querySelector('[data-wb-funnel-results]');
+ const report=root.querySelector('[data-funnel-results]');
  assert.equal(root.querySelector('#funnel-product-name').textContent,'Все товары WB');
  await new Promise(setImmediate);
  assert.deepEqual(requests,[{start:filters.from,end:filters.to}]);
@@ -139,105 +140,131 @@ test('funnel automatically loads and groups WB listings without a selection and 
  dom.window.close();
 });
 
-test('Ozon uses every matching SKU once and does not substitute unreported values',async()=>{
+test('WB combines recent history with earlier daily statistics and calculates the period total',async()=>{
+ const requests=[];
+ const report=await loadWbDailyFunnel({from:'2026-11-01',to:'2026-11-03',firstHistoryDay:'2026-11-02'},async(operation,body)=>{
+  requests.push(operation);
+  if(operation==='salesFunnelHistory'){
+   assert.deepEqual(body.nmIds,[42]);
+   assert.deepEqual(body.selectedPeriod,{start:'2026-11-02',end:'2026-11-03'});
+   return [{product:{nmId:42},currency:'RUB',history:[
+    {date:'2026-11-02',openCount:10,cartCount:2,orderCount:1,orderSum:300,buyoutCount:1,buyoutSum:300,addToWishlistCount:1},
+    {date:'2026-11-03',openCount:40,cartCount:4,orderCount:3,orderSum:900,buyoutCount:2,buyoutSum:600,addToWishlistCount:2}
+   ]}];
+  }
+  assert.equal(operation,'salesFunnel');
+  assert.deepEqual(body.selectedPeriod,{start:'2026-11-01',end:'2026-11-01'});
+  const product=wbEntry(42);
+  product.statistic.selected={...wbSelected,period:body.selectedPeriod};
+  return {data:{currency:'RUB',products:[product]}};
+ },{summary:{rows:[{id:'42'}],currency:'RUB'}});
+ assert.deepEqual(requests,['salesFunnelHistory','salesFunnel']);
+ assert.deepEqual(report.days.map(day=>day.totals.ordered),[8,1,3]);
+ assert.equal(report.totals.orderSum,3600);
+ assert.equal(report.totals.wishlist,6);
+ assert.equal(report.totals.cartRate,18);
+ assert.equal(report.totals.cancelled,null);
+});
+
+test('Ozon groups multiple matching SKUs by day without inserting missing values',async()=>{
  const ozon=await loadOzonFunnel(filters,async (operation,body)=>{
   if(operation==='sellerInfo')return {subscription:{type:'PREMIUM_PRO'}};
   if(operation==='info')return {items:[{offer_id:filters.sku,sources:[{sku:111},{sku:222},{sku:222}]}]};
   assert.equal(operation,'salesFunnel');
-  assert.deepEqual(body.dimension,['sku']);
-  assert.deepEqual(body.metrics,['ordered_units','hits_view_search','hits_view_pdp','hits_tocart','delivered_units','returns']);
-  return {result:{data:[ozonRow('111',[7,60,22,6,5,0]),ozonRow('222',[3,40,12,null,2,1]),ozonRow('333',[99,999,999,999,99,99])]}};
+  assert.deepEqual(body.dimension,['sku','day']);
+  assert.deepEqual(body.metrics,['ordered_units','revenue','hits_view_search','hits_view_pdp','hits_tocart','delivered_units','returns','cancellations']);
+  return {result:{data:[
+   ozonRow('2026-11-01',[7,2100,60,22,6,5,0,1],'111'),ozonRow('2026-11-01',[3,900,40,12,null,2,1,0],'222'),
+   ozonRow('2026-11-02',[1,350,10,3,2,1,0,0],'222'),ozonRow('2026-11-01',[99,999,999,999,999,99,99,99],'333')
+  ]}};
  });
  assert.deepEqual(ozon.ids,['111','222']);
- assert.deepEqual(ozon.totals,{ordered:10,impressions:100,opens:34,cart:null,delivered:7,returned:1});
- assert.ok(!('bought' in ozon.totals));
+ assert.equal(ozon.days[0].totals.ordered,10);
+ assert.equal(ozon.days[1].totals.ordered,1);
+ assert.equal(ozon.days[2].totals,null);
+ assert.deepEqual(ozon.totals,{ordered:11,orderSum:3350,impressions:110,opens:37,cart:null,delivered:8,returned:1,cancelled:1});
 });
 
-test('Ozon without a qualifying subscription requests only basic counts',async()=>{
- const basic=await loadOzonFunnel(filters,async (operation,body)=>{
+test('Ozon uses basic daily metrics for the whole assortment without a qualifying subscription',async()=>{
+ const basic=await loadOzonFunnel({...filters,sku:''},async (operation,body)=>{
   if(operation==='sellerInfo')return {subscription:{type:'PREMIUM'}};
-  if(operation==='info')return {items:[{offer_id:filters.sku,sources:[{sku:111}]}]};
   assert.equal(operation,'salesFunnel');
-  assert.deepEqual(body.filters,[{key:'sku',op:'EQ',value:'111'}]);
-  assert.deepEqual(body.metrics,['ordered_units']);
-  return {result:{data:[ozonRow('111',[0])]}};
+  assert.deepEqual(body.filters,[]);
+  assert.deepEqual(body.dimension,['day']);
+  assert.deepEqual(body.metrics,['ordered_units','revenue']);
+  return {result:{data:[ozonRow('2026-11-01',[0,0])]}};
  });
- assert.deepEqual(basic.totals,{ordered:0});
- assert.match(basic.note,/Premium Plus/);
+ assert.deepEqual(basic.totals,{ordered:0,orderSum:0});
+ assert.deepEqual(basic.ids,[]);
 });
 
-test('funnel uses the chosen catalogue product and keeps resolved IDs when analytics fails',async()=>{
+test('funnel switches between product and daily WB data and the separate Ozon tab',async()=>{
  const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
  const dialogPrototype=dom.window.HTMLDialogElement.prototype;
  dialogPrototype.showModal=function(){this.open=true;};
  dialogPrototype.close=function(){this.open=false;this.dispatchEvent(new dom.window.Event('close'));};
  const products=[
   {id:'first',sku:'other-sku',name:'Другой товар',productGroup:'Органайзеры'},
-  {id:'selected',sku:filters.sku,name:'Шаблон',variantNote:'Чёрный',productGroup:'Шаблоны'},
-  {id:'no-sku',sku:' ',name:'Без артикула'}
+  {id:'selected',sku:filters.sku,name:'Шаблон',variantNote:'Чёрный',productGroup:'Шаблоны'}
  ];
- let requestCount=0;
+ const requests=[];
+ const dates={start:'2026-11-09',end:'2026-11-10'};
+ const product=wbEntry(42);
+ product.statistic.selected={...wbSelected,period:dates};
+ const settled=()=>new Promise(setImmediate);
  const dispose=mountSalesFunnel({
   root,getCredentials:()=>({wbToken:'test-wb',ozonClient:'91',ozonKey:'test-ozon'}),onOpenApi:()=>{},
-  state:{filters:{...filters,productId:products[1].id}},getProducts:()=>products,
-  now:()=>new Date('2026-11-20T12:00:00Z'),
-  request:async (market,operation,_credentials,body)=>{
-   requestCount++;
+  state:{filters:{from:dates.start,to:dates.end,productId:'selected'}},getProducts:()=>products,
+  now:()=>new Date('2026-11-10T12:00:00Z'),
+  request:async(market,operation,_credentials,body)=>{
+   requests.push([market,operation]);
    if(operation==='list'){
-    assert.equal(body.settings.filter.textSearch,filters.sku);
     return {cards:[{vendorCode:filters.sku,nmID:42}]};
    }
-   if(market==='wb'&&body.nmIds.length===0)return wbReport;
-   if(market==='wb')throw Error('HTTP 403 <test-wb>');
-   if(operation==='sellerInfo')return {subscription:{type:'PREMIUM_PLUS'}};
-   if(operation==='info'){
-    assert.deepEqual(body.offer_id,[filters.sku]);
-    return {items:[{offer_id:filters.sku,sources:[{sku:111}]}]};
+   if(operation==='salesFunnelHistory'){
+    return [{product:{nmId:42},currency:'RUB',history:[
+     {date:dates.start,openCount:10,cartCount:2,orderCount:1,orderSum:300,buyoutCount:1},
+     {date:dates.end,openCount:40,cartCount:4,orderCount:3,orderSum:900,buyoutCount:2}
+    ]}];
    }
+   if(market==='wb')return {data:{currency:'RUB',products:[product]}};
+   if(operation==='sellerInfo')return {subscription:{type:'PREMIUM'}};
+   if(operation==='info')return {items:[{offer_id:filters.sku,sources:[{sku:111}]}]};
    assert.deepEqual(body.filters,[{key:'sku',op:'EQ',value:'111'}]);
-   return {result:{data:[ozonRow('111',[13,140,39,20,9,0])]}};
+   return {result:{data:[ozonRow(dates.start,[13,140], '111'),ozonRow(dates.end,[2,22], '111')]}};
   }
  });
- const form=root.querySelector('form');
- const picker=form.querySelector('[data-funnel-product]');
- assert.equal(picker.textContent,'Шаблон · Чёрный · test-sku');
- assert.equal(form.querySelector('select,input[name="wbId"],input[name="ozonIds"]'),null);
+ const picker=root.querySelector('[data-funnel-product]'),result=root.querySelector('[data-funnel-results]');
+ const selectedTab=()=>root.querySelector('[role="tab"][aria-selected="true"]').textContent;
+ await settled();
+ assert.equal(selectedTab(),'WB');
+ assert.match(result.textContent,/Воронка товара WB/);
+ assert.equal(requests.some(([market])=>market==='ozon'),false);
+ root.querySelector('[data-funnel-view="days"]').click();
+ await settled();
+ assert.match(result.textContent,/Воронка WB по дням/);
+ assert.match(result.querySelector('tfoot').textContent,/Итого за период/);
+ assert.match(result.querySelector('tfoot').textContent,/1\s200/);
+ root.querySelector('[data-funnel-market="ozon"]').click();
+ await settled();
+ assert.equal(selectedTab(),'Ozon');
+ assert.equal(root.querySelector('[data-funnel-wb-views]').hidden,true);
+ assert.match(result.textContent,/Воронка Ozon по дням/);
+ assert.deepEqual([...result.querySelectorAll('tfoot td')].map(cell=>cell.textContent),['15','162 ₽']);
+ assert.ok(!result.textContent.includes('WB'));
+ const count=requests.length;
+ root.querySelector('[data-funnel-market="wb"]').click();
+ assert.equal(requests.length,count);
+ assert.match(result.textContent,/Воронка WB по дням/);
+ root.querySelector('[data-funnel-view="products"]').click();
  picker.click();
- let dialog=dom.window.document.querySelector('dialog[open]');
- assert.deepEqual([...dialog.querySelectorAll('legend')].map(item=>item.textContent),['Органайзеры · 1','Шаблоны · 1']);
+ const dialog=dom.window.document.querySelector('dialog[open]');
  assert.equal(dialog.querySelector('input:checked').value,'selected');
- const search=dialog.querySelector('input[type=search]');
- search.value='ДРУГОЙ other-sku';
- search.dispatchEvent(new dom.window.Event('input'));
- assert.equal(dialog.querySelector('fieldset[hidden] legend').textContent,'Шаблоны · 1');
- dialog.querySelector('input[value=first]').click();
- dialog.querySelector('button[type=button]').click();
- assert.equal(picker.textContent,'Шаблон · Чёрный · test-sku');
- assert.equal(dom.window.document.activeElement,picker);
- assert.equal(requestCount,0);
- await form.onsubmit({preventDefault(){}});
- assert.match(root.querySelector('[data-funnel-status=wb]').textContent,/403 <\[скрыто\]>/);
- assert.match(root.querySelector('[data-funnel-status=ozon]').textContent,/Доставленные товары/);
- assert.match(root.querySelector('[data-funnel-ids=wb]').textContent,/42/);
- assert.match(root.querySelector('[data-funnel-ids=ozon]').textContent,/111/);
- const ordered=[...root.querySelectorAll('tbody tr')].find(row=>row.querySelector('th').textContent==='Заказали, шт.');
- assert.deepEqual([...ordered.querySelectorAll('td')].map(cell=>cell.textContent),['—','13']);
- assert.equal(form.querySelector('button[type=submit]').disabled,false);
- picker.click();
- dialog=dom.window.document.querySelector('dialog[open]');
- dialog.querySelector('input[value=first]').click();
- dialog.querySelector('button[type=submit]').click();
- assert.equal(picker.textContent,'Другой товар · other-sku');
- assert.equal(root.querySelector('table'),null);
- picker.click();
- dialog=dom.window.document.querySelector('dialog[open]');
- assert.equal(dialog.querySelector('input:checked').value,'first');
  dialog.querySelector('input[value=""]').click();
  dialog.querySelector('button[type="submit"]').click();
- await new Promise(setImmediate);
+ await settled();
  assert.equal(picker.textContent,'Все товары WB');
- assert.equal(root.querySelector('[data-wb-funnel-results]').hidden,false);
- assert.equal(root.querySelector('[data-funnel-results]').textContent,'');
+ assert.match(result.textContent,/Этапы воронки продаж WB/);
  picker.click();
  dispose();
  assert.equal(dom.window.document.querySelector('dialog'),null);

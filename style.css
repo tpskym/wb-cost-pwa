@@ -1298,12 +1298,17 @@ main[data-workspace="analytics"]{max-width:none;padding-inline:clamp(16px,2vw,28
 .funnel-product-picker .sync-actions{display:flex;flex-wrap:wrap;gap:10px}
 .funnel-product-picker .sync-actions button{min-height:44px;font-size:14px}
 .funnel-actions{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}
-.funnel-sources{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.funnel-sources{margin:12px 0}
-.funnel-sources>div{min-width:0;background:#f5f7f0;border:1px solid #dfe5d8;border-radius:10px;padding:12px 14px;overflow-wrap:anywhere}
-.funnel-sources p{margin:6px 0 0;font-size:13px;color:#5c6c59;line-height:1.5}
+.funnel-tabs{display:flex;flex-wrap:wrap;gap:10px}
+.funnel-tabs[hidden]{display:none}
+.funnel-tabs button{min-height:44px;font-size:14px}
+.funnel-tabs button:is([aria-selected="true"],[aria-pressed="true"]){background:#e8f0da;border-color:#91a87c;color:#28432b}
+.funnel-tabs[role="tablist"]{margin-bottom:20px}
 .funnel-table th:first-child{width:56%}
 .funnel-table td{white-space:nowrap}
+.analytics-cluster-table.daily-funnel-table{table-layout:auto}
+.daily-funnel-table th[scope="col"]:not(:first-child){width:auto;min-width:92px}
+.daily-funnel-table th:first-child{white-space:nowrap}
+.daily-funnel-table tfoot th:first-child{white-space:normal;min-width:114px}
 .wb-funnel-report{margin:24px 0}
 .wb-funnel-report h2{margin-bottom:0}
 .analytics-cluster-table.wb-funnel-table{min-width:1420px;table-layout:auto}
@@ -1421,7 +1426,6 @@ main[data-workspace="analytics"]{max-width:none;padding-inline:clamp(16px,2vw,28
  .funnel-controls{grid-template-columns:repeat(2,minmax(0,1fr))}
  .funnel-product{grid-column:1/-1}
  .funnel-product-picker{padding:16px}
- .funnel-sources{grid-template-columns:minmax(0,1fr)}
  :is(.promotion-summary-scroll,.promotion-daily-scroll){--promotion-metric-width:125px}
  .promotion-breakdown-scroll{
   --promotion-metric-width:94px;--promotion-campaign-width:98px;--promotion-day-width:94px;--promotion-metric-label-top:105px;

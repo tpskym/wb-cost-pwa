@@ -1,9 +1,8 @@
-import {marketRequest,readAllWBCards,redact} from './marketplace-api.js?v=0.2.405';
-import {dayKey,validDay} from './ozon-analytics.js?v=0.2.392';
+import {marketRequest,readAllWBCards,redact} from './marketplace-api.js?v=0.2.483';
+import {dateRange,dayKey,validDay} from './ozon-analytics.js?v=0.2.392';
 import {bindTablePhotos,tableProductPhoto} from './marketplace-metrics.js?v=0.2.392';
 import {skuCopyButton} from './sku-copy.js?v=0.2.392';
 
-const platformNames={wb:'Wildberries',ozon:'Ozon'};
 const figureLabels=[
  ['impressions','Показы в поиске и категории'],
  ['opens','Открыли карточку'],
@@ -26,9 +25,9 @@ const wbMetrics={opens:'openCount',cart:'cartCount',wishlist:'addToWishlist',ord
 const wbConversions={cartRate:['addToCartPercent','cart','opens'],
  orderRate:['cartToOrderPercent','ordered','cart'],buyoutRate:['buyoutPercent','bought','bought','cancelled']};
 const wbColumns=[['share','Доля в выручке','percent'],...figureLabels.filter(([key])=>Object.hasOwn(wbMetrics,key)||Object.hasOwn(wbConversions,key))];
-const ozonBasicMetrics={ordered:'ordered_units'};
+const ozonBasicMetrics={ordered:'ordered_units',orderSum:'revenue'};
 const ozonExtendedMetrics={...ozonBasicMetrics,impressions:'hits_view_search',opens:'hits_view_pdp',
- cart:'hits_tocart',delivered:'delivered_units',returned:'returns'};
+ cart:'hits_tocart',delivered:'delivered_units',returned:'returns',cancelled:'cancellations'};
 const format=new Intl.NumberFormat('ru-RU');
 const dateLabel=day=>day.split('-').reverse().join('.');
 const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -70,10 +69,15 @@ function checkWbPeriod(period,{from,to}){
  if(period&&(period.start!==from||period.end!==to))throw Error('WB вернул данные за другие даты. Проверьте выбранный период.');
 }
 
-export async function loadWbFunnel(filters,request,{onCards=()=>{}}={}){
- const ids=[...new Set((await readAllWBCards(request,filters.sku))
-  .filter(card=>card.vendorCode===filters.sku).map(card=>numericId(card.nmID)).filter(Boolean))];
- if(!ids.length)throw Error('Карточку WB по артикулу «'+filters.sku+'» не нашли.');
+async function resolveWbFunnelIds(sku,request){
+ const ids=[...new Set((await readAllWBCards(request,sku))
+  .filter(card=>card.vendorCode===sku).map(card=>numericId(card.nmID)).filter(Boolean))];
+ if(!ids.length)throw Error('Карточку WB по артикулу «'+sku+'» не нашли.');
+ return ids;
+}
+
+export async function loadWbFunnel(filters,request,{onCards=()=>{},ids:knownIds}={}){
+ const ids=knownIds??await resolveWbFunnelIds(filters.sku,request);
  onCards(ids);
  const {products,currency}=await requestWbFunnelPage(filters,request,{nmIds:ids.map(Number),limit:ids.length,offset:0});
  const byId=new Map(products.map(entry=>[numericId(entry.product?.nmId??entry.product?.nmID),entry.statistic?.selected]));
@@ -118,6 +122,81 @@ export async function loadWbFunnelReport(filters,request,{signal,onProgress=()=>
  throw Error('Слишком много карточек в отчёте WB.');
 }
 
+function wbDailyTotals(rows){
+ if(!rows.length)return null;
+ const totals=Object.fromEntries(Object.keys(wbMetrics).map(key=>[key,sumMetrics(rows.map(row=>row?.[key]))]));
+ for(const [key,[,numerator,...denominators]] of Object.entries(wbConversions)){
+  const count=totals[numerator],base=sumMetrics(denominators.map(name=>totals[name]));
+  totals[key]=rows.length===1?rows[0]?.[key]??null:count!==null&&base>0?count/base*100:null;
+ }
+ return totals;
+}
+
+export async function loadWbDailyFunnel(filters,request,{signal,summary,onProgress=()=>{},pause=waitForApi}={}){
+ const dates=dateRange(filters.from,filters.to);
+ const recent=dates.filter(date=>date>=filters.firstHistoryDay);
+ const older=dates.filter(date=>date<filters.firstHistoryDay);
+ const byDate=new Map();
+ let currency;
+ const readCurrency=next=>{
+  if(currency&&next&&currency!==next)throw Error('WB вернул данные в разных валютах.');
+  currency??=next;
+ };
+ // Older days use the period endpoint, which shares its limit across pages and days.
+ let lastPeriodRequest=false;
+ const periodRequest=async (operation,body)=>{
+  if(lastPeriodRequest)await pause(signal,20000);
+  lastPeriodRequest=true;
+  return request(operation,body);
+ };
+ const selectedIds=filters.sku?(summary?.ids??await resolveWbFunnelIds(filters.sku,request)):null;
+ if(recent.length){
+  const base=summary??(selectedIds?null:await loadWbFunnelReport(filters,periodRequest,{signal,onProgress,pause:async()=>{}}));
+  readCurrency(base?.currency);
+  const ids=selectedIds??base.rows.map(row=>row.id);
+  const entriesByDay=new Map(),seen=new Set();
+  for(let offset=0;offset<ids.length;offset+=20){
+   if(offset)await pause(signal,20000);
+   signal?.throwIfAborted();
+   onProgress(`Загружаем историю WB · карточки ${offset+1}–${Math.min(offset+20,ids.length)} из ${ids.length}.`);
+   const batch=ids.slice(offset,offset+20);
+   const response=await request('salesFunnelHistory',{
+    selectedPeriod:{start:recent[0],end:recent.at(-1)},nmIds:batch.map(Number),aggregationLevel:'day'
+   });
+   signal?.throwIfAborted();
+   if(!Array.isArray(response))throw Error('WB вернул историю в неожиданном формате.');
+   for(const entry of response){
+    const id=numericId(entry.product?.nmId??entry.product?.nmID);
+    if(!batch.includes(id)||seen.has(id)||!Array.isArray(entry.history))throw Error('WB вернул неожиданные карточки в истории.');
+    seen.add(id);
+    readCurrency(entry.currency);
+    const days=new Set();
+    for(const day of entry.history){
+     if(!recent.includes(day.date)||days.has(day.date))throw Error('WB вернул неверные даты в истории.');
+     days.add(day.date);
+     if(!entriesByDay.has(day.date))entriesByDay.set(day.date,[]);
+     entriesByDay.get(day.date).push(wbTotals([{...day,addToWishlist:day.addToWishlistCount,conversions:{
+      addToCartPercent:day.addToCartConversion,cartToOrderPercent:day.cartToOrderConversion,buyoutPercent:day.buyoutPercent
+     }}]));
+    }
+   }
+  }
+  for(const [date,entries] of entriesByDay)byDate.set(date,wbDailyTotals(entries));
+ }
+ for(const [index,date] of older.entries()){
+  signal?.throwIfAborted();
+  onProgress(`Загружаем WB за ${dateLabel(date)} · день ${index+1} из ${older.length} до последней недели.`);
+  const period={...filters,from:date,to:date};
+  const data=selectedIds?await loadWbFunnel(period,periodRequest,{ids:selectedIds}):
+   await loadWbFunnelReport(period,periodRequest,{signal,onProgress,pause:async()=>{}});
+  readCurrency(data.currency);
+  byDate.set(date,selectedIds?data.totals:wbDailyTotals(data.rows.map(row=>row.totals)));
+ }
+ const days=dates.map(date=>({date,totals:byDate.get(date)??null}));
+ return {days,currency,totals:wbDailyTotals(days.filter(day=>day.totals).map(day=>day.totals)),
+  note:'Выкупы, отмены и возвраты относятся к дате заказа.'};
+}
+
 export async function resolveOzonProductSkus(articles,request){
  const unique=[...new Set(articles)],matched=new Map();
  for(let offset=0;offset<unique.length;offset+=100){
@@ -144,13 +223,14 @@ export async function resolveOzonSkus(sku,request){
  return ids;
 }
 
-export async function loadOzonFunnel(filters,request,{signal,onCards=()=>{},onProgress=()=>{},pause=waitForApi}={}){
- const cards=resolveOzonSkus(filters.sku,request).then(ids=>{signal?.throwIfAborted();onCards(ids);return ids;});
+export async function loadOzonFunnel(filters,request,{signal,onProgress=()=>{},pause=waitForApi}={}){
+ const cards=filters.sku?resolveOzonSkus(filters.sku,request):Promise.resolve([]);
  const [ids,account]=await Promise.all([cards,request('sellerInfo',{}).catch(()=>null)]);
  signal?.throwIfAborted();
  const tier=account?.subscription?.type??account?.result?.subscription?.type;
  let fields=/^PREMIUM_(PLUS|PRO)$/i.test(tier??'')?ozonExtendedMetrics:ozonBasicMetrics;
- const wanted=new Set(ids),rows=new Map();
+ const wanted=new Set(ids),rows=new Map(),dates=dateRange(filters.from,filters.to),eligibleDays=new Set(dates);
+ const dimension=ids.length?['sku','day']:['day'];
  const limit=1000;
  let offset=0, previousPage='';
  while(true){
@@ -159,7 +239,7 @@ export async function loadOzonFunnel(filters,request,{signal,onCards=()=>{},onPr
   let data;
   try{
    const response=await request('salesFunnel',{
-    date_from:filters.from,date_to:filters.to,dimension:['sku'],metrics,
+    date_from:filters.from,date_to:filters.to,dimension,metrics,
     filters:ids.length===1?[{key:'sku',op:'EQ',value:ids[0]}]:[],
     sort:[{key:'ordered_units',order:'DESC'}],limit,offset
    });
@@ -177,23 +257,38 @@ export async function loadOzonFunnel(filters,request,{signal,onCards=()=>{},onPr
   }
   if(!Array.isArray(data))throw Error('Ozon вернул отчёт в неожиданном формате.');
   for(const entry of data){
-   const id=numericId(entry.dimensions?.[0]?.id);
-   if(wanted.has(id))rows.set(id,entry.metrics);
+   const id=ids.length?numericId(entry.dimensions?.[0]?.id):'';
+   if(ids.length&&!wanted.has(id))continue;
+   const day=entry.dimensions?.[dimension.length-1]?.id;
+   const date=typeof day==='string'?day.replace(/(?:T| )00:00:00(?:Z)?$/,''):day;
+   const key=id+'|'+date;
+   if(!eligibleDays.has(date))throw Error('Ozon вернул данные за другие даты.');
+   if(rows.has(key))throw Error('Ozon повторил строку. Загрузите отчёт ещё раз.');
+   rows.set(key,{date,metrics:entry.metrics});
   }
-  if(data.length<limit||rows.size===wanted.size)break;
-  const signature=data.map(entry=>entry.dimensions?.[0]?.id).join(',');
+  if(data.length<limit||rows.size===dates.length*Math.max(1,wanted.size))break;
+  const signature=data.map(entry=>entry.dimensions?.map(item=>item.id).join('|')).join(',');
   if(signature===previousPage)throw Error('Ozon повторил страницу. Загрузите отчёт ещё раз.');
   previousPage=signature;
   offset+=limit;
   onProgress('Ожидаем следующую страницу Ozon. API разрешает один запрос в минуту.');
   await pause(signal);
  }
- const totals=rows.size?Object.fromEntries(Object.keys(fields).map((key,index)=>
-  [key,sumMetrics([...rows.values()].map(values=>values?.[index]))])):null;
- const note=fields===ozonExtendedMetrics?'Открытия — просмотры внутри карточки. Доставленные товары показаны отдельно от выкупов WB.':
-  account?'Показаны базовые данные. Для показов, просмотров, корзины и доставок нужен Premium Plus или Premium Pro.':
-   'Не удалось определить подписку Ozon. Показаны базовые данные.';
- return {ids,totals,note:totals?note:'Ozon не вернул показатели по выбранным SKU за этот период. '+note};
+ const byDate=new Map();
+ for(const {date,metrics} of rows.values()){
+  if(!byDate.has(date))byDate.set(date,[]);
+  byDate.get(date).push(metrics);
+ }
+ const columns=Object.keys(fields);
+ const days=dates.map(date=>{
+  const entries=byDate.get(date);
+  return {date,totals:entries?Object.fromEntries(columns.map((key,index)=>[key,sumMetrics(entries.map(values=>values?.[index]))])):null};
+ });
+ const reported=days.filter(day=>day.totals);
+ const totals=reported.length?Object.fromEntries(columns.map(key=>[key,sumMetrics(reported.map(day=>day.totals[key]))])):null;
+ const note=fields===ozonExtendedMetrics?'Открытия карточки соответствуют просмотрам внутри неё.':
+  'Показаны заказы и их сумма. Расширенные показатели зависят от подписки Ozon.';
+ return {ids,days,columns,totals,note};
 }
 
 function formatMetric(value,kind,currency){
@@ -259,25 +354,36 @@ function wbReportMarkup({rows,currency,pastPeriod},filters,productsBySku,page){
  </div>`+pagination+'<p class="analytics-coverage">Показы и CTR доступны в кабинете WB с подпиской «Джем».</p>';
 }
 
-function reportMarkup(filters,results){
- const statuses=Object.entries(platformNames).map(([market,name])=>{
-  const result=results[market];
-  const ids=result.ids;
-  return `<div><strong>${name}${ids?.length?'<small data-funnel-ids="'+market+'"> · '+(market==='wb'?'№ ':'SKU ')+escape(ids.join(', '))+'</small>':''}</strong>
-   <p data-funnel-status="${market}">${escape(result.message||result.data?.note||'Получаем данные…')}</p></div>`;
- }).join('');
- return `<p class="analytics-coverage">${filters.sku?`${escape(filters.sku)} · `:''}${dateLabel(filters.from)} — ${dateLabel(filters.to)}</p>
-  <div class="funnel-sources" role="status">${statuses}</div>
-  <div class="analytics-cluster-results" role="region" aria-label="Воронка товара WB и Ozon" tabindex="0">
+function wbProductMarkup(data,filters){
+ const {ids,totals,currency,note}=data;
+ return `<h2>Воронка товара WB</h2>
+  <p class="analytics-coverage">${escape(filters.sku)} · WB № ${escape(ids.join(', '))} · ${dateLabel(filters.from)} — ${dateLabel(filters.to)}</p>
+  <p class="analytics-coverage">${escape(note)}</p>
+  ${totals?`<div class="analytics-cluster-results" role="region" aria-label="Воронка товара WB" tabindex="0">
    <table class="analytics-cluster-table funnel-table">
-    <thead><tr><th scope="col">Показатель</th><th scope="col">WB</th><th scope="col">Ozon</th></tr></thead>
-    <tbody>${figureLabels.filter(([key])=>['impressions','opens','cart','ordered','bought','delivered','returned'].includes(key)||
-     Object.values(results).some(result=>result.data?.totals?.[key]!=null)).map(([key,label,kind])=>`<tr><th scope="row">${label}</th>${Object.keys(platformNames).map(market=>{
-     const data=results[market].data;
-     return `<td>${formatMetric(data?.totals?.[key],kind,data?.currency)}</td>`;
-    }).join('')}</tr>`).join('')}</tbody>
+    <thead><tr><th scope="col">Показатель</th><th scope="col">За период</th></tr></thead>
+    <tbody>${wbColumns.map(([key,label,kind])=>`<tr><th scope="row">${label}</th><td>${formatMetric(totals[key],kind,currency)}</td></tr>`).join('')}</tbody>
    </table>
-  </div>`;
+  </div>`:''}`;
+}
+
+function dailyReportMarkup(data,filters,market){
+ const {days,totals,currency,note}=data;
+ const columns=market==='wb'?wbColumns.filter(([key])=>key!=='share'&&days.some(day=>day.totals?.[key]!=null)):
+  figureLabels.filter(([key])=>data.columns.includes(key)).map(column=>column[0]==='cancelled'?['cancelled','Отменили, шт.']:column);
+ const visibleColumns=columns.length?columns:figureLabels.filter(([key])=>key==='ordered');
+ const cells=values=>visibleColumns.map(([key,,kind])=>`<td>${formatMetric(values?.[key],kind,currency)}</td>`).join('');
+ const cards=data.ids?.length?' · SKU '+escape(data.ids.join(', ')):'';
+ const totalLabel=days.every(day=>day.totals)?'Итого за период':'Итого по загруженным дням';
+ return `<h2>Воронка ${market==='wb'?'WB':'Ozon'} по дням</h2>
+  <p class="analytics-coverage">${escape(filters.sku||'Все товары')}${cards} · ${dateLabel(filters.from)} — ${dateLabel(filters.to)}</p>
+  <div class="analytics-cluster-results" role="region" aria-label="Воронка по дням" tabindex="0">
+   <table class="analytics-cluster-table daily-funnel-table">
+    <thead><tr><th scope="col">Дата</th>${visibleColumns.map(([,label])=>`<th scope="col">${label}</th>`).join('')}</tr></thead>
+    <tbody>${days.map(day=>`<tr><th scope="row">${dateLabel(day.date)}</th>${cells(day.totals)}</tr>`).join('')}</tbody>
+    <tfoot><tr><th scope="row">${totalLabel}</th>${cells(totals)}</tr></tfoot>
+   </table>
+  </div><p class="analytics-coverage">${escape(note)} «—» означает отсутствие данных.</p>`;
 }
 
 export function openFunnelProductPicker({button,products,selectedId,allLabel,hydrateProductImages=()=>{},renderPhoto,onSelect}){
@@ -353,88 +459,144 @@ export function mountSalesFunnel({root,state={},database,getCredentials,getProdu
  const productsBySku=new Map(products.map(product=>[product.sku.trim(),product]));
  if(!byId.has(filters.productId))filters.productId='';
  const title=product=>[product.name,product.variantNote,product.sku.trim()].filter(Boolean).join(' · ');
- const earliest=dayKey(new Date(Date.parse(today+'T12:00:00Z')-364*86400000));
- let controller,productDialog,dateTimer,disposed=false,wbPage=0,renderedWb,renderedWbPage;
+ const dayBefore=days=>new Date(Date.parse(today)-days*86400000).toISOString().slice(0,10);
+ const earliest=dayBefore(364),firstHistoryDay=dayBefore(6);
+ const cache=state.marketReports??={};
+ let market=state.market==='ozon'?'ozon':'wb',wbView=state.wbView==='days'?'days':'products';
+ let controller,productDialog,dateTimer,disposed=false,wbPage=0,renderedResult,renderedPage;
  root.innerHTML=`<section class="panel ozon-analytics">
   <div class="analytics-heading"><h1>Воронка</h1><button type="button" data-funnel-access>Настроить доступ API</button></div>
-  <form class="analytics-controls funnel-controls">
-   <div class="funnel-product"><span id="funnel-product-label">Товар</span>
-    <button type="button" class="ui-select" aria-haspopup="dialog" aria-labelledby="funnel-product-label funnel-product-name" data-funnel-product ${products.length?'':'disabled'}><span id="funnel-product-name"></span></button>
-   </div>
-   <label>С даты<input name="from" type="date" value="${escape(filters.from)}" min="${earliest}" max="${today}" required></label>
-   <label>По дату<input name="to" type="date" value="${escape(filters.to)}" min="${earliest}" max="${today}" required></label>
-   <div class="funnel-actions"><button type="submit" class="primary"></button>
-    <button type="button" data-funnel-stop hidden>Стоп</button></div>
-  </form>
-  <p class="analytics-status" role="status"></p>
-  <section class="wb-funnel-report" data-wb-funnel-results hidden></section>
-  <div data-funnel-results></div>
+  <div class="funnel-tabs" role="tablist" aria-label="Маркетплейс">
+   <button id="funnel-tab-wb" type="button" role="tab" aria-controls="funnel-market-report" data-funnel-market="wb">WB</button>
+   <button id="funnel-tab-ozon" type="button" role="tab" aria-controls="funnel-market-report" data-funnel-market="ozon">Ozon</button>
+  </div>
+  <div id="funnel-market-report" role="tabpanel">
+   <form class="analytics-controls funnel-controls">
+    <div class="funnel-product"><span id="funnel-product-label">Товар</span>
+     <button type="button" class="ui-select" aria-haspopup="dialog" aria-labelledby="funnel-product-label funnel-product-name" data-funnel-product ${products.length?'':'disabled'}><span id="funnel-product-name"></span></button>
+    </div>
+    <label>С даты<input name="from" type="date" value="${escape(filters.from)}" min="${earliest}" max="${today}" required></label>
+    <label>По дату<input name="to" type="date" value="${escape(filters.to)}" min="${earliest}" max="${today}" required></label>
+    <div class="funnel-actions">
+     <div class="funnel-tabs" role="group" aria-label="Разбивка отчёта WB" data-funnel-wb-views>
+      <button type="button" data-funnel-view="products">По товарам</button>
+      <button type="button" data-funnel-view="days">По дням</button>
+     </div>
+     <button type="submit" class="primary"></button>
+     <button type="button" data-funnel-stop hidden>Стоп</button>
+    </div>
+   </form>
+   <p class="analytics-status" role="status"></p>
+   <section class="wb-funnel-report" data-funnel-results hidden></section>
+  </div>
  </section>`;
  const form=root.querySelector('form'),result=root.querySelector('[data-funnel-results]');
  const status=root.querySelector('.analytics-status'),stop=root.querySelector('[data-funnel-stop]');
- const wbResult=root.querySelector('[data-wb-funnel-results]');
- const productButton=form.querySelector('[data-funnel-product]');
- const productName=productButton.querySelector('span');
+ const productButton=form.querySelector('[data-funnel-product]'),productName=productButton.querySelector('span');
  const submit=form.querySelector('button[type="submit"]');
- const controls=[...form.querySelectorAll('input:enabled,button[type="submit"]:enabled,[data-funnel-product]:enabled')];
- const filterNames=['from','to'];
- const remember=()=>{for(const name of filterNames)filters[name]=form.elements.namedItem(name).value;};
- const identity=credentials=>[credentials.wbToken,credentials.ozonClient,credentials.ozonKey].join('\u0000');
+ const tabs=[...root.querySelectorAll('[data-funnel-market]')],views=[...root.querySelectorAll('[data-funnel-view]')];
+ const viewSwitch=root.querySelector('[data-funnel-wb-views]'),panel=root.querySelector('[role="tabpanel"]');
+ const controls=[...form.querySelectorAll('input:enabled,[data-funnel-product]:enabled,button[type="submit"]')];
+ const remember=()=>{for(const name of ['from','to'])filters[name]=form.elements.namedItem(name).value;};
+ const accountKey=(credentials,platform)=>platform==='wb'?credentials.wbToken:[credentials.ozonClient,credentials.ozonKey].join('\u0000');
  const selectedSku=()=>byId.get(filters.productId)?.sku.trim()||'';
  const filterKey=()=>JSON.stringify([filters.productId,selectedSku(),filters.from,filters.to]);
- const matchingWb=token=>{
-  const wb=state.wbReport;
-  return wb&&wb.from===filters.from&&wb.to===filters.to&&wb.account===token?wb:null;
- };
+ const viewKey=()=>market==='wb'?'wb-'+wbView:'ozon-days';
+ function matchingReport(view,credentials){
+  const report=cache[view];
+  const platform=view.startsWith('wb-')?'wb':'ozon';
+  return report?.key===filterKey()&&report.account===accountKey(credentials,platform)?report:null;
+ }
 
  function draw(){
-  const product=byId.get(filters.productId);
-  productName.textContent=product?title(product):'Все товары WB';
+  const product=byId.get(filters.productId),label=market==='wb'?'WB':'Ozon';
+  productName.textContent=product?title(product):'Все товары '+label;
   productButton.title=product?title(product):'';
-  submit.textContent=product?'Загрузить WB и Ozon':'Обновить воронку WB';
-  const report=state.report;
-  const credentials=getCredentials();
-  const visibleWb=product?null:matchingWb(credentials.wbToken);
-  if(visibleWb!==renderedWb||wbPage!==renderedWbPage){
-   renderedWb=visibleWb;
-   renderedWbPage=wbPage;
-   wbResult.hidden=!visibleWb;
-   wbResult.innerHTML=visibleWb?wbReportMarkup(visibleWb.data,filters,productsBySku,wbPage):'';
-   if(visibleWb)bindTablePhotos(wbResult,database);
+  submit.textContent='Обновить воронку '+label;
+  viewSwitch.hidden=market!=='wb';
+  for(const tab of tabs){
+   const active=tab.dataset.funnelMarket===market;
+   tab.setAttribute('aria-selected',String(active));
+   tab.tabIndex=active?0:-1;
+   if(active)panel.setAttribute('aria-labelledby',tab.id);
   }
-  result.innerHTML=product&&report?.key===filterKey()&&report.account===identity(credentials)?
-   reportMarkup({...filters,sku:selectedSku()},report.results):
-   product?`<p class="analytics-empty">Загрузите воронку выбранного товара для сравнения WB и Ozon.</p>`:'';
+  for(const view of views)view.setAttribute('aria-pressed',String(view.dataset.funnelView===wbView));
+  const key=viewKey(),report=matchingReport(key,getCredentials());
+  if(report===renderedResult&&wbPage===renderedPage)return;
+  renderedResult=report;
+  renderedPage=wbPage;
+  result.hidden=!report;
+  const selection={...filters,sku:selectedSku()};
+  result.innerHTML=!report?'':key!=='wb-products'?dailyReportMarkup(report.data,selection,market):
+   product?wbProductMarkup(report.data,selection):wbReportMarkup(report.data,selection,productsBySku,wbPage);
+  if(report&&key==='wb-products'&&!product)bindTablePhotos(result,database);
  }
- wbResult.onclick=event=>{
+ result.onclick=event=>{
   const button=event.target.closest('[data-wb-funnel-page]');
   if(!button||button.disabled)return;
   wbPage+=Number(button.dataset.wbFunnelPage);
   draw();
-  const next=wbResult.querySelector('[data-wb-funnel-page="'+button.dataset.wbFunnelPage+'"]:enabled')??
-   wbResult.querySelector('[data-wb-funnel-page]:enabled');
+  const next=result.querySelector('[data-wb-funnel-page="'+button.dataset.wbFunnelPage+'"]:enabled')??
+   result.querySelector('[data-wb-funnel-page]:enabled');
   next?.focus({preventScroll:true});
  };
- function ensureWbReport(){
-  if(!filters.productId&&!matchingWb(getCredentials().wbToken))return loadReport();
+ function ensureReport(){
+  if(!matchingReport(viewKey(),getCredentials()))return loadReport();
  }
+ function setLoading(loading){
+  controls.forEach(control=>control.disabled=loading);
+  stop.hidden=!loading;
+ }
+ function cancelLoad(){
+  if(!controller)return;
+  controller.abort();
+  controller=null;
+  setLoading(false);
+ }
+ function filtersChanged(){
+  clearTimeout(dateTimer);
+  status.textContent='';
+  wbPage=0;
+  draw();
+ }
+ for(const tab of tabs){
+  tab.onclick=()=>{
+   if(market===tab.dataset.funnelMarket)return;
+   cancelLoad();
+   state.market=market=tab.dataset.funnelMarket;
+   filtersChanged();
+   ensureReport();
+  };
+  tab.onkeydown=event=>{
+   if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+   event.preventDefault();
+   const target=event.key==='Home'?tabs[0]:event.key==='End'?tabs.at(-1):tabs.find(button=>button!==tab);
+   target.focus();
+   target.click();
+  };
+ }
+ for(const view of views)view.onclick=()=>{
+  if(wbView===view.dataset.funnelView)return;
+  cancelLoad();
+  state.wbView=wbView=view.dataset.funnelView;
+  filtersChanged();
+  ensureReport();
+ };
  form.onchange=()=>{
   if(controller)return;
   remember();
-  status.textContent='';
-  draw();
-  clearTimeout(dateTimer);
-  dateTimer=setTimeout(ensureWbReport,300);
+  filtersChanged();
+  dateTimer=setTimeout(ensureReport,300);
  };
  productButton.onclick=()=>{
   if(productDialog?.open)return;
-  productDialog=openFunnelProductPicker({button:productButton,products,selectedId:filters.productId,allLabel:'Все товары WB',hydrateProductImages,onSelect:id=>{
-   clearTimeout(dateTimer);
-   filters.productId=id;
-   status.textContent='';
-   draw();
-   queueMicrotask(ensureWbReport);
-  }});
+  productDialog=openFunnelProductPicker({button:productButton,products,selectedId:filters.productId,
+   allLabel:'Все товары '+(market==='wb'?'WB':'Ozon'),hydrateProductImages,onSelect:id=>{
+    if(id===filters.productId)return;
+    filters.productId=id;
+    filtersChanged();
+    queueMicrotask(ensureReport);
+   }});
  };
  root.querySelector('[data-funnel-access]').onclick=onOpenApi;
  stop.onclick=()=>controller?.abort();
@@ -443,77 +605,52 @@ export function mountSalesFunnel({root,state={},database,getCredentials,getProdu
   if(controller||disposed)return;
   clearTimeout(dateTimer);
   remember();
-  const {from,to}=filters,sku=selectedSku();
-  const allWb=!sku;
+  const {from,to}=filters,sku=selectedSku(),key=viewKey();
   if(!validDay(from)||!validDay(to)||from>to||from<earliest||to>dayKey(now())){
    status.textContent='Укажите даты в пределах последних 365 дней.';return;
   }
-  const selection={from,to,sku};
-  const credentials=getCredentials(),account=identity(credentials);
-  if(allWb&&!credentials.wbToken){
-   status.textContent='Добавьте ключ WB в разделе «API и доступы».';
+  const credentials=getCredentials(),platform=market,label=market==='wb'?'WB':'Ozon';
+  const enabled=platform==='wb'?credentials.wbToken:credentials.ozonClient&&credentials.ozonKey;
+  if(!enabled){
+   status.textContent='Добавьте ключ '+label+' в разделе «API и доступы».';
    return;
   }
-  controller=new AbortController();
-  const {signal}=controller;
-  const report={key:filterKey(),account,results:{wb:{},ozon:{}}};
-  if(!allWb)state.report=report;
-  controls.forEach(control=>control.disabled=true);
-  stop.hidden=false;
-  status.textContent='';
+  const account=accountKey(credentials,platform);
+  const loading=new AbortController();
+  controller=loading;
+  const {signal}=loading;
+  setLoading(true);
+  status.textContent='Загружаем воронку '+label+'…';
   draw();
-  const call=market=>(operation,body)=>{
+  const call=(operation,body)=>{
    signal.throwIfAborted();
-   return request(market,operation,credentials,body,(url,options)=>fetch(url,{
+   return request(platform,operation,credentials,body,(url,options)=>fetch(url,{
     ...options,signal:AbortSignal.any([signal,options.signal].filter(Boolean))
    }));
   };
-  async function load(market,loader,enabled){
-   const entry=report.results[market];
-   try{
-    if(!enabled)throw Error('Добавьте ключ в разделе «API и доступы».');
-    const onCards=ids=>{
-     signal.throwIfAborted();
-     entry.ids=ids;
-     if(!disposed)draw();
-    };
-    const onProgress=message=>{entry.message=message;if(!disposed&&!signal.aborted)draw();};
-    entry.data=await loader(selection,call(market),{signal,onCards,onProgress});
-    signal.throwIfAborted();
-    entry.message='';
-   }catch(error){
-    if(signal.aborted)delete entry.data;
-    entry.message=signal.aborted?'Загрузка остановлена.':redact(error.message,credentials);
-   }
-   if(!disposed)draw();
-  }
   try{
-   if(allWb){
-    status.textContent='Загружаем воронку WB по товарам…';
-    const data=await loadWbFunnelReport({from,to,earliest},call('wb'),{
-     signal,onProgress:message=>{status.textContent=message;}
-    });
-    signal.throwIfAborted();
-    if(credentials.wbToken!==getCredentials().wbToken)throw Error('Кабинет WB изменился. Повторите загрузку.');
-    wbPage=0;
-    state.wbReport={from,to,account:credentials.wbToken,data};
-    status.textContent='';
-    if(!disposed)draw();
-   }else{
-    await Promise.all([
-     load('wb',loadWbFunnel,credentials.wbToken),
-     load('ozon',loadOzonFunnel,credentials.ozonClient&&credentials.ozonKey)
-    ]);
-   }
+   const loader=key==='ozon-days'?loadOzonFunnel:key==='wb-days'?loadWbDailyFunnel:sku?loadWbFunnel:loadWbFunnelReport;
+   const data=await loader({from,to,sku,earliest,firstHistoryDay},call,{
+    signal,summary:matchingReport('wb-products',credentials)?.data,
+    onProgress:message=>{if(controller===loading)status.textContent=message;}
+   });
+   signal.throwIfAborted();
+   if(account!==accountKey(getCredentials(),platform))throw Error('Кабинет изменился. Повторите загрузку.');
+   wbPage=0;
+   cache[key]={key:filterKey(),account,data};
+   status.textContent='';
+   if(!disposed)draw();
   }catch(error){
-   if(!disposed)status.textContent=signal.aborted?'Загрузка остановлена.':redact(error.message,credentials);
+   if(!disposed&&controller===loading)status.textContent=signal.aborted?'Загрузка остановлена.':redact(error.message,credentials);
   }finally{
-   controller=null;
-   if(!disposed){controls.forEach(control=>control.disabled=false);stop.hidden=true;}
+   if(controller===loading){
+    controller=null;
+    if(!disposed)setLoading(false);
+   }
   }
  }
  form.onsubmit=event=>{event.preventDefault();return loadReport();};
  draw();
- ensureWbReport();
+ ensureReport();
  return ()=>{disposed=true;clearTimeout(dateTimer);controller?.abort();productDialog?.remove();};
 }
