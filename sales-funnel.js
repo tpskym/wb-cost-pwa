@@ -24,7 +24,7 @@ const figureLabels=[
 const wbMetrics={opens:'openCount',cart:'cartCount',wishlist:'addToWishlist',ordered:'orderCount',
  orderSum:'orderSum',bought:'buyoutCount',buyoutSum:'buyoutSum',cancelled:'cancelCount',cancelSum:'cancelSum',share:'shareOrderPercent'};
 const wbConversions={cartRate:['addToCartPercent','cart','opens'],
- orderRate:['cartToOrderPercent','ordered','cart'],buyoutRate:['buyoutPercent','bought','ordered']};
+ orderRate:['cartToOrderPercent','ordered','cart'],buyoutRate:['buyoutPercent','bought','bought','cancelled']};
 const wbColumns=[['share','Доля в выручке','percent'],...figureLabels.filter(([key])=>Object.hasOwn(wbMetrics,key)||Object.hasOwn(wbConversions,key))];
 const ozonBasicMetrics={ordered:'ordered_units'};
 const ozonExtendedMetrics={...ozonBasicMetrics,impressions:'hits_view_search',opens:'hits_view_pdp',
@@ -51,8 +51,8 @@ function sumMetrics(values){
 
 function wbTotals(rows){
  const totals=Object.fromEntries(Object.entries(wbMetrics).map(([key,field])=>[key,sumMetrics(rows.map(row=>row[field]))]));
- for(const [key,[field,numerator,denominator]] of Object.entries(wbConversions)){
-  const count=totals[numerator],base=totals[denominator];
+ for(const [key,[field,numerator,...denominators]] of Object.entries(wbConversions)){
+  const count=totals[numerator],base=sumMetrics(denominators.map(name=>totals[name]));
   totals[key]=(rows.length===1?metric(rows[0].conversions?.[field]):null)??
    (count!==null&&base>0?count/base*100:null);
  }

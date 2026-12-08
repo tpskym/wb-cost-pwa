@@ -7,8 +7,8 @@ import {marketRequest} from '../marketplace-api.js';
 const filters={from:'2026-11-01',to:'2026-11-10',sku:'test-sku'};
 const wbSelected={
  period:{start:filters.from,end:filters.to},openCount:50,cartCount:12,orderCount:8,buyoutCount:5,
- orderSum:2400,buyoutSum:1500,cancelCount:0,addToWishlist:3,shareOrderPercent:12.7,
- conversions:{addToCartPercent:24,cartToOrderPercent:67,buyoutPercent:63}
+ orderSum:2400,buyoutSum:1500,cancelCount:1,addToWishlist:3,shareOrderPercent:12.7,
+ conversions:{addToCartPercent:24,cartToOrderPercent:67,buyoutPercent:83}
 };
 const wbEntry=(id,name='Подставка')=>({product:{nmId:id,title:name,vendorCode:`sku-${id}`,subjectName:'Товары для дома'},
  statistic:{selected:wbSelected,past:{period:{start:'2026-10-22',end:'2026-10-31'}},
@@ -47,12 +47,22 @@ test('WB resolves the exact article and reports date-specific funnel totals',asy
  });
  assert.deepEqual(wb.ids,['42']);
  assert.deepEqual(wb.totals,{
-  opens:50,cart:12,wishlist:3,ordered:8,orderSum:2400,bought:5,buyoutSum:1500,cancelled:0,cancelSum:null,
-  share:12.7,cartRate:24,orderRate:67,buyoutRate:63
+  opens:50,cart:12,wishlist:3,ordered:8,orderSum:2400,bought:5,buyoutSum:1500,cancelled:1,cancelSum:null,
+  share:12.7,cartRate:24,orderRate:67,buyoutRate:83
  });
  const missing=await loadWbFunnel(filters,async operation=>operation==='list'?
   {cards:[{vendorCode:filters.sku,nmID:43}]}:wbReport);
  assert.equal(missing.totals,null);
+});
+
+test('WB combines buyouts and cancellations when computing the rate across listings',async()=>{
+ const first=wbEntry(42),second=wbEntry(43);
+ second.statistic.selected={...wbSelected,buyoutCount:1,cancelCount:5};
+ const report=await loadWbFunnel(filters,async operation=>operation==='list'?
+  {cards:[{vendorCode:filters.sku,nmID:42},{vendorCode:filters.sku,nmID:43}]}:
+  {data:{currency:'RUB',products:[first,second]}});
+ assert.equal(report.totals.ordered,16);
+ assert.equal(report.totals.buyoutRate,50);
 });
 
 test('WB reads all funnel report pages with the immediately preceding period',async()=>{
