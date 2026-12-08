@@ -2,6 +2,7 @@ import {dayKey,validDay} from './ozon-analytics.js?v=0.2.392';
 import {orderRequest,readOzonPostingPages} from './marketplace-orders.js?v=0.2.429';
 import {redact} from './marketplace-api.js?v=0.2.392';
 import {bindTablePhotos,tableProductPhoto} from './marketplace-metrics.js?v=0.2.392';
+import {skuCopyButton} from './sku-copy.js?v=0.2.392';
 
 const sourcesByScheme={all:['ozon-fbs','ozon-fbo'],fbs:['ozon-fbs'],fbo:['ozon-fbo']};
 const text=value=>typeof value==='string'?value.trim():'';
@@ -136,7 +137,8 @@ function renderResults({sections,orders,available,partial},productsBySku){
      <tr class="analytics-cluster-group${section.unnamed?' analytics-cluster-unknown':''}"><th scope="rowgroup">${escape(section.name)}</th>${counts(section.orders,section.available,section.partial)}</tr>
      ${section.products.map(product=>`<tr><th scope="row"><div class="table-product-with-photo">
       ${tableProductPhoto(product,productsBySku.get(product.sku),'ozon')}
-      <span class="table-product-copy"><strong>${escape(product.name)}</strong>${product.sku&&product.name!==product.sku?`<small>${escape(product.sku)}</small>`:''}</span>
+      <span class="table-product-copy"><strong>${escape(product.name)}</strong>${product.sku?`
+       <span class="sku-with-copy analytics-cluster-sku">${product.name!==product.sku?`<small>${escape(product.sku)}</small>`:''}${skuCopyButton(product.sku)}</span>`:''}</span>
      </div></th>${counts(product.orders,product.available,product.partial)}</tr>`).join('')}
     </tbody>`).join('')}
     <tfoot><tr><th scope="row">Всего</th>${counts(orders,available,partial)}</tr></tfoot>

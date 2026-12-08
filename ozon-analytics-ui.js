@@ -1,6 +1,6 @@
 import {marketRequest} from './marketplace-api.js?v=0.2.392';
 import {accrualBreakdownVersion,analyticsGroups,dayKey,dateRange,parseAccrualTypes,fetchAccrualDay,analyticsPeriods,aggregateDays} from './ozon-analytics.js?v=0.2.392';
-import {mountOzonClusterOrders} from './ozon-cluster-orders.js?v=0.2.474';
+import {mountOzonClusterOrders} from './ozon-cluster-orders.js?v=0.2.476';
 import {loadWarehouseStocks} from './warehouse-stocks.js?v=0.2.474';
 import {mountSalesFunnel} from './sales-funnel.js?v=0.2.440';
 import {mountOzonPromotion} from './ozon-promotion-ui.js?v=0.2.447';

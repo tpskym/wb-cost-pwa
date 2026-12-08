@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
 import {clusterOrdersPeriod,loadOzonClusterOrders,mountOzonClusterOrders,summarizeOzonClusters} from '../ozon-cluster-orders.js';
+import {installSkuCopy} from '../sku-copy.js';
 
 const today='2026-11-16';
 const period=clusterOrdersPeriod('2026-11-01',today,today);
@@ -54,6 +55,8 @@ test('cluster orders read all requested Ozon pages and count split orders once p
 
 test('cluster report keeps stock across dates, updates it separately and retains each source after a failed refresh',async()=>{
  const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
+ const copied=[];
+ const disposeCopy=installSkuCopy(dom.window.document,{writeClipboard:async sku=>copied.push(sku)});
  const state={};
  let client='123',calls=0,stockCalls=0,orderFailed=false,stockFailed=false,stockQuantity=5;
  const options={
@@ -89,6 +92,12 @@ test('cluster report keeps stock across dates, updates it separately and retains
  fields.scheme.value='fbo';fields.scheme.dispatchEvent(new dom.window.Event('change'));
  fields.sku.value='stand-black';fields.sku.dispatchEvent(new dom.window.Event('input'));
  assert.deepEqual(totals(),['1','5']);
+ const copy=root.querySelector('[data-copy-sku="stand-black"]');
+ assert.equal(copy.getAttribute('aria-label'),'Скопировать артикул stand-black');
+ copy.dispatchEvent(new dom.window.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+ await Promise.resolve();
+ assert.deepEqual(copied,['stand-black']);
+ assert.match(copy.textContent,/Скопировано/);
  assert.equal(calls,2);
  fields.from.value='2026-11-06';fields.from.dispatchEvent(new dom.window.Event('change'));
  assert.deepEqual(totals(),['—','5']);
@@ -114,6 +123,7 @@ test('cluster report keeps stock across dates, updates it separately and retains
  assert.equal(root.querySelector('table'),null);
  assert.equal(root.querySelector('[name="sku"]').value,'stand-black');
  disposeNew();
+ disposeCopy();
  dom.window.close();
 });
 
