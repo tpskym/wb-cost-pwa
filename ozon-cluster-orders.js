@@ -3,6 +3,7 @@ import {orderRequest,readOzonPostingPages} from './marketplace-orders.js?v=0.2.4
 import {redact} from './marketplace-api.js?v=0.2.392';
 import {bindTablePhotos,tableProductPhoto} from './marketplace-metrics.js?v=0.2.392';
 import {skuCopyButton} from './sku-copy.js?v=0.2.392';
+import {openFunnelProductPicker} from './sales-funnel.js?v=0.2.477';
 
 const sourcesByScheme={all:['ozon-fbs','ozon-fbo'],fbs:['ozon-fbs'],fbo:['ozon-fbo']};
 const text=value=>typeof value==='string'?value.trim():'';
@@ -150,15 +151,18 @@ export function mountOzonClusterOrders({root,state={},database,getCredentials,ge
  request=orderRequest,loadStocks,now=()=>new Date()}){
  const today=dayKey(now());
  const filters=state.filters??={from:today.slice(0,8)+'01',to:today,sku:'',scheme:'all'};
- let controller=null,disposed=false;
+ let controller=null,disposed=false,articleDialog=null,articleChoices=[];
  root.innerHTML=`<section class="panel ozon-analytics">
   <div class="analytics-heading"><h1>Заказы и остатки по кластерам Ozon</h1><button type="button" data-clusters-api>Настроить доступ Ozon</button></div>
   <form class="analytics-controls analytics-cluster-controls">
    <label>С даты<input type="date" name="from" value="${escape(filters.from)}" max="${today}" required></label>
    <label>По дату<input type="date" name="to" value="${escape(filters.to)}" max="${today}" required></label>
    <label>Схема заказов<select name="scheme" class="ui-select"><option value="all">FBS и FBO</option><option value="fbs">Только FBS</option><option value="fbo">Только FBO</option></select></label>
-   <label>Артикул продавца<input name="sku" type="search" value="${escape(filters.sku)}" list="ozon-cluster-skus" placeholder="Все артикулы" autocomplete="off"></label>
-   <datalist id="ozon-cluster-skus"></datalist>
+   <div class="analytics-cluster-sku-filter">
+    <label for="ozon-cluster-sku">Артикул продавца</label>
+    <div><input id="ozon-cluster-sku" name="sku" type="search" value="${escape(filters.sku)}" placeholder="Все артикулы" autocomplete="off">
+     <button type="button" data-clusters-pick-sku aria-label="Выбрать артикул" aria-haspopup="dialog">Выбрать</button></div>
+   </div>
    <div class="analytics-cluster-actions">
     <button type="submit" class="primary" id="ozon-clusters-refresh">Загрузить заказы</button>
     <button type="button" data-clusters-stocks>Обновить остатки FBO</button>
@@ -172,6 +176,7 @@ export function mountOzonClusterOrders({root,state={},database,getCredentials,ge
  const form=root.querySelector('form'),result=root.querySelector('[data-cluster-results]');
  const orderStatus=root.querySelector('[data-clusters-orders-status]'),stockStatus=root.querySelector('[data-clusters-stocks-status]');
  const stop=root.querySelector('[data-clusters-stop]'),refreshStocks=root.querySelector('[data-clusters-stocks]');
+ const pickSku=root.querySelector('[data-clusters-pick-sku]');
  const {from,to,sku,scheme}=form.elements;
  scheme.value=filters.scheme;
 
@@ -179,13 +184,26 @@ export function mountOzonClusterOrders({root,state={},database,getCredentials,ge
  const snapshot=()=>state.stocks?.clientId===clientId()?state.stocks:null;
  const remember=()=>Object.assign(filters,{from:from.value,to:to.value,sku:sku.value.trim(),scheme:scheme.value});
  function updateArticles(){
-  const articles=new Set(getProducts().map(product=>text(product.sku)).filter(Boolean));
+  const choices=new Map();
+  const add=(row,product)=>{
+   const sku=text(row.sku);
+   if(!sku)return;
+   const existing=choices.get(sku);
+   if(existing){
+    if(!existing.name||existing.name===sku)existing.name=text(row.name)||existing.name;
+    existing.imageUrl||=row.imageUrl;
+    return;
+   }
+   choices.set(sku,{id:sku,sku,name:text(row.name)||sku,product,productGroup:product?.productGroup,
+    variantNote:product?.variantNote,imageUrl:row.imageUrl});
+  };
+  for(const product of getProducts())add(product,product);
   if(state.report?.clientId===clientId()){
-   for(const posting of state.report.postings)for(const product of posting.products)if(product.sku)articles.add(product.sku);
+   for(const posting of state.report.postings)for(const product of posting.products)add(product);
   }
-  for(const row of snapshot()?.rows??[])if(row.sku)articles.add(row.sku);
-  root.querySelector('datalist').innerHTML=[...articles].sort(compareText)
-   .map(article=>`<option value="${escape(article)}"></option>`).join('');
+  for(const row of snapshot()?.rows??[])add(row);
+  articleChoices=[...choices.values()].sort((a,b)=>compareText(a.name,b.name)||compareText(a.sku,b.sku));
+  pickSku.disabled=!!controller||!articleChoices.length;
  }
  function draw(){
   const report=state.report;
@@ -211,6 +229,15 @@ export function mountOzonClusterOrders({root,state={},database,getCredentials,ge
   draw();
  }
  from.onchange=to.onchange=scheme.onchange=sku.oninput=change;
+ pickSku.onclick=()=>{
+  if(pickSku.disabled||articleDialog?.open)return;
+  articleDialog=openFunnelProductPicker({
+   button:pickSku,products:articleChoices,selectedId:filters.sku,
+   renderPhoto:choice=>tableProductPhoto(choice,choice.product,'ozon'),
+   hydrateProductImages:dialog=>bindTablePhotos(dialog,database),
+   onSelect:article=>{sku.value=article;change();}
+  });
+ };
  root.querySelector('[data-clusters-api]').onclick=onOpenApi;
  stop.onclick=()=>controller?.abort();
 
@@ -225,7 +252,7 @@ export function mountOzonClusterOrders({root,state={},database,getCredentials,ge
    if(!account||!credentials.ozonKey)throw Error('Добавьте Client-Id и API-ключ Ozon в разделе «API и доступы».');
   }catch(error){status.textContent=error.message;return;}
   controller=new AbortController();
-  const {signal}=controller,controls=[from,to,sku,scheme,form.querySelector('[type="submit"]'),refreshStocks];
+  const {signal}=controller,controls=[from,to,sku,scheme,form.querySelector('[type="submit"]'),refreshStocks,pickSku];
   controls.forEach(control=>control.disabled=true);
   stop.hidden=false;
   const load=async (target,label,read,store)=>{
@@ -254,12 +281,16 @@ export function mountOzonClusterOrders({root,state={},database,getCredentials,ge
    await Promise.all(operations);
   }finally{
    controller=null;
-   if(!disposed){controls.forEach(control=>control.disabled=false);stop.hidden=true;}
+   if(!disposed){
+    controls.forEach(control=>control.disabled=false);
+    pickSku.disabled=!articleChoices.length;
+    stop.hidden=true;
+   }
   }
  }
  form.onsubmit=event=>{event.preventDefault();return refresh(true);};
  refreshStocks.onclick=()=>refresh(false);
  updateArticles();
  draw();
- return ()=>{disposed=true;controller?.abort();};
+ return ()=>{disposed=true;controller?.abort();if(articleDialog?.open)articleDialog.close();};
 }

@@ -154,7 +154,7 @@ function reportMarkup(filters,results){
   </div>`;
 }
 
-export function openFunnelProductPicker({button,products,selectedId,hydrateProductImages=()=>{},onSelect}){
+export function openFunnelProductPicker({button,products,selectedId,hydrateProductImages=()=>{},renderPhoto,onSelect}){
  const doc=button.ownerDocument;
  const groups=new Map();
  for(const product of products){
@@ -172,7 +172,7 @@ export function openFunnelProductPicker({button,products,selectedId,hydrateProdu
    <legend>${escape(group||'Без группы')} · ${items.length}</legend>
    ${items.map(product=>`<label>
     <input type="radio" name="target" value="${escape(product.id)}" ${product.id===selectedId?'checked':''}>
-    <img data-product-image="${escape(product.id)}" alt="" hidden>
+    ${renderPhoto?renderPhoto(product):`<img data-product-image="${escape(product.id)}" alt="" hidden>`}
     <span><strong>${escape(product.sku)}</strong><small>${escape([product.name,product.variantNote].filter(Boolean).join(' · '))}</small></span>
    </label>`).join('')}
   </fieldset>`).join('')}</div>

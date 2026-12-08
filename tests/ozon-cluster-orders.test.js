@@ -55,12 +55,15 @@ test('cluster orders read all requested Ozon pages and count split orders once p
 
 test('cluster report keeps stock across dates, updates it separately and retains each source after a failed refresh',async()=>{
  const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
+ const dialogType=dom.window.HTMLDialogElement;
+ dialogType.prototype.showModal=function(){this.open=true;};
+ dialogType.prototype.close=function(){this.open=false;this.dispatchEvent(new dom.window.Event('close'));};
  const copied=[];
  const disposeCopy=installSkuCopy(dom.window.document,{writeClipboard:async sku=>copied.push(sku)});
  const state={};
  let client='123',calls=0,stockCalls=0,orderFailed=false,stockFailed=false,stockQuantity=5;
  const options={
-  root,state,getCredentials:()=>({ozonClient:client,ozonKey:'demo-key'}),getProducts:()=>[{sku:'stand-white'}],
+  root,state,getCredentials:()=>({ozonClient:client,ozonKey:'demo-key'}),getProducts:()=>[{sku:'stand-white',id:'local-stand'}],
   now:()=>new Date('2026-11-16T12:00:00Z'),
   request:async operation=>{
    calls++;
@@ -90,7 +93,17 @@ test('cluster report keeps stock across dates, updates it separately and retains
  assert.doesNotMatch(table.innerHTML,/<Казань>/);
 
  fields.scheme.value='fbo';fields.scheme.dispatchEvent(new dom.window.Event('change'));
- fields.sku.value='stand-black';fields.sku.dispatchEvent(new dom.window.Event('input'));
+ root.querySelector('[data-clusters-pick-sku]').click();
+ const picker=dom.window.document.querySelector('dialog');
+ assert.ok(picker.querySelector('[data-stored-photo-product="local-stand"]'));
+ assert.ok(picker.querySelector('[data-stored-photo-sku="stand-black"]'));
+ const search=picker.querySelector('input[type="search"]');
+ search.value='Подставка';search.dispatchEvent(new dom.window.Event('input'));
+ assert.deepEqual([...picker.querySelectorAll('label:not([hidden]) input[type="radio"]')].map(input=>input.value),['stand-black']);
+ picker.querySelector('input[value="stand-black"]').click();
+ picker.querySelector('form').onsubmit(new dom.window.Event('submit',{cancelable:true}));
+ assert.equal(fields.sku.value,'stand-black');
+ assert.equal(picker.isConnected,false);
  assert.deepEqual(totals(),['1','5']);
  const copy=root.querySelector('[data-copy-sku="stand-black"]');
  assert.equal(copy.getAttribute('aria-label'),'Скопировать артикул stand-black');
