@@ -1311,6 +1311,7 @@ main[data-workspace="analytics"]{max-width:none;padding-inline:clamp(16px,2vw,28
 .wb-funnel-table th:first-child{position:sticky;left:0;min-width:220px;max-width:270px}
 .wb-funnel-table thead th:first-child{z-index:3}
 .wb-funnel-table tbody th:first-child{z-index:1;background:#fff}
+.wb-funnel-table .analytics-cluster-group th:first-child{background:inherit}
 .wb-funnel-table .table-product-copy{min-width:0}
 .wb-funnel-table small{color:#647268;font-weight:450}
 .wb-funnel-sku{align-items:center;flex-wrap:wrap}

@@ -83,42 +83,58 @@ test('WB reads all funnel report pages with the immediately preceding period',as
  assert.equal(report.rows.at(-1).comparison.cartCountDynamic,-20);
 });
 
-test('funnel shows the WB assortment without a selected product and keeps the last report after a failed refresh',async()=>{
+test('funnel automatically loads and groups WB listings without a selection and retains the report after a failed refresh',async()=>{
  const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
- const entries=Array.from({length:41},(_,i)=>wbEntry(i+1,i===0?'<Подставка>':`Товар ${i+1}`));
- let fail=false;
+ const entries=Array.from({length:41},(_,i)=>wbEntry(i+1,[0,2].includes(i)?'<Подставка>':`Товар ${i+1}`));
+ const state={filters:{...filters,productId:''}};
+ let fail=false,completeDateChange;
+ const dateChange=new Promise(resolve=>{completeDateChange=resolve;});
+ const requests=[];
  const dispose=mountSalesFunnel({
-  root,state:{filters:{...filters,productId:''}},getCredentials:()=>({wbToken:'test-wb'}),
+  root,state,getCredentials:()=>({wbToken:'test-wb'}),
+  getProducts:()=>[{id:'sku-1',sku:'sku-1',name:'<Подставка>'},{id:'sku-3',sku:'sku-3',name:'<Подставка>'}],
   now:()=>new Date('2026-11-20T12:00:00Z'),
   request:async(market,operation,credentials,body)=>{
    assert.equal(market,'wb');
    assert.equal(operation,'salesFunnel');
    assert.deepEqual(body.nmIds,[]);
+   requests.push(body.selectedPeriod);
    if(fail)throw Error('WB временно недоступен');
+   if(body.selectedPeriod.start==='2026-11-02')completeDateChange();
+   if(body.selectedPeriod.start!==filters.from)return {data:{currency:'RUB',products:[]}};
    return {data:{currency:'RUB',products:entries}};
   }
  });
- const form=root.querySelector('form'),submitter=form.querySelector('[data-funnel-wb-all]');
- const load=()=>form.onsubmit({submitter,preventDefault(){}});
- await load();
+ const form=root.querySelector('form');
  const report=root.querySelector('[data-wb-funnel-results]');
+ assert.equal(root.querySelector('#funnel-product-name').textContent,'Все товары WB');
+ await new Promise(setImmediate);
+ assert.deepEqual(requests,[{start:filters.from,end:filters.to}]);
  assert.equal(report.hidden,false);
  assert.match(report.textContent,/22\.10\.2026 — 31\.10\.2026/);
- assert.equal(report.querySelectorAll('tbody tr').length,40);
- assert.match(report.querySelector('tbody tr').textContent,/<Подставка>/);
- assert.match(report.querySelector('tbody tr').textContent,/12,7 %/);
- assert.match(report.querySelector('tbody tr').textContent,/\+25 %/);
- assert.match(report.querySelector('tbody tr').textContent,/-3 п\. п\./);
+ assert.equal(report.querySelectorAll('tbody th[scope="row"]').length,40);
+ assert.equal(report.querySelector('th[scope="rowgroup"]').textContent,'<Подставка>');
+ assert.deepEqual([...report.querySelector('tbody').querySelectorAll('[data-copy-sku]')].map(button=>button.dataset.copySku),['sku-1','sku-3']);
+ const firstRow=report.querySelector('th[scope="row"]').closest('tr');
+ assert.match(firstRow.textContent,/12,7 %/);
+ assert.match(firstRow.textContent,/\+25 %/);
+ assert.match(firstRow.textContent,/-3 п\. п\./);
  assert.ok(report.querySelector('[data-copy-sku="sku-1"]'));
  report.querySelector('[data-wb-funnel-page="1"]').click();
  assert.equal(report.querySelectorAll('tbody tr').length,1);
  assert.match(report.querySelector('tbody tr').textContent,/sku-41/);
  fail=true;
- await load();
+ await form.onsubmit({preventDefault(){}});
  assert.match(root.querySelector('.analytics-status').textContent,/временно недоступен/);
  assert.match(report.querySelector('tbody tr').textContent,/sku-41/);
- form.elements.from.value='2026-11-02';form.oninput();
+ fail=false;
+ form.elements.from.value='2026-11-02';form.onchange();
  assert.equal(report.hidden,true);
+ await dateChange;
+ await new Promise(setImmediate);
+ assert.equal(report.hidden,false);
+ assert.equal(requests.at(-1).start,'2026-11-02');
+ assert.match(report.textContent,/02\.11\.2026 — 10\.11\.2026/);
  dispose();
  dom.window.close();
 });
@@ -163,7 +179,7 @@ test('funnel uses the chosen catalogue product and keeps resolved IDs when analy
  let requestCount=0;
  const dispose=mountSalesFunnel({
   root,getCredentials:()=>({wbToken:'test-wb',ozonClient:'91',ozonKey:'test-ozon'}),onOpenApi:()=>{},
-  getProducts:()=>products,getSelectedProductId:()=>products[1].id,
+  state:{filters:{...filters,productId:products[1].id}},getProducts:()=>products,
   now:()=>new Date('2026-11-20T12:00:00Z'),
   request:async (market,operation,_credentials,body)=>{
    requestCount++;
@@ -171,6 +187,7 @@ test('funnel uses the chosen catalogue product and keeps resolved IDs when analy
     assert.equal(body.settings.filter.textSearch,filters.sku);
     return {cards:[{vendorCode:filters.sku,nmID:42}]};
    }
+   if(market==='wb'&&body.nmIds.length===0)return wbReport;
    if(market==='wb')throw Error('HTTP 403 <test-wb>');
    if(operation==='sellerInfo')return {subscription:{type:'PREMIUM_PLUS'}};
    if(operation==='info'){
@@ -213,7 +230,15 @@ test('funnel uses the chosen catalogue product and keeps resolved IDs when analy
  assert.equal(picker.textContent,'Другой товар · other-sku');
  assert.equal(root.querySelector('table'),null);
  picker.click();
- assert.equal(dom.window.document.querySelector('dialog input:checked').value,'first');
+ dialog=dom.window.document.querySelector('dialog[open]');
+ assert.equal(dialog.querySelector('input:checked').value,'first');
+ dialog.querySelector('input[value=""]').click();
+ dialog.querySelector('button[type="submit"]').click();
+ await new Promise(setImmediate);
+ assert.equal(picker.textContent,'Все товары WB');
+ assert.equal(root.querySelector('[data-wb-funnel-results]').hidden,false);
+ assert.equal(root.querySelector('[data-funnel-results]').textContent,'');
+ picker.click();
  dispose();
  assert.equal(dom.window.document.querySelector('dialog'),null);
  dom.window.close();

@@ -211,26 +211,50 @@ function wbDelta(row,key){
 }
 
 const wbViewPageSize=40;
+function groupWbRows(rows,productsBySku){
+ const groups=new Map();
+ for(const row of rows){
+  const product=productsBySku.get(row.sku);
+  const groupName=product?.productGroup?.trim();
+  const name=groupName||product?.name?.trim()||row.name;
+  const keyName=name.replace(/\s+/g,' ').toLocaleLowerCase('ru-RU');
+  const key=groupName?JSON.stringify(['catalogue',keyName]):
+   JSON.stringify(['title',row.category,name==='Товар WB'?row.id:keyName]);
+  if(!groups.has(key))groups.set(key,{name,rows:[]});
+  groups.get(key).rows.push(row);
+ }
+ return [...groups.values()];
+}
+
 function wbReportMarkup({rows,currency,pastPeriod},filters,productsBySku,page){
  const header=`<h2>Этапы воронки продаж WB</h2><p class="analytics-coverage">
   ${dateLabel(filters.from)} — ${dateLabel(filters.to)}${pastPeriod?' · Сравнение с '+dateLabel(pastPeriod.start)+' — '+dateLabel(pastPeriod.end):''}</p>`;
  if(!rows.length)return header+'<p class="analytics-empty">WB не вернул карточки за выбранный период.</p>';
  const start=page*wbViewPageSize;
- const pageRows=rows.slice(start,start+wbViewPageSize);
+ const pageRows=groupWbRows(rows,productsBySku).flatMap(group=>group.rows.map(row=>({row,group})))
+  .slice(start,start+wbViewPageSize);
  const pagination=rows.length>wbViewPageSize?`<div class="table-pagination wb-funnel-pages">
   <button type="button" data-wb-funnel-page="-1" ${page===0?'disabled':''}>Назад</button>
   <span aria-live="polite">${start+1}–${start+pageRows.length} из ${rows.length}</span>
   <button type="button" data-wb-funnel-page="1" ${start+pageRows.length===rows.length?'disabled':''}>Далее</button>
  </div>`:'';
+ const rowMarkup=row=>`<tr><th scope="row"><div class="table-product-with-photo">
+  ${tableProductPhoto(row,productsBySku.get(row.sku),'wb')}<span class="table-product-copy"><strong>${escape(row.name)}</strong>
+   ${row.category?`<small>${escape(row.category)}</small>`:''}
+   ${row.sku?`<span class="sku-with-copy wb-funnel-sku"><small>${escape(row.sku)}</small>${skuCopyButton(row.sku)}</span>`:''}
+   <small>WB № ${row.id}</small>
+  </span></div></th>${wbColumns.map(([key,,kind])=>`<td>${formatMetric(row.totals?.[key],kind,currency)}${wbDelta(row,key)}</td>`).join('')}</tr>`;
+ const groups=new Map();
+ for(const {row,group} of pageRows){
+  if(!groups.has(group))groups.set(group,[]);
+  groups.get(group).push(row);
+ }
  return header+`<div class="analytics-cluster-results" role="region" aria-label="Воронка WB по товарам" tabindex="0">
   <table class="analytics-cluster-table wb-funnel-table">
    <thead><tr><th scope="col">Товар</th>${wbColumns.map(([,label])=>`<th scope="col">${label}</th>`).join('')}</tr></thead>
-   <tbody>${pageRows.map(row=>`<tr><th scope="row"><div class="table-product-with-photo">
-    ${tableProductPhoto(row,productsBySku.get(row.sku),'wb')}<span class="table-product-copy"><strong>${escape(row.name)}</strong>
-     ${row.category?`<small>${escape(row.category)}</small>`:''}
-     ${row.sku?`<span class="sku-with-copy wb-funnel-sku"><small>${escape(row.sku)}</small>${skuCopyButton(row.sku)}</span>`:''}
-     <small>WB № ${row.id}</small>
-    </span></div></th>${wbColumns.map(([key,,kind])=>`<td>${formatMetric(row.totals?.[key],kind,currency)}${wbDelta(row,key)}</td>`).join('')}</tr>`).join('')}</tbody>
+   ${[...groups].map(([group,members])=>`<tbody>
+    ${group.rows.length>1?`<tr class="analytics-cluster-group"><th scope="rowgroup">${escape(group.name)}</th><td colspan="${wbColumns.length}" aria-hidden="true"></td></tr>`:''}
+    ${members.map(rowMarkup).join('')}</tbody>`).join('')}
   </table>
  </div>`+pagination+'<p class="analytics-coverage">Показы и CTR доступны в кабинете WB с подпиской «Джем».</p>';
 }
@@ -256,7 +280,7 @@ function reportMarkup(filters,results){
   </div>`;
 }
 
-export function openFunnelProductPicker({button,products,selectedId,hydrateProductImages=()=>{},renderPhoto,onSelect}){
+export function openFunnelProductPicker({button,products,selectedId,allLabel,hydrateProductImages=()=>{},renderPhoto,onSelect}){
  const doc=button.ownerDocument;
  const groups=new Map();
  for(const product of products){
@@ -270,7 +294,9 @@ export function openFunnelProductPicker({button,products,selectedId,hydrateProdu
  dialog.innerHTML=`<form method="dialog">
   <div class="modal-head"><h2 id="funnel-product-picker-title">Выберите товар</h2></div>
   <input type="search" aria-label="Найти товар" placeholder="Название, артикул, вариант или группа" autofocus>
-  <div class="marketplace-profit-targets">${[...groups].map(([group,items])=>`<fieldset>
+  <div class="marketplace-profit-targets">
+  ${allLabel?`<label><input type="radio" name="target" value="" ${selectedId===''?'checked':''}><strong>${escape(allLabel)}</strong></label>`:''}
+  ${[...groups].map(([group,items])=>`<fieldset>
    <legend>${escape(group||'Без группы')} · ${items.length}</legend>
    ${items.map(product=>`<label>
     <input type="radio" name="target" value="${escape(product.id)}" ${product.id===selectedId?'checked':''}>
@@ -279,7 +305,7 @@ export function openFunnelProductPicker({button,products,selectedId,hydrateProdu
    </label>`).join('')}
   </fieldset>`).join('')}</div>
   <p data-funnel-product-empty role="status" hidden>Товары не найдены.</p>
-  <div class="sync-actions"><button type="submit" class="primary">Выбрать товар</button><button type="button">Отмена</button></div>
+  <div class="sync-actions"><button type="submit" class="primary">${allLabel?'Применить':'Выбрать товар'}</button><button type="button">Отмена</button></div>
  </form>`;
  const form=dialog.querySelector('form');
  const search=form.querySelector('input[type="search"]');
@@ -319,27 +345,25 @@ export function openFunnelProductPicker({button,products,selectedId,hydrateProdu
  return dialog;
 }
 
-export function mountSalesFunnel({root,state={},database,getCredentials,getProducts=()=>[],getSelectedProductId=()=>'',hydrateProductImages=()=>{},onOpenApi,request=marketRequest,now=()=>new Date()}){
+export function mountSalesFunnel({root,state={},database,getCredentials,getProducts=()=>[],hydrateProductImages=()=>{},onOpenApi,request=marketRequest,now=()=>new Date()}){
  const today=dayKey(now());
  const filters=state.filters??={from:today.slice(0,8)+'01',to:today,productId:''};
  const products=getProducts().filter(product=>product.sku?.trim());
  const byId=new Map(products.map(product=>[product.id,product]));
  const productsBySku=new Map(products.map(product=>[product.sku.trim(),product]));
- const selectedId=getSelectedProductId();
- if(!byId.has(filters.productId))filters.productId=byId.has(selectedId)?selectedId:'';
+ if(!byId.has(filters.productId))filters.productId='';
  const title=product=>[product.name,product.variantNote,product.sku.trim()].filter(Boolean).join(' · ');
  const earliest=dayKey(new Date(Date.parse(today+'T12:00:00Z')-364*86400000));
- let controller,productDialog,disposed=false,wbPage=0,renderedWb,renderedWbPage;
+ let controller,productDialog,dateTimer,disposed=false,wbPage=0,renderedWb,renderedWbPage;
  root.innerHTML=`<section class="panel ozon-analytics">
   <div class="analytics-heading"><h1>Воронка</h1><button type="button" data-funnel-access>Настроить доступ API</button></div>
   <form class="analytics-controls funnel-controls">
-   <div class="funnel-product"><span id="funnel-product-label">Товар из «Себестоимости»</span>
+   <div class="funnel-product"><span id="funnel-product-label">Товар</span>
     <button type="button" class="ui-select" aria-haspopup="dialog" aria-labelledby="funnel-product-label funnel-product-name" data-funnel-product ${products.length?'':'disabled'}><span id="funnel-product-name"></span></button>
    </div>
    <label>С даты<input name="from" type="date" value="${escape(filters.from)}" min="${earliest}" max="${today}" required></label>
    <label>По дату<input name="to" type="date" value="${escape(filters.to)}" min="${earliest}" max="${today}" required></label>
-   <div class="funnel-actions"><button type="submit" class="primary" ${products.length?'':'disabled'}>Загрузить WB и Ozon</button>
-    <button type="submit" data-funnel-wb-all>Воронка WB по всем товарам</button>
+   <div class="funnel-actions"><button type="submit" class="primary"></button>
     <button type="button" data-funnel-stop hidden>Стоп</button></div>
   </form>
   <p class="analytics-status" role="status"></p>
@@ -351,21 +375,26 @@ export function mountSalesFunnel({root,state={},database,getCredentials,getProdu
  const wbResult=root.querySelector('[data-wb-funnel-results]');
  const productButton=form.querySelector('[data-funnel-product]');
  const productName=productButton.querySelector('span');
+ const submit=form.querySelector('button[type="submit"]');
  const controls=[...form.querySelectorAll('input:enabled,button[type="submit"]:enabled,[data-funnel-product]:enabled')];
  const filterNames=['from','to'];
  const remember=()=>{for(const name of filterNames)filters[name]=form.elements.namedItem(name).value;};
  const identity=credentials=>[credentials.wbToken,credentials.ozonClient,credentials.ozonKey].join('\u0000');
  const selectedSku=()=>byId.get(filters.productId)?.sku.trim()||'';
  const filterKey=()=>JSON.stringify([filters.productId,selectedSku(),filters.from,filters.to]);
+ const matchingWb=token=>{
+  const wb=state.wbReport;
+  return wb&&wb.from===filters.from&&wb.to===filters.to&&wb.account===token?wb:null;
+ };
 
  function draw(){
   const product=byId.get(filters.productId);
-  productName.textContent=product?title(product):'Выбрать товар';
+  productName.textContent=product?title(product):'Все товары WB';
   productButton.title=product?title(product):'';
+  submit.textContent=product?'Загрузить WB и Ozon':'Обновить воронку WB';
   const report=state.report;
   const credentials=getCredentials();
-  const wb=state.wbReport;
-  const visibleWb=wb&&wb.from===filters.from&&wb.to===filters.to&&wb.account===credentials.wbToken?wb:null;
+  const visibleWb=product?null:matchingWb(credentials.wbToken);
   if(visibleWb!==renderedWb||wbPage!==renderedWbPage){
    renderedWb=visibleWb;
    renderedWbPage=wbPage;
@@ -373,9 +402,9 @@ export function mountSalesFunnel({root,state={},database,getCredentials,getProdu
    wbResult.innerHTML=visibleWb?wbReportMarkup(visibleWb.data,filters,productsBySku,wbPage):'';
    if(visibleWb)bindTablePhotos(wbResult,database);
   }
-  result.innerHTML=report?.key===filterKey()&&report.account===identity(credentials)?
+  result.innerHTML=product&&report?.key===filterKey()&&report.account===identity(credentials)?
    reportMarkup({...filters,sku:selectedSku()},report.results):
-   visibleWb?'':`<p class="analytics-empty">Выберите товар для сравнения WB и Ozon или загрузите воронку по всем товарам WB за выбранный период.</p>`;
+   product?`<p class="analytics-empty">Загрузите воронку выбранного товара для сравнения WB и Ozon.</p>`:'';
  }
  wbResult.onclick=event=>{
   const button=event.target.closest('[data-wb-funnel-page]');
@@ -386,30 +415,45 @@ export function mountSalesFunnel({root,state={},database,getCredentials,getProdu
    wbResult.querySelector('[data-wb-funnel-page]:enabled');
   next?.focus({preventScroll:true});
  };
- form.oninput=()=>{if(controller)return;remember();status.textContent='';draw();};
+ function ensureWbReport(){
+  if(!filters.productId&&!matchingWb(getCredentials().wbToken))return loadReport();
+ }
+ form.onchange=()=>{
+  if(controller)return;
+  remember();
+  status.textContent='';
+  draw();
+  clearTimeout(dateTimer);
+  dateTimer=setTimeout(ensureWbReport,300);
+ };
  productButton.onclick=()=>{
   if(productDialog?.open)return;
-  productDialog=openFunnelProductPicker({button:productButton,products,selectedId:filters.productId,hydrateProductImages,onSelect:id=>{
+  productDialog=openFunnelProductPicker({button:productButton,products,selectedId:filters.productId,allLabel:'Все товары WB',hydrateProductImages,onSelect:id=>{
+   clearTimeout(dateTimer);
    filters.productId=id;
    status.textContent='';
    draw();
+   queueMicrotask(ensureWbReport);
   }});
  };
  root.querySelector('[data-funnel-access]').onclick=onOpenApi;
  stop.onclick=()=>controller?.abort();
 
- form.onsubmit=async event=>{
-  event.preventDefault();
-  if(controller)return;
+ async function loadReport(){
+  if(controller||disposed)return;
+  clearTimeout(dateTimer);
   remember();
   const {from,to}=filters,sku=selectedSku();
-  const allWb=!!event.submitter?.hasAttribute('data-funnel-wb-all');
+  const allWb=!sku;
   if(!validDay(from)||!validDay(to)||from>to||from<earliest||to>dayKey(now())){
    status.textContent='Укажите даты в пределах последних 365 дней.';return;
   }
-  if(!allWb&&!sku){status.textContent='Выберите товар из «Себестоимости».';return;}
   const selection={from,to,sku};
   const credentials=getCredentials(),account=identity(credentials);
+  if(allWb&&!credentials.wbToken){
+   status.textContent='Добавьте ключ WB в разделе «API и доступы».';
+   return;
+  }
   controller=new AbortController();
   const {signal}=controller;
   const report={key:filterKey(),account,results:{wb:{},ozon:{}}};
@@ -445,7 +489,6 @@ export function mountSalesFunnel({root,state={},database,getCredentials,getProdu
   }
   try{
    if(allWb){
-    if(!credentials.wbToken)throw Error('Добавьте ключ WB в разделе «API и доступы».');
     status.textContent='Загружаем воронку WB по товарам…';
     const data=await loadWbFunnelReport({from,to,earliest},call('wb'),{
      signal,onProgress:message=>{status.textContent=message;}
@@ -468,7 +511,9 @@ export function mountSalesFunnel({root,state={},database,getCredentials,getProdu
    controller=null;
    if(!disposed){controls.forEach(control=>control.disabled=false);stop.hidden=true;}
   }
- };
+ }
+ form.onsubmit=event=>{event.preventDefault();return loadReport();};
  draw();
- return ()=>{disposed=true;controller?.abort();productDialog?.remove();};
+ ensureWbReport();
+ return ()=>{disposed=true;clearTimeout(dateTimer);controller?.abort();productDialog?.remove();};
 }

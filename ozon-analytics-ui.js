@@ -2,7 +2,7 @@ import {marketRequest} from './marketplace-api.js?v=0.2.392';
 import {accrualBreakdownVersion,analyticsGroups,dayKey,dateRange,parseAccrualTypes,fetchAccrualDay,analyticsPeriods,aggregateDays} from './ozon-analytics.js?v=0.2.392';
 import {mountOzonClusterOrders} from './ozon-cluster-orders.js?v=0.2.478';
 import {loadWarehouseStocks} from './warehouse-stocks.js?v=0.2.474';
-import {mountSalesFunnel} from './sales-funnel.js?v=0.2.481';
+import {mountSalesFunnel} from './sales-funnel.js?v=0.2.482';
 import {mountOzonPromotion} from './ozon-promotion-ui.js?v=0.2.447';
 import {loadWbAccrualDays,requestWbFinanceReport,wbAccrualDays,wbAnalyticsGroups,wbSellerId} from './wb-analytics.js?v=0.2.397';
 import {mountProductOrdersReport} from './marketplace-orders.js?v=0.2.472';
@@ -54,7 +54,7 @@ export function mountAnalyticsWorkspace({root,state,database,profitForRow,saveOr
   accruals:root=>mountAccrualAnalytics({root,getState,commitDay,getWbState,commitWbDays,getCredentials,onOpenApi}),
   'product-orders':root=>mountProductOrdersReport({root,database,state:state.productOrders??={},profitForRow,save:saveOrders,getCredentials}),
   clusters:root=>mountOzonClusterOrders({root,state:state.clusters??={},database,getCredentials,getProducts,onOpenApi,loadStocks:requestClusterStocks}),
-  funnel:root=>mountSalesFunnel({root,state:state.funnel??={},database,getCredentials,getProducts,getSelectedProductId,hydrateProductImages,onOpenApi}),
+  funnel:root=>mountSalesFunnel({root,state:state.funnel??={},database,getCredentials,getProducts,hydrateProductImages,onOpenApi}),
   promotion:root=>mountOzonPromotion({root,state:state.promotion??={},getCredentials,getProducts,getSelectedProductId,
    hydrateProductImages,getPromotion,savePromotion,onOpenApi})
  };
