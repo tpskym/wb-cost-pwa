@@ -1304,6 +1304,25 @@ main[data-workspace="analytics"]{max-width:none;padding-inline:clamp(16px,2vw,28
 .funnel-sources p{margin:6px 0 0;font-size:13px;color:#5c6c59;line-height:1.5}
 .funnel-table th:first-child{width:56%}
 .funnel-table td{white-space:nowrap}
+.wb-funnel-report{margin:24px 0}
+.wb-funnel-report h2{margin-bottom:0}
+.analytics-cluster-table.wb-funnel-table{min-width:1420px;table-layout:auto}
+.wb-funnel-table th[scope="col"]:not(:first-child){width:auto;min-width:88px}
+.wb-funnel-table th:first-child{position:sticky;left:0;min-width:220px;max-width:270px}
+.wb-funnel-table thead th:first-child{z-index:3}
+.wb-funnel-table tbody th:first-child{z-index:1;background:#fff}
+.wb-funnel-table .table-product-copy{min-width:0}
+.wb-funnel-table small{color:#647268;font-weight:450}
+.wb-funnel-sku{align-items:center;flex-wrap:wrap}
+.wb-funnel-sku small{margin:0}
+.wb-funnel-table .funnel-change{display:block;margin-top:4px}
+.wb-funnel-table .funnel-change[data-direction=up]{color:#376b40}
+.wb-funnel-table .funnel-change[data-direction=down]{color:#a3483f}
+.wb-funnel-pages button{min-height:44px;font-size:14px}
+@media(max-width:600px){
+ .wb-funnel-table th:first-child{min-width:142px;max-width:142px}
+ .wb-funnel-table .table-product-with-photo{align-items:flex-start}
+}
 .promotion-actions{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin:16px 0}
 .promotion-report .funnel-controls{grid-template-columns:minmax(0,1fr)}
 .promotion-report .promotion-daily-filters{grid-template-columns:repeat(2,minmax(0,1fr))}

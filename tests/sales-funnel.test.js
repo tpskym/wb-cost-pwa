@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {JSDOM} from 'jsdom';
-import {loadOzonFunnel,loadWbFunnel,mountSalesFunnel} from '../sales-funnel.js';
+import {loadOzonFunnel,loadWbFunnel,loadWbFunnelReport,mountSalesFunnel} from '../sales-funnel.js';
 import {marketRequest} from '../marketplace-api.js';
 
 const filters={from:'2026-11-01',to:'2026-11-10',sku:'test-sku'};
-const wbReport={data:{products:[{product:{nmId:42},statistic:{selected:{
- period:{start:filters.from,end:filters.to},openCount:50,cartCount:12,orderCount:8,buyoutCount:5
-}}}]}};
+const wbSelected={
+ period:{start:filters.from,end:filters.to},openCount:50,cartCount:12,orderCount:8,buyoutCount:5,
+ orderSum:2400,buyoutSum:1500,cancelCount:0,addToWishlist:3,shareOrderPercent:12.7,
+ conversions:{addToCartPercent:24,cartToOrderPercent:67,buyoutPercent:63}
+};
+const wbEntry=(id,name='Подставка')=>({product:{nmId:id,title:name,vendorCode:`sku-${id}`,subjectName:'Товары для дома'},
+ statistic:{selected:wbSelected,past:{period:{start:'2026-10-22',end:'2026-10-31'}},
+  comparison:{openCountDynamic:25,cartCountDynamic:-20,conversions:{addToCartPercent:-3}}}});
+const wbReport={data:{currency:'RUB',products:[wbEntry(42)]}};
 const ozonRow=(id,metrics)=>({dimensions:[{id}],metrics});
 
 test('funnel endpoints use their official read-only routes and seller credentials',async()=>{
@@ -40,10 +46,71 @@ test('WB resolves the exact article and reports date-specific funnel totals',asy
   return wbReport;
  });
  assert.deepEqual(wb.ids,['42']);
- assert.deepEqual(wb.totals,{opens:50,cart:12,ordered:8,bought:5});
+ assert.deepEqual(wb.totals,{
+  opens:50,cart:12,wishlist:3,ordered:8,orderSum:2400,bought:5,buyoutSum:1500,cancelled:0,cancelSum:null,
+  share:12.7,cartRate:24,orderRate:67,buyoutRate:63
+ });
  const missing=await loadWbFunnel(filters,async operation=>operation==='list'?
   {cards:[{vendorCode:filters.sku,nmID:43}]}:wbReport);
  assert.equal(missing.totals,null);
+});
+
+test('WB reads all funnel report pages with the immediately preceding period',async()=>{
+ const requests=[],waits=[];
+ const first=Array.from({length:1000},(_,i)=>wbEntry(i+1));
+ const report=await loadWbFunnelReport(filters,async (operation,body)=>{
+  assert.equal(operation,'salesFunnel');
+  assert.deepEqual(body.nmIds,[]);
+  assert.deepEqual(body.pastPeriod,{start:'2026-10-22',end:'2026-10-31'});
+  assert.deepEqual(body.orderBy,{field:'orderCount',mode:'desc'});
+  requests.push(body.offset);
+  return {data:{currency:'RUB',products:body.offset===0?first:[wbEntry(1001)]}};
+ },{pause:async (_,ms)=>waits.push(ms)});
+ assert.deepEqual(requests,[0,1000]);
+ assert.deepEqual(waits,[20000]);
+ assert.equal(report.rows.length,1001);
+ assert.equal(report.rows.at(-1).sku,'sku-1001');
+ assert.equal(report.rows.at(-1).comparison.cartCountDynamic,-20);
+});
+
+test('funnel shows the WB assortment without a selected product and keeps the last report after a failed refresh',async()=>{
+ const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
+ const entries=Array.from({length:41},(_,i)=>wbEntry(i+1,i===0?'<Подставка>':`Товар ${i+1}`));
+ let fail=false;
+ const dispose=mountSalesFunnel({
+  root,state:{filters:{...filters,productId:''}},getCredentials:()=>({wbToken:'test-wb'}),
+  now:()=>new Date('2026-11-20T12:00:00Z'),
+  request:async(market,operation,credentials,body)=>{
+   assert.equal(market,'wb');
+   assert.equal(operation,'salesFunnel');
+   assert.deepEqual(body.nmIds,[]);
+   if(fail)throw Error('WB временно недоступен');
+   return {data:{currency:'RUB',products:entries}};
+  }
+ });
+ const form=root.querySelector('form'),submitter=form.querySelector('[data-funnel-wb-all]');
+ const load=()=>form.onsubmit({submitter,preventDefault(){}});
+ await load();
+ const report=root.querySelector('[data-wb-funnel-results]');
+ assert.equal(report.hidden,false);
+ assert.match(report.textContent,/22\.10\.2026 — 31\.10\.2026/);
+ assert.equal(report.querySelectorAll('tbody tr').length,40);
+ assert.match(report.querySelector('tbody tr').textContent,/<Подставка>/);
+ assert.match(report.querySelector('tbody tr').textContent,/12,7 %/);
+ assert.match(report.querySelector('tbody tr').textContent,/\+25 %/);
+ assert.match(report.querySelector('tbody tr').textContent,/-3 п\. п\./);
+ assert.ok(report.querySelector('[data-copy-sku="sku-1"]'));
+ report.querySelector('[data-wb-funnel-page="1"]').click();
+ assert.equal(report.querySelectorAll('tbody tr').length,1);
+ assert.match(report.querySelector('tbody tr').textContent,/sku-41/);
+ fail=true;
+ await load();
+ assert.match(root.querySelector('.analytics-status').textContent,/временно недоступен/);
+ assert.match(report.querySelector('tbody tr').textContent,/sku-41/);
+ form.elements.from.value='2026-11-02';form.oninput();
+ assert.equal(report.hidden,true);
+ dispose();
+ dom.window.close();
 });
 
 test('Ozon uses every matching SKU once and does not substitute unreported values',async()=>{
