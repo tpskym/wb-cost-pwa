@@ -5,7 +5,7 @@ import {mountFinance} from './finance.js?v=0.2.429';
 import {mountNpdTaxes} from './npd-tax.js?v=0.2.458';
 import {buildCostDescriptionPrompt} from './ai-prompt.js?v=0.2.392';
 import {attachCardDesignZip} from './attachments.js?v=0.2.392';
-import {productDetailsMarkup,mountProductDetails,pullProductCategory,categoriesFromProduct} from './category-catalog.js?v=0.2.430';
+import {productDetailsMarkup,mountProductDetails,pullProductCategory,categoriesFromProduct} from './category-catalog.js?v=0.2.491';
 import {mountCatalogueResize} from './catalogue-resize.js?v=0.2.392';
 import {installPrintActionControls} from './print-action-controls.js?v=0.2.392';
 import {backupModes,backupMode,createBackupSnapshot,applyBackupSnapshot,costsDataFormat,createCostsDataSnapshot,newSkuBackupMode,planNewSkuImport} from './backup-modes.js?v=0.2.392';
@@ -24,7 +24,7 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {openCostReport} from './cost-report.js?v=0.2.430';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.392';
-import {mountReleaseHistory} from './release-history.js?v=0.2.490';
+import {mountReleaseHistory} from './release-history.js?v=0.2.491';
 import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.486';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
@@ -39,10 +39,10 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.490';
+const APP_VERSION='0.2.491';
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.433';
-import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.433';
+import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.491';
 import {createFullBackup,parseFullBackup,commitFullRestore} from './full-backup.js?v=0.2.430';
 import {migrateProductModels,normalizeZipNames,replacePrintModel,assignPrintModel,selectedPrintModel,groupPrintModels,rehomePrintModels,listFiles,getFile,putFile,putFiles,deleteFile,makeZip,safeFilename,createCardDesignArchive} from './attachments.js?v=0.2.392';
 import {catalogueProductBatches,productLabelPrompt,variantColors,variantSkuPrefix,variantSkuForColor,loadedListingForSku,savedListingDescription,normalizeDescriptionBreaks,productCostsBySku,groups,fields,blankProduct,calculateManual,ensureMarketplaces,validateDB,createTemplate,applyTemplate} from './calc.js?v=0.2.430';
@@ -1028,7 +1028,7 @@ function renderFields(){const p=product();$('#fields').classList.toggle('importa
    const spread=input.closest('.cost-spread-field')?.querySelector('.spread-marketplace-field');
    if(spread)spread.disabled=input.readOnly;
   }
- }});bindDescriptions();if(['important','marketplace'].includes(tab))mountProductDetails({root:$('#fields'),product:p,products:db.products,save,getSourcePhoto:async source=>(await ensureProductImage(db,source,{download:false}))?.blob,loadCategory:market=>pullProductCategory(p,market,{products:db.products,credentials:getMarketplaceCredentials()}),onCategoriesRendered:host=>{
+ }});bindDescriptions();if(['important','marketplace'].includes(tab))mountProductDetails({root:$('#fields'),product:p,products:db.products,save,getCredentials:getMarketplaceCredentials,getSourcePhoto:async source=>(await ensureProductImage(db,source,{download:false}))?.blob,loadCategory:market=>pullProductCategory(p,market,{products:db.products,credentials:getMarketplaceCredentials()}),onCategoriesRendered:host=>{
  for(const button of host.querySelectorAll('[data-category-market]')){
   const market=button.dataset.categoryMarket;
   addCostFieldSpread(button,(row,value)=>{(row.marketplaceCategories??={})[market]=structuredClone(value);},{

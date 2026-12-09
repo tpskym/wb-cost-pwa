@@ -1,11 +1,86 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
+import {IDBFactory} from 'fake-indexeddb';
 import {blankProduct,validateDB,createTemplate,applyTemplate} from '../calc.js';
-import {productDetailsMarkup,mountProductDetails,savedProductCategory} from '../category-catalog.js';
+import {productDetailsMarkup,mountProductDetails,readCatalog,savedProductCategory} from '../category-catalog.js';
 import {createFullBackup,parseFullBackup,stageFullRestore} from '../full-backup.js';
 import {attachCardDesignZip,makeZip} from '../attachments.js';
 const sample=()=>({...blankProduct(),sku:'item',packagingType:'bag',measurements:{product:{width:25.5,height:40,depth:20},packaged:{width:30,height:50,depth:25},productWeight:32,packagingWeight:4},marketplaceCategories:{wb:{id:12,label:'Дом / Подставки'},ozon:{id:22,typeId:23,label:'Дом / Аксессуары'}}});
+
+test('category chooser downloads both marketplace catalogs in place and keeps the cached list after a failed refresh',async()=>{
+ const {window}=new JSDOM('<main></main>');
+ const doc=window.document,root=doc.querySelector('main'),product=sample();
+ const previousFetch=globalThis.fetch,previousIndexedDB=globalThis.indexedDB;
+ window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ window.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new window.Event('close'));};
+ globalThis.indexedDB=new IDBFactory();
+ const credentials={wbToken:'wb-test-token',ozonClient:'123',ozonKey:'ozon-test-key'};
+ const requests=[];
+ let wbError=false,saves=0;
+ globalThis.fetch=async(url,{headers})=>{
+  if(url.startsWith('https://content-api.wildberries.ru/')){
+   requests.push('wb');
+   assert.equal(headers.Authorization,credentials.wbToken);
+   if(wbError)return new Response(JSON.stringify({errorText:'Denied '+credentials.wbToken}),{status:403});
+   return new Response(JSON.stringify({data:[{subjectID:99,parentName:'Дом',subjectName:'Подставки'}]}));
+  }
+  assert.equal(url,'https://api-seller.ozon.ru/v1/description-category/tree');
+  requests.push('ozon');
+  assert.equal(headers['Client-Id'],credentials.ozonClient);
+  assert.equal(headers['Api-Key'],credentials.ozonKey);
+  return new Response(JSON.stringify({result:[{description_category_id:90,category_name:'Дом',
+   children:[{type_id:91,type_name:'Подставки Ozon'}]}]}));
+ };
+ try{
+  root.innerHTML=productDetailsMarkup(product);
+  mountProductDetails({root,product,save:()=>{saves++;},getCredentials:()=>credentials});
+  const open=market=>root.querySelector('[data-category-market="'+market+'"]').onclick();
+  await open('wb');
+  let dialog=doc.querySelector('dialog');
+  let download=dialog.querySelector('[data-download-category-catalog]');
+  assert.equal(download.textContent,'Загрузить категории WB');
+  const search=dialog.querySelector('[data-search]');
+  search.value='подстав';
+  search.dispatchEvent(new window.Event('input'));
+  const loading=download.onclick();
+  assert.equal(download.disabled,true);
+  await loading;
+  assert.equal(doc.querySelector('dialog'),dialog);
+  assert.equal(search.value,'подстав');
+  assert.equal(dialog.querySelector('[data-category-index]').textContent,'Дом / Подставки');
+  assert.equal(download.textContent,'Обновить категории WB');
+  assert.equal((await readCatalog('wb')).rows[0].id,99);
+  assert.equal(saves,0);
+
+  wbError=true;
+  await download.onclick();
+  const status=dialog.querySelector('[data-catalog-status]').textContent;
+  assert.match(status,/Не удалось загрузить категории.*Denied \[скрыто\]/);
+  assert.doesNotMatch(status,/wb-test-token/);
+  assert.equal(download.disabled,false);
+  assert.equal(dialog.querySelector('[data-category-index]').textContent,'Дом / Подставки');
+  assert.equal((await readCatalog('wb')).rows[0].id,99);
+  dialog.close();
+
+  await open('ozon');
+  dialog=doc.querySelector('dialog');
+  download=dialog.querySelector('[data-download-category-catalog]');
+  assert.equal(download.textContent,'Загрузить категории Ozon');
+  await download.onclick();
+  assert.equal((await readCatalog('ozon')).rows[0].typeId,91);
+  await dialog.querySelector('[data-category-index]').onclick();
+  assert.equal(doc.querySelector('dialog'),null);
+  assert.deepEqual(product.marketplaceCategories.ozon,{id:90,typeId:91,label:'Дом / Подставки Ozon'});
+  assert.equal(product.marketplaceCategories.wb.id,12);
+  assert.equal(saves,1);
+  assert.deepEqual(requests,['wb','wb','ozon']);
+ }finally{
+  globalThis.fetch=previousFetch;
+  globalThis.indexedDB=previousIndexedDB;
+  window.close();
+ }
+});
 test('dimensions, separate packaging weight and selected categories survive both ZIP modes',async()=>{for(const mode of ['full','costs']){const p=sample(),db={schema:1,id:'source',products:[p]};const parsed=await parseFullBackup(await createFullBackup(db,[],{mode}));const local={schema:1,id:'local',products:[{...blankProduct(),sku:'item'}]};const restored=stageFullRestore(parsed,{localDatabase:local}).database.products[0];assert.equal(restored.packagingType,'bag');assert.deepEqual(restored.measurements,p.measurements);assert.deepEqual(restored.marketplaceCategories,p.marketplaceCategories);}});
 test('cost templates do not replace product dimensions or marketplace categories',()=>{const p=sample(),template=createTemplate({...sample(),measurements:{productWeight:999}},'Template');assert.equal(template.inputs.measurements,undefined);assert.equal(template.inputs.marketplaceCategories,undefined);assert.deepEqual(applyTemplate(p,template).measurements,p.measurements);assert.deepEqual(applyTemplate(p,template).marketplaceCategories,p.marketplaceCategories);assert.throws(()=>validateDB({schema:1,id:'db',products:[{...p,measurements:{productWeight:-1}}]}));});
 test('Important editor saves dimensions and chooses/searches saved categories without API requests',async()=>{const dom=new JSDOM('<main></main>');globalThis.document=dom.window.document;dom.window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};dom.window.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new dom.window.Event('close'));};const p=sample(),root=document.querySelector('main');root.innerHTML=productDetailsMarkup(p);let saves=0;mountProductDetails({root,product:p,save:()=>{saves++;},read:async()=>({rows:[{id:33,typeId:34,label:'Дом / Игрушки'},{id:35,typeId:36,label:'Кухня / Посуда'}]})});const width=root.querySelector('[data-measurement="product.width"]');width.value='48.5';width.dispatchEvent(new dom.window.Event('change'));assert.equal(p.measurements.product.width,48.5);root.querySelector('[data-category-market=ozon]').click();await new Promise(r=>setTimeout(r,0));const search=document.querySelector('[data-search]');search.value='игруш';search.dispatchEvent(new dom.window.Event('input'));assert.equal(document.querySelectorAll('[data-category-index]').length,1);document.querySelector('[data-category-index]').click();await new Promise(r=>setTimeout(r,0));assert.deepEqual(p.marketplaceCategories.ozon,{id:33,typeId:34,label:'Дом / Игрушки'});assert.equal(saves,2);dom.window.close();delete globalThis.document;});

@@ -1,5 +1,5 @@
 import {cardClassificationCodes} from './catalogue-status.js?v=0.2.430';
-import {marketRequest,readAllWBCards} from './marketplace-api.js?v=0.2.392';
+import {marketRequest,readAllWBCards,redact} from './marketplace-api.js?v=0.2.392';
 import {normalizeCategories,categoryOf} from './listing-fields.js?v=0.2.392';
 function openCatalogDB(){return new Promise((resolve,reject)=>{const request=indexedDB.open('workshop-category-catalogs-v1',1);request.onupgradeneeded=()=>request.result.createObjectStore('catalogs',{keyPath:'market'});request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});}
 async function catalogTransaction(mode,action){const db=await openCatalogDB();try{return await new Promise((resolve,reject)=>{const tx=db.transaction('catalogs',mode),request=action(tx.objectStore('catalogs'));let result;request.onsuccess=()=>{result=request.result;};tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('Сохранение справочника отменено'));});}finally{db.close();}}
@@ -19,6 +19,21 @@ export async function fetchCatalog(market,request,progress=()=>{},pause=ms=>new 
  return {market,rows,updatedAt:new Date().toISOString(),complete:true};
 }
 
+const pendingDownloads=new Map();
+export async function downloadCatalog(market,credentials,progress){
+ const pending=pendingDownloads.get(market);
+ if(pending)return pending;
+ const completed=fetchCatalog(market,(operation,body)=>marketRequest(market,operation,credentials,body),progress)
+  .then(async catalog=>{
+   if(!catalog.rows.length)throw Error('Площадка вернула пустой справочник.');
+   await writeCatalog(catalog);
+   return catalog;
+  });
+ pendingDownloads.set(market,completed);
+ try{return await completed;}
+ finally{pendingDownloads.delete(market);}
+}
+
 const html=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 export const measurementFields=[['depth','Длина'],['width','Ширина (глубина)'],['height','Высота']];
 export function productDetailsMarkup(product){
@@ -29,7 +44,7 @@ export function savedProductCategory(product,market){try{const draft=product.lis
 export async function pullProductCategory(product,market,{products=[product],credentials={},request=marketRequest}={}){const sku=String(product.sku||'').trim();const candidates=[product,...products.filter(p=>p!==product&&sku&&String(p.sku||'').trim()===sku)];for(const source of candidates){const category=savedProductCategory(source,market);if(category)return category;}if(!sku)throw Error('Сначала укажите артикул товара');let category;if(market==='ozon'){const result=await request('ozon','details',credentials,{filter:{offer_id:[sku],visibility:'ALL'},limit:1000});const rows=Array.isArray(result.result)?result.result:result.result?.items||result.items||[];const item=rows.find(item=>String(item.offer_id||'').trim()===sku);if(!item)throw Error('Карточка Ozon с этим артикулом не найдена');category={id:Number(item.description_category_id),typeId:Number(item.type_id),label:item.category_name||''};}else{const cards=await readAllWBCards((operation,body)=>request('wb',operation,credentials,{...body,settings:{...body.settings,filter:{...body.settings.filter,textSearch:sku}}}));const item=cards.find(card=>String(card.vendorCode||'').trim()===sku);if(!item)throw Error('Карточка WB с этим артикулом не найдена');category={id:Number(item.subjectID),label:item.subjectName||''};}if(!Number.isSafeInteger(category.id)||category.id<=0||(market==='ozon'&&(!Number.isSafeInteger(category.typeId)||category.typeId<=0)))throw Error('Площадка не вернула категорию товара');return {...category,label:category.label||'Категория '+category.id};}
 export function categoriesFromProduct(product){const categories={};for(const market of ['wb','ozon']){const category=product.marketplaceCategories?.[market]||savedProductCategory(product,market);if(category?.id)categories[market]={id:Number(category.id),...(category.typeId!=null?{typeId:Number(category.typeId)}:{}),label:category.label||'Категория '+category.id};}return categories;}
 export function codesFromProduct(product){const result={};for(const market of ['wb','ozon']){let saved={};const draft=product.listingDrafts?.[market];if(draft?.mode==='update')try{const body=JSON.parse(draft.body),card=market==='wb'?body[0]:body.items?.[0];if(card)saved=cardClassificationCodes({...card,measurementSchema:draft.attributeSchema});}catch{}result[market]={...saved,...product.marketplaceCodes?.[market]};}return result;}
-export function mountProductDetails({root,product,save,read=readCatalog,loadCategory,products=[product],getSourcePhoto,onCategoriesRendered}){
+export function mountProductDetails({root,product,save,read=readCatalog,loadCategory,products=[product],getSourcePhoto,onCategoriesRendered,getCredentials=()=>({})}){
  for(const input of root.querySelectorAll('[data-marketplace-code]'))input.onchange=async()=>{const [market,key]=input.dataset.marketplaceCode.split('.'),previous=product.marketplaceCodes;product.marketplaceCodes={...previous,[market]:{...codesFromProduct(product)[market],[key]:input.value.trim()}};try{if(await save()===false)throw Error('Не удалось сохранить код');}catch(error){product.marketplaceCodes=previous;input.value=codesFromProduct(product)[market]?.[key]||'';root.querySelector('[data-codes-copy-status]').textContent=error.message;}};
  for(const input of root.querySelectorAll('[data-measurement]'))input.onchange=()=>{if(!input.checkValidity())return;const value=input.value===''?null:Number(input.value);if(value!==null&&(!Number.isFinite(value)||value<0))return;product.measurements??={};const [part,key]=input.dataset.measurement.split('.');if(key){product.measurements[part]??={};product.measurements[part][key]=value;}else product.measurements[part]=value;save();};
  const host=root.querySelector('[data-product-categories]');if(!host)return;
@@ -43,10 +58,82 @@ export function mountProductDetails({root,product,save,read=readCatalog,loadCate
  apply.onclick=async()=>{if(!selected)return;if(copyCodes){const previous=product.marketplaceCodes,next=structuredClone(previous||{});for(const market of ['wb','ozon'])for(const [key,value] of Object.entries(codesFromProduct(selected.source)[market]))if(value){next[market]??={};next[market][key]=value;}product.marketplaceCodes=next;apply.disabled=true;try{if(await save()===false)throw Error('Не удалось сохранить коды');for(const input of root.querySelectorAll('[data-marketplace-code]')){const [market,key]=input.dataset.marketplaceCode.split('.');input.value=next[market]?.[key]||'';}root.querySelector('[data-codes-copy-status]').textContent='Коды скопированы из '+(selected.source.sku||selected.source.name);dialog.close();}catch(error){product.marketplaceCodes=previous;status.textContent=error.message;apply.disabled=false;}return;}if(copyMeasurements){const previous=product.measurements;apply.disabled=true;const dimensions={...previous?.[part]};for(const [key] of measurementFields){const value=selected.source.measurements?.[part]?.[key];if(Number.isFinite(value)&&value>=0)dimensions[key]=value;}product.measurements={...previous,[part]:dimensions};try{if(await save()===false)throw Error('Не удалось сохранить размеры');for(const [key] of measurementFields){const input=root.querySelector('[data-measurement="'+part+'.'+key+'"]');if(input)input.value=dimensions[key]??'';}root.querySelector('[data-measurement-copy-status='+part+']').textContent='Размеры скопированы из '+(selected.source.sku||selected.source.name);dialog.close();}catch(error){product.measurements=previous;status.textContent=error.message;apply.disabled=false;}return;}const previous=product.marketplaceCategories;apply.disabled=true;product.marketplaceCategories={...previous,...structuredClone(selected.categories)};try{if(await save()===false)throw Error('Не удалось сохранить категории');draw();root.querySelector('[data-category-copy-status]').textContent='Категории скопированы из '+(selected.source.sku||selected.source.name)+': '+Object.keys(selected.categories).map(market=>market==='wb'?'WB':'Ozon').join(' и ');dialog.close();}catch(error){product.marketplaceCategories=previous;status.textContent=error.message;apply.disabled=false;}};
  };
  async function open(market){
- const dialog=document.createElement('dialog');dialog.className='product-category-dialog';dialog.innerHTML=`<div class="product-category-heading"><h2>Категория ${market==='wb'?'Wildberries':'Ozon'}</h2><button type="button" data-close aria-label="Закрыть">×</button></div><label>Поиск по загруженным категориям<input type="search" data-search placeholder="Название категории"></label><p data-catalog-status role="status">Читаем сохранённый справочник…</p><div class="product-category-results"></div><div class="product-category-footer"><button type="button" data-clear>Убрать категорию</button><button type="button" data-close>Закрыть</button></div>`;document.body.append(dialog);dialog.querySelectorAll('[data-close]').forEach(button=>button.onclick=()=>dialog.close());dialog.onclose=()=>dialog.remove();dialog.showModal();
- const choose=async category=>{const previous=product.marketplaceCategories;product.marketplaceCategories={...previous,[market]:category?{id:category.id,...(category.typeId!=null?{typeId:category.typeId}:{}),label:category.label}:null};try{if(await save()===false)throw Error('Не удалось сохранить категорию');draw();dialog.close();}catch(error){product.marketplaceCategories=previous;dialog.querySelector('[data-catalog-status]').textContent=error.message;}};
- dialog.querySelector('[data-clear]').onclick=()=>choose(null);
- try{const catalog=await read(market);if(!dialog.isConnected)return;const rows=catalog?.rows||[],results=dialog.querySelector('.product-category-results'),status=dialog.querySelector('[data-catalog-status]');const filter=()=>{const matches=searchCatalog(rows,dialog.querySelector('[data-search]').value);status.textContent=rows.length?`Найдено: ${matches.length}${matches.length>150?' · Уточните поиск, показаны первые 150':''}`:'Справочник ещё не загружен. Откройте «Карточки WB / Ozon» и загрузите категории выбранной площадки.';results.innerHTML=matches.slice(0,150).map((row,index)=>`<button type="button" data-category-index="${index}" class="product-category-option" aria-pressed="${String(product.marketplaceCategories?.[market]?.id)===String(row.id)&&String(product.marketplaceCategories?.[market]?.typeId??'')===String(row.typeId??'')}">${html(row.label)}</button>`).join('');results.querySelectorAll('[data-category-index]').forEach(button=>button.onclick=()=>choose(matches[Number(button.dataset.categoryIndex)]));};dialog.querySelector('[data-search]').oninput=filter;filter();}catch{dialog.querySelector('[data-catalog-status]').textContent='Не удалось прочитать сохранённый справочник. Попробуйте открыть окно снова.';}
+  const doc=root.ownerDocument,marketName=market==='wb'?'WB':'Ozon';
+  const dialog=doc.createElement('dialog');
+  dialog.className='product-category-dialog';
+  dialog.setAttribute('aria-labelledby','product-category-dialog-title');
+  dialog.innerHTML=`<div class="product-category-heading">
+   <h2 id="product-category-dialog-title">Категория ${market==='wb'?'Wildberries':'Ozon'}</h2>
+   <button type="button" data-close aria-label="Закрыть">×</button>
+  </div>
+  <label>Поиск по загруженным категориям<input type="search" data-search placeholder="Название категории"></label>
+  <button type="button" class="product-category-download" data-download-category-catalog disabled>Загрузить категории ${marketName}</button>
+  <p data-catalog-status role="status">Читаем сохранённый справочник…</p>
+  <div class="product-category-results"></div>
+  <div class="product-category-footer"><button type="button" data-clear>Убрать категорию</button><button type="button" data-close>Закрыть</button></div>`;
+  const search=dialog.querySelector('[data-search]'),download=dialog.querySelector('[data-download-category-catalog]');
+  const results=dialog.querySelector('.product-category-results'),status=dialog.querySelector('[data-catalog-status]');
+  let rows=[],notice=status.textContent;
+  function report(message){
+   notice=message;
+   status.textContent=message;
+  }
+  async function choose(category){
+   const previous=product.marketplaceCategories;
+   product.marketplaceCategories={...previous,[market]:category?{
+    id:category.id,...(category.typeId!=null?{typeId:category.typeId}:{}),label:category.label
+   }:null};
+   try{
+    if(await save()===false)throw Error('Не удалось сохранить категорию');
+    draw();
+    dialog.close();
+   }catch(error){product.marketplaceCategories=previous;status.textContent=error.message;}
+  }
+  function filter(){
+   const matches=searchCatalog(rows,search.value),selected=product.marketplaceCategories?.[market];
+   status.textContent=notice||(rows.length?`Найдено: ${matches.length}${matches.length>150?' · Уточните поиск, показаны первые 150':''}`:'Справочник ещё не загружен.');
+   results.innerHTML=matches.slice(0,150).map((row,index)=>`<button type="button" data-category-index="${index}"
+    class="product-category-option" aria-pressed="${String(selected?.id)===String(row.id)&&String(selected?.typeId??'')===String(row.typeId??'')}">${html(row.label)}</button>`).join('');
+   results.querySelectorAll('[data-category-index]').forEach(button=>button.onclick=()=>choose(matches[Number(button.dataset.categoryIndex)]));
+  }
+  function ready(){
+   download.textContent=(rows.length?'Обновить':'Загрузить')+' категории '+marketName;
+   download.disabled=false;
+   filter();
+  }
+  search.oninput=filter;
+  download.onclick=async()=>{
+   if(download.disabled)return;
+   download.disabled=true;
+   const credentials=getCredentials();
+   status.classList.remove('catalog-error');
+   report('Загружаю справочник '+marketName+'…');
+   try{
+    const catalog=await downloadCatalog(market,credentials,count=>{
+     if(dialog.open)report('Загружено категорий: '+count+'…');
+    });
+    rows=catalog.rows;
+    notice='';
+   }catch(error){
+    status.classList.add('catalog-error');
+    report('Не удалось загрузить категории. '+redact(error.message,credentials));
+   }
+   if(dialog.open){
+    ready();
+    if(doc.activeElement===doc.body||doc.activeElement===dialog)search.focus();
+   }
+  };
+  dialog.querySelector('[data-clear]').onclick=()=>choose(null);
+  dialog.querySelectorAll('[data-close]').forEach(button=>button.onclick=()=>dialog.close());
+  dialog.onclose=()=>dialog.remove();
+  doc.body.append(dialog);
+  dialog.showModal();
+  try{
+   rows=(await read(market))?.rows??[];
+   notice='';
+  }
+  catch{notice='Не удалось прочитать сохранённый справочник.';}
+  if(dialog.open)ready();
  }
  draw();
 }
