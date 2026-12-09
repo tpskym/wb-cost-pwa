@@ -548,7 +548,7 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
  const campaign=root.querySelector('[data-promotion-campaign]');
  const productPicker=root.querySelector('[data-promotion-product]');
  const sections=()=>[...root.querySelectorAll('[data-promotion-rows]')].map(group=>group.dataset.promotionRows);
- const headings=()=>[...root.querySelectorAll('[data-promotion-rows] th[scope="rowgroup"]')].map(heading=>heading.textContent.trim());
+ const sectionLabels=selector=>[...root.querySelectorAll(`.promotion-product-row ${selector}`)].map(label=>label.textContent);
  const summaryRow=label=>[...root.querySelectorAll('.promotion-summary-table th[scope="row"]')]
   .find(cell=>cell.textContent===label).parentElement;
  const summaryTotal=label=>summaryRow(label).lastElementChild.textContent;
@@ -572,7 +572,8 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
  assert.equal(root.querySelector('[data-promotion-status]').textContent,'Статистика Ozon обновлена. Некоторые карточки Ozon не найдены.');
  assert.deepEqual(requests,[['recent','2026-11-29',to],['submit',from,from]]);
  assert.deepEqual(sections(),['two','three']);
- assert.deepEqual(headings(),['Общая, Кампания № 4040','Общая, Только тройка']);
+ assert.deepEqual(sectionLabels('strong'),['Двойка · two-white','Тройка · three-white']);
+ assert.deepEqual(sectionLabels('small'),['Кампании · Общая · № 1010, Без названия · № 4040','Кампании · Общая · № 1010, Только тройка · № 2020']);
  assert.deepEqual([...root.querySelectorAll('[data-daily-results] table')],
   ['.promotion-summary-table','.promotion-breakdown-table','.promotion-daily-table'].map(selector=>root.querySelector(selector)));
  assert.deepEqual([...root.querySelectorAll('[data-promotion-table] thead th:last-child')].map(cell=>cell.textContent),['Итого','Итого','Итого']);
@@ -586,8 +587,8 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
  assert.equal(summaryTotal('CTR'),'5,46 %');
  assert.equal(summaryTotal('Общий ДРР'),'—');
  assert.equal(breakdown('Клики').querySelector('th[scope="rowgroup"]').rowSpan,2);
- assert.deepEqual(campaignTotals('Клики'),[['Только тройка','7'],['Без названия','0']]);
- assert.deepEqual(campaignTotals('CTR'),[['Только тройка','3,5 %'],['Без названия','0 %']]);
+ assert.deepEqual(campaignTotals('Клики'),[['Только тройка · № 2020','7'],['Без названия · № 4040','0']]);
+ assert.deepEqual(campaignTotals('CTR'),[['Только тройка · № 2020','3,5 %'],['Без названия · № 4040','0 %']]);
  assert.deepEqual([...breakdown('Клики').rows[0].querySelectorAll('td')].map(cell=>cell.textContent),['0','—','7','7']);
  assert.equal(productPicker.parentElement.hidden,true);
  const campaigns=openCampaigns();
@@ -607,17 +608,20 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
  assert.equal(root.querySelector('.promotion-breakdown-table'),null);
  selectCampaigns('1010');
  assert.deepEqual(sections(),['two','three']);
+ assert.deepEqual(sectionLabels('strong'),['Двойка · two-white','Тройка · three-white']);
+ assert.deepEqual(sectionLabels('small'),['Кампания · Общая · № 1010','Кампания · Общая · № 1010']);
  assert.equal(root.querySelector('.promotion-breakdown-table'),null);
  assert.equal(summaryValue('Клики'),'39');
  selectCampaigns('2020');
  assert.deepEqual(sections(),['three']);
- assert.deepEqual(headings(),['Только тройка']);
+ assert.deepEqual(sectionLabels('strong'),['Тройка · three-white']);
+ assert.deepEqual(sectionLabels('small'),['Кампания · Только тройка · № 2020']);
  assert.equal(summaryValue('Клики'),'39');
- assert.deepEqual(campaignTotals('Клики'),[['Только тройка','7']]);
+ assert.deepEqual(campaignTotals('Клики'),[['Только тройка · № 2020','7']]);
  selectCampaigns('1010','2020');
  assert.equal(campaign.textContent.trim(),'Выбрано 2');
  assert.deepEqual(sections(),['two','three']);
- assert.deepEqual(headings(),['Общая','Общая, Только тройка']);
+ assert.deepEqual(sectionLabels('small'),['Кампания · Общая · № 1010','Кампании · Общая · № 1010, Только тройка · № 2020']);
  const productBlock=root.querySelector('[data-promotion-rows="three"]');
  const productTotal=label=>[...productBlock.querySelectorAll('th[scope="row"]')].find(cell=>cell.textContent===label)
   .parentElement.querySelector('.promotion-period-total').textContent;

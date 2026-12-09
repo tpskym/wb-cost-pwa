@@ -1430,10 +1430,14 @@ main[data-workspace="analytics"]{max-width:none;padding-inline:clamp(16px,2vw,28
 .promotion-breakdown-table th[scope="rowgroup"]{vertical-align:top;font-weight:700}
 .promotion-breakdown-table th[scope="rowgroup"] span{position:sticky;top:var(--promotion-metric-label-top);display:block}
 .promotion-breakdown-table tbody+tbody tr:first-child>*{border-top:1px solid #d5decf}
-.promotion-daily-table .promotion-campaign-row th{
+.promotion-daily-scroll{container-type:inline-size}
+.promotion-daily-table .promotion-product-row th{
  position:static;min-width:0;max-width:none;padding-block:12px;background:#dfead7;color:#304735;text-align:left;
 }
-.promotion-campaign-row th span{position:sticky;left:14px;display:inline-block;max-width:min(520px,calc(100vw - 90px));overflow-wrap:anywhere}
+.promotion-product-row th div{
+ position:sticky;left:14px;display:inline-grid;gap:4px;max-width:min(520px,calc(100cqi - 28px));overflow-wrap:anywhere;
+}
+.promotion-product-row small{color:#4a6049;font-size:12px;font-weight:600}
 .promotion-notes-row td{vertical-align:top}
 .promotion-notes-row .promotion-note{margin-top:0}
 .promotion-note{
