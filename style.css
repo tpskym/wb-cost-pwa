@@ -1325,8 +1325,9 @@ main[data-workspace="analytics"]{max-width:none;padding-inline:clamp(16px,2vw,28
 .wb-funnel-pages button{min-height:44px;font-size:14px}
 .price-profit-report{container-type:inline-size}
 .price-profit-filters{margin-bottom:20px}
+.price-profit-filters .funnel-product{flex:1;min-width:0}
 .price-profit-filters label{min-width:min(100%,180px)}
-.price-profit-filters :is(input,.ui-select){width:100%;margin:0}
+.price-profit-filters .ui-select{width:100%;margin:0}
 .price-profit-report .analytics-cluster-actions button,.price-profit-pages button{min-height:44px;font-size:14px}
 .price-profit-freshness{display:flex;flex-wrap:wrap;gap:6px 16px;margin:12px 0;color:#566457;font-size:13px}
 .price-profit-table thead th:first-child{width:32%}

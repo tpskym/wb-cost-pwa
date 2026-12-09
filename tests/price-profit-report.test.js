@@ -28,6 +28,8 @@ test('analytics uses the right seller prices and reports profit per unit and as 
  const {window}=dom,{document}=window;
  Object.assign(globalThis,{document,window,localStorage:window.localStorage,location:window.location,history:window.history,indexedDB});
  window.scrollTo=()=>{};
+ window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ window.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new window.Event('close'));};
  const products=[item('A1'),item('A2'),item('A3')];
  products[2].marketplaceCardPrices={
   wb:{sku:'A3',base:450,sale:360,differentSizePrices:false},ozon:{sku:'A3',sale:370,minimum:190}
@@ -62,9 +64,18 @@ test('analytics uses the right seller prices and reports profit per unit and as 
   scheme.dispatchEvent(new window.Event('change'));
   assert.deepEqual(values('A1',0),[money.format(400),money.format(110),money.format(142),rate.format(142/110)]);
   assert.deepEqual(values('A1',1),[money.format(200),money.format(100),money.format(38),rate.format(0.38)]);
-  const search=report.querySelector('[data-price-report-query]');
+  const picker=report.querySelector('[data-price-report-product]');
+  assert.equal(picker.textContent.trim(),'Все товары');
+  picker.click();
+  let dialog=document.querySelector('dialog[open]');
+  const search=dialog.querySelector('input[type="search"]');
   search.value='A1';
   search.dispatchEvent(new window.Event('input'));
+  assert.equal(dialog.querySelector('input[value="A2"]').closest('label').hidden,true);
+  dialog.querySelector('input[value="A1"]').click();
+  dialog.querySelector('form').onsubmit({preventDefault(){}});
+  assert.equal(document.activeElement,picker);
+  assert.match(picker.textContent,/Товар A1/);
   assert.equal(report.querySelectorAll('tbody tr').length,1);
 
   const requests=[];
@@ -83,7 +94,15 @@ test('analytics uses the right seller prices and reports profit per unit and as 
   ]);
   assert.equal(values('A1',0)[0],money.format(480));
   assert.equal(values('A1',1)[0],money.format(200));
+  assert.equal(report.querySelectorAll('tbody tr').length,1);
   assert.match(report.querySelector('[data-price-report-status]').textContent,/WB · обновлено цен: 1.*Нет ответа по ценам Ozon/);
+  picker.click();
+  dialog=document.querySelector('dialog[open]');
+  assert.equal(dialog.querySelector('input:checked').value,'A1');
+  dialog.querySelector('input[value=""]').click();
+  dialog.querySelector('form').onsubmit({preventDefault(){}});
+  assert.equal(picker.textContent.trim(),'Все товары');
+  assert.equal(report.querySelectorAll('tbody tr').length,3);
  }finally{
   globalThis.fetch=originalFetch;
   dom.window.close();

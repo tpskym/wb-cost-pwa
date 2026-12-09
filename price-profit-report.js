@@ -1,6 +1,7 @@
 import {marketRequest,redact} from './marketplace-api.js?v=0.2.392';
 import {bindTablePhotos,tableProductPhoto} from './marketplace-metrics.js?v=0.2.392';
 import {loadMarketplacePrices,saveMarketplacePriceSnapshot} from './marketplace-prices.js?v=0.2.486';
+import {openFunnelProductPicker} from './sales-funnel.js?v=0.2.485';
 import {skuCopyButton} from './sku-copy.js?v=0.2.392';
 
 const markets=[
@@ -56,11 +57,21 @@ export function mountPriceProfitReport({root,database,state={},calculateProfit,s
   products.get(sku).push(product);
  }
  const articles=[...products.keys()].sort(compare);
- let page=0,controller,disposed=false;
+ const choices=articles.map(sku=>{
+  const [product,...otherProducts]=products.get(sku);
+  return {id:sku,sku,name:product.name,variantNote:product.variantNote,productGroup:product.productGroup,
+   product:otherProducts.length?null:product};
+ });
+ let page=0,controller,dialog,disposed=false;
+ let selectedSku=products.has(state.sku)?state.sku:'';
  root.innerHTML=`<section class="panel ozon-analytics price-profit-report">
   <div class="analytics-heading"><h1>Цены и прибыль</h1><button type="button" data-price-report-api>Настроить доступ API</button></div>
   <div class="analytics-controls price-profit-filters">
-   <label>Товар или артикул<input type="search" data-price-report-query></label>
+   <div class="funnel-product">
+    <span id="price-report-product-label">Товар или артикул</span>
+    <button type="button" class="ui-select" aria-haspopup="dialog" aria-labelledby="price-report-product-label price-report-product-name"
+     data-price-report-product ${articles.length?'':'disabled'}><span id="price-report-product-name"></span></button>
+   </div>
    <label>Схема продаж<select class="ui-select" data-price-report-scheme>
     <option value="fbs">FBS</option><option value="warehouse">FBW (WB) и FBO (Ozon)</option>
    </select></label>
@@ -75,13 +86,17 @@ export function mountPriceProfitReport({root,database,state={},calculateProfit,s
   <div data-price-report-results></div>
  </section>`;
  const $=selector=>root.querySelector(selector);
- const query=$('[data-price-report-query]'),scheme=$('[data-price-report-scheme]');
+ const picker=$('[data-price-report-product]'),pickerName=$('#price-report-product-name');
+ const scheme=$('[data-price-report-scheme]');
  const refresh=$('[data-price-report-refresh]'),stop=$('[data-price-report-stop]'),status=$('[data-price-report-status]');
  const result=$('[data-price-report-results]'),freshness=$('[data-price-report-freshness]');
- query.value=state.query??'';
  scheme.value=state.scheme==='warehouse'?'warehouse':'fbs';
 
  function draw(){
+  const product=products.get(selectedSku)?.[0];
+  const selection=product?[product.name,product.variantNote,selectedSku].filter(Boolean).join(' · '):'Все товары';
+  pickerName.textContent=selection;
+  picker.title=selection;
   const warehouse=scheme.value==='warehouse';
   const labels=markets.map(market=>warehouse?market.warehouseLabel:'FBS');
   const snapshots=new Map((database.priceSnapshots??[]).map(snapshot=>[snapshot.market,snapshot]));
@@ -90,11 +105,9 @@ export function mountPriceProfitReport({root,database,state={},calculateProfit,s
    const snapshot=snapshots.get(market.id),updated=snapshot?.complete!==false?Date.parse(snapshot?.updatedAt):NaN;
    return `<span><strong>${market.name}</strong> · ${Number.isFinite(updated)?date.format(updated)+' МСК':'общий список цен ещё не загружен'}</span>`;
   }).join('');
-  const term=query.value.trim().toLocaleLowerCase('ru-RU');
-  const matches=articles.filter(sku=>[sku,...products.get(sku).map(product=>product.name+' '+(product.variantNote??''))]
-   .join(' ').toLocaleLowerCase('ru-RU').includes(term));
+  const matches=selectedSku?[selectedSku]:articles;
   if(!matches.length){
-   result.innerHTML=`<p class="analytics-empty">${articles.length?'Товары не найдены.':'Добавьте товары с артикулами в «Себестоимость».'}</p>`;
+   result.innerHTML='<p class="analytics-empty">Добавьте товары с артикулами в «Себестоимость».</p>';
    return;
   }
   const pages=Math.ceil(matches.length/pageSize);
@@ -128,7 +141,19 @@ export function mountPriceProfitReport({root,database,state={},calculateProfit,s
   </div>`:''}`;
   bindTablePhotos(result,database);
  }
- query.oninput=()=>{state.query=query.value;page=0;draw();};
+ picker.onclick=()=>{
+  if(picker.disabled||dialog?.open)return;
+  dialog=openFunnelProductPicker({button:picker,products:choices,selectedId:selectedSku,allLabel:'Все товары',
+   renderPhoto:choice=>tableProductPhoto(choice,choice.product,'wb'),
+   hydrateProductImages:dialog=>bindTablePhotos(dialog,database),
+   onSelect:sku=>{
+    if(selectedSku===sku)return;
+    state.sku=selectedSku=sku;
+    page=0;
+    draw();
+   }
+  });
+ };
  scheme.onchange=()=>{state.scheme=scheme.value;draw();};
  result.onclick=event=>{
   const button=event.target.closest('[data-price-report-page]');
@@ -182,5 +207,5 @@ export function mountPriceProfitReport({root,database,state={},calculateProfit,s
   }
  };
  draw();
- return ()=>{disposed=true;controller?.abort();};
+ return ()=>{disposed=true;controller?.abort();dialog?.remove();};
 }
