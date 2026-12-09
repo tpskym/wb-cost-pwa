@@ -411,11 +411,9 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
     const inPeriod=({day})=>day>=filters.from&&day<=filters.to;
     const campaignFiltered=selectedCampaigns.size>0;
     const summary=promotionSummaryDays(groups.flatMap(group=>group.rows.filter(inPeriod)));
-    const campaignsWithData=new Set();
-    for(const {campaigns} of summary.values())for(const id of campaigns.keys())campaignsWithData.add(id);
-    const activeCampaigns=new Set(available.filter(campaign=>campaign.state==='CAMPAIGN_STATE_RUNNING').map(campaign=>campaign.id));
-    const campaigns=[...campaignOptions].filter(([id])=>activeCampaigns.has(id)&&campaignsWithData.has(id)&&
-     (!campaignFiltered||selectedCampaigns.has(id)));
+    const visibleCampaigns=campaignFiltered?selectedCampaigns:
+     new Set(available.filter(campaign=>campaign.state==='CAMPAIGN_STATE_RUNNING').map(campaign=>campaign.id));
+    const campaigns=[...campaignOptions].filter(([id])=>visibleCampaigns.has(id));
     dailyResults.innerHTML=dailyMarkup(groups.map(({entry,rows,name})=>{
      const visibleRows=rows.filter(row=>inPeriod(row)&&(!campaignFiltered||selectedCampaigns.has(row.campaignId)));
      return {

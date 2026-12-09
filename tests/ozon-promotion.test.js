@@ -517,6 +517,7 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
   '4040-statistics.csv':strToU8(csv([]))
  })).toString('base64');
  const requests=[],offers=[];
+ let newCampaignRows=[];
  const metric=(campaignId,sku,clicks,toCart,expense=10)=>({campaignId,date:to,sku,clicks,toCart,views:100,expense});
  savePerformanceCredentials(window,access);
  const dispose=mountOzonPromotion({
@@ -541,7 +542,7 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
    if(operation==='submit')return {UUID:uuid};
    assert.equal(operation,'recent');
    return {rows:[metric('1010',444,5,2),metric('1010',446,7,1),metric('1010',555,20,3),
-    metric('2020',555,7,4),metric('4040',444,0,1,0)]};
+    metric('2020',555,7,4),metric('4040',444,0,1,0),...newCampaignRows]};
   }
  });
  await new Promise(resolve=>setImmediate(resolve));
@@ -586,9 +587,9 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
  assert.equal(summaryTotal('Клики'),'54');
  assert.equal(summaryTotal('CTR'),'5,46 %');
  assert.equal(summaryTotal('Общий ДРР'),'—');
- assert.equal(breakdown('Клики').querySelector('th[scope="rowgroup"]').rowSpan,2);
- assert.deepEqual(campaignTotals('Клики'),[['Только тройка · № 2020','7'],['Без названия · № 4040','0']]);
- assert.deepEqual(campaignTotals('CTR'),[['Только тройка · № 2020','3,5 %'],['Без названия · № 4040','0 %']]);
+ assert.equal(breakdown('Клики').querySelector('th[scope="rowgroup"]').rowSpan,3);
+ assert.deepEqual(campaignTotals('Клики'),[['Только тройка · № 2020','7'],['Новая кампания · № 3030','—'],['Без названия · № 4040','0']]);
+ assert.deepEqual(campaignTotals('CTR'),[['Только тройка · № 2020','3,5 %'],['Новая кампания · № 3030','—'],['Без названия · № 4040','0 %']]);
  assert.deepEqual([...breakdown('Клики').rows[0].querySelectorAll('td')].map(cell=>cell.textContent),['0','—','7','7']);
  assert.equal(productPicker.parentElement.hidden,true);
  const campaigns=openCampaigns();
@@ -605,12 +606,13 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
  assert.equal(stored('three').notes[0].text,'Заметка тройки');
  selectCampaigns('3030');
  assert.match(root.querySelector('[data-daily-results]').textContent,/По выбранным кампаниям нет данных/);
- assert.equal(root.querySelector('.promotion-breakdown-table'),null);
+ assert.deepEqual(campaignTotals('Клики'),[['Новая кампания · № 3030','—']]);
+ assert.deepEqual([...breakdown('Клики').rows[0].querySelectorAll('td')].map(cell=>cell.textContent),['—','—','—','—']);
  selectCampaigns('1010');
  assert.deepEqual(sections(),['two','three']);
  assert.deepEqual(sectionLabels('strong'),['Двойка · two-white','Тройка · three-white']);
  assert.deepEqual(sectionLabels('small'),['Кампания · Общая · № 1010','Кампания · Общая · № 1010']);
- assert.equal(root.querySelector('.promotion-breakdown-table'),null);
+ assert.deepEqual(campaignTotals('Клики'),[['Общая · № 1010','47']]);
  assert.equal(summaryValue('Клики'),'39');
  selectCampaigns('2020');
  assert.deepEqual(sections(),['three']);
@@ -648,10 +650,17 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
  showDay('2026-11-26');
  assert.deepEqual(sections(),[]);
  assert.equal(root.querySelector('.promotion-summary-table'),null);
+ assert.deepEqual(campaignTotals('Клики'),[['Только тройка · № 2020','—'],['Новая кампания · № 3030','—'],['Без названия · № 4040','—']]);
  assert.match(root.querySelector('[data-daily-results]').textContent,/Нет статистики и заметок за выбранный период/);
  assert.ok(root.querySelector('[data-refresh-performance-day="2026-11-26"]'));
  assert.equal(stored('other').notes[0].text,'Заметка без статистики');
  assert.equal(offers.length,1);
+ showDay(to);
+ selectCampaigns('3030');
+ newCampaignRows=[metric('3030',555,6,2)];
+ await root.querySelector('[data-refresh-performance-last]').onclick();
+ assert.deepEqual(campaignTotals('Клики'),[['Новая кампания · № 3030','6']]);
+ assert.deepEqual(sections(),['three']);
  root.querySelector('[data-promotion-tab="queries"]').click();
  assert.equal(productPicker.parentElement.hidden,false);
  assert.equal(productPicker.textContent,'Двойка · two-white');
