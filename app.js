@@ -1,4 +1,4 @@
-import {mountAnalyticsWorkspace} from './ozon-analytics-ui.js?v=0.2.485';
+import {mountAnalyticsWorkspace} from './ozon-analytics-ui.js?v=0.2.486';
 import {wbAccrualDays} from './wb-analytics.js?v=0.2.397';
 import {waitForBackupTask,backupCheckpoint} from './backup-cancel.js?v=0.2.392';
 import {mountFinance} from './finance.js?v=0.2.429';
@@ -24,8 +24,8 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {openCostReport} from './cost-report.js?v=0.2.430';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.392';
-import {mountReleaseHistory} from './release-history.js?v=0.2.485';
-import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.475';
+import {mountReleaseHistory} from './release-history.js?v=0.2.486';
+import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.486';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
 import {printProductLabel,groupLabelDesignPrompt,labelDesignPrompt,openStockLabelDialog,readLabelPdf} from './product-labels.js?v=0.2.429';
@@ -39,7 +39,7 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.485';
+const APP_VERSION='0.2.486';
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.433';
 import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.433';
@@ -862,10 +862,12 @@ function mountAnalytics(){
   analyticsUiState.funnel={};
   analyticsUiState.promotion={};
   analyticsUiState.productOrders={};
+  analyticsUiState.priceProfit={};
  }
+ const saveReport=()=>db===database&&!recoveryRaw&&save();
  return mountAnalyticsWorkspace({
   root:$('#analytics-workspace'),state:analyticsUiState,getState:()=>database.ozonAnalytics,
-  database,profitForRow:orderProfitLookup(),saveOrders:()=>db===database&&!recoveryRaw&&save(),
+  database,profitForRow:orderProfitLookup(),calculatePriceProfit,saveOrders:saveReport,savePrices:saveReport,
   getWbState:()=>database.wbAnalytics,
   getPromotion:()=>database.ozonPromotion??{products:[]},
   savePromotion:async next=>{
@@ -1434,6 +1436,16 @@ function marketplaceProfitAmount(p,r,key,price=p.marketplaces?.[key.startsWith('
  const tax=rate===0?0:price*rate/100;
  const cost=marketplaceUnitCost(r,key);
  return {amount:payout-tax-cost-(surcharge??0),cost,tax,surcharge,partial:!!r.missing.length||surcharge===null};
+}
+function calculatePriceProfit(product,inputs){
+ const calculation=calculate(product);
+ const costPartial=calculation.missing.length>0;
+ return inputs.map(({scheme,price})=>{
+  const cost=marketplaceUnitCost(calculation,scheme);
+  if(calculation.invalid.length||!Number.isFinite(cost)||costPartial&&cost===0)return {};
+  const profit=price===null?null:marketplaceProfitAmount(product,calculation,scheme,price);
+  return {cost,costPartial,amount:profit?.amount,partial:profit?.partial};
+ });
 }
 function fbsPricePlan(p,r,market){
  const key=market==='ozon'?'ozonFbs':'wbFbs';

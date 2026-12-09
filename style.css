@@ -1323,6 +1323,32 @@ main[data-workspace="analytics"]{max-width:none;padding-inline:clamp(16px,2vw,28
 .wb-funnel-table .funnel-change[data-direction=up]{color:#376b40}
 .wb-funnel-table .funnel-change[data-direction=down]{color:#a3483f}
 .wb-funnel-pages button{min-height:44px;font-size:14px}
+.price-profit-report{container-type:inline-size}
+.price-profit-filters{margin-bottom:20px}
+.price-profit-filters label{min-width:min(100%,180px)}
+.price-profit-filters :is(input,.ui-select){width:100%;margin:0}
+.price-profit-report .analytics-cluster-actions button,.price-profit-pages button{min-height:44px;font-size:14px}
+.price-profit-freshness{display:flex;flex-wrap:wrap;gap:6px 16px;margin:12px 0;color:#566457;font-size:13px}
+.price-profit-table thead th:first-child{width:32%}
+.price-profit-table thead th:not(:first-child){text-align:left}
+.price-profit-table td{white-space:normal;text-align:left;vertical-align:top}
+.price-profit-sku{align-items:center;flex-wrap:wrap}
+.price-profit-market dl{display:grid;gap:8px;margin:0}
+.price-profit-market dl>div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.price-profit-market dt,.price-profit-market small{color:#566457}
+.price-profit-market dd{margin:0;text-align:right;font-weight:650;font-variant-numeric:tabular-nums}
+.price-profit-market small{display:block;margin-top:8px}
+.price-profit-market .price-profit-negative{color:#a33f36}
+@container (max-width:620px){
+ .price-profit-filters{display:grid;grid-template-columns:minmax(0,1fr)}
+ .price-profit-scroll{max-height:none;overflow:visible}
+ .price-profit-table,.price-profit-table tbody,.price-profit-table :is(tr,th,td){display:block}
+ .price-profit-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ .price-profit-table :is(th,td){padding:12px}
+ .price-profit-table tbody tr:not(:last-child){border-bottom:3px solid #dfe5d8}
+ .price-profit-table tbody tr:last-child td:last-child{border-bottom:0}
+ .price-profit-market::before{display:block;margin-bottom:8px;color:#304735;font-weight:750;content:attr(data-label)}
+}
 @media(max-width:600px){
  .wb-funnel-table th:first-child{min-width:142px;max-width:142px}
  .wb-funnel-table .table-product-with-photo{align-items:flex-start}

@@ -91,6 +91,27 @@ export async function saveMarketplacePriceRow(database,row,save){
   if(!saved&&database.priceSnapshots===snapshots)database.priceSnapshots=previous;
  }
 }
+export async function saveMarketplacePriceSnapshot(database,snapshot,save){
+ const previous=database.priceSnapshots;
+ const previousRows=new Map((previous?.find(item=>item.market===snapshot.market)?.rows??[]).map(row=>[row.sku,row]));
+ for(const row of snapshot.rows){
+  const old=previousRows.get(row.sku);
+  if(!row.imageUrl&&old?.imageUrl)row.imageUrl=old.imageUrl;
+  if(old?.submission&&String(old.id)===String(row.id)){
+   row.submission={...old.submission};
+   if(matchesSubmission(row,row.submission))row.submission.status='confirmed';
+  }
+ }
+ const next=(previous??[]).filter(item=>item.market!==snapshot.market).concat(snapshot);
+ database.priceSnapshots=next;
+ let saved=false;
+ try{
+  saved=await save()!==false;
+  return saved;
+ }finally{
+  if(!saved&&database.priceSnapshots===next)database.priceSnapshots=previous;
+ }
+}
 export function openMarketplacePriceDialog({trigger,market,sku,plannedPrice,readPrice,request,save,
  getSavedRow,isCurrent,formatError=error=>error.message}){
  const doc=trigger.ownerDocument;
@@ -460,7 +481,7 @@ export function mountMarketplacePrices({root,database,save,getCredentials,getCos
    }
   }
  };
- $('#prices-refresh').onclick=async()=>{if(busy)return;if(edits.size&&!await (overrideConfirm||((text)=>confirmAction(text,{document:doc})) )('Обновить цены с площадок? Несохранённые значения в таблице будут заменены.'))return;busy=true;root.querySelectorAll('button,input,select').forEach(el=>el.disabled=true);const messages=[];try{for(const market of $('#prices-market').value==='all'?['wb','ozon']:[$('#prices-market').value]){try{$('#prices-status').textContent='Загружаю все цены '+(market==='wb'?'WB':'Ozon')+'…';const snapshot=await loadMarketplacePrices(market,request(market));if(!root.isConnected)return;for(const row of snapshot.rows){const old=database.priceSnapshots.find(s=>s.market===market)?.rows.find(r=>r.sku===row.sku);if(!row.imageUrl&&old?.imageUrl)row.imageUrl=old.imageUrl;if(old?.submission){row.submission=old.submission;if(['base','price','discount','minimum'].every(k=>row[k]===old.submission.expected[k]))row.submission.status='confirmed';}}database.priceSnapshots=database.priceSnapshots.filter(s=>s.market!==market).concat(snapshot);for(const k of edits.keys())if(k.startsWith(market+':'))edits.delete(k);save();messages.push((market==='wb'?'WB':'Ozon')+': '+snapshot.rows.length+' товаров. '+snapshot.warning);}catch(error){messages.push((market==='wb'?'WB':'Ozon')+': '+redact(error.message,getCredentials())+'. Предыдущие цены сохранены.');}}}finally{busy=false;root.querySelectorAll('button,input,select').forEach(el=>el.disabled=false);$('#prices-status').textContent=messages.join('\n');draw();}};
+ $('#prices-refresh').onclick=async()=>{if(busy)return;if(edits.size&&!await (overrideConfirm||((text)=>confirmAction(text,{document:doc})) )('Обновить цены с площадок? Несохранённые значения в таблице будут заменены.'))return;busy=true;root.querySelectorAll('button,input,select').forEach(el=>el.disabled=true);const messages=[];try{for(const market of $('#prices-market').value==='all'?['wb','ozon']:[$('#prices-market').value]){try{$('#prices-status').textContent='Загружаю все цены '+(market==='wb'?'WB':'Ozon')+'…';const snapshot=await loadMarketplacePrices(market,request(market));if(!root.isConnected)return;if(!await saveMarketplacePriceSnapshot(database,snapshot,save))throw Error('Не удалось сохранить загруженные цены');for(const k of edits.keys())if(k.startsWith(market+':'))edits.delete(k);messages.push((market==='wb'?'WB':'Ozon')+': '+snapshot.rows.length+' товаров. '+snapshot.warning);}catch(error){messages.push((market==='wb'?'WB':'Ozon')+': '+redact(error.message,getCredentials())+'. Предыдущие цены сохранены.');}}}finally{busy=false;root.querySelectorAll('button,input,select').forEach(el=>el.disabled=false);$('#prices-status').textContent=messages.join('\n');draw();}};
  const showPage=index=>{page=index;draw();$('.prices-table-scroll').scrollTop=0;};
  for(const button of root.querySelectorAll('[data-prices-market]'))button.onclick=()=>{
   $('#prices-market').value=button.dataset.pricesMarket;

@@ -6,6 +6,7 @@ import {mountSalesFunnel} from './sales-funnel.js?v=0.2.485';
 import {mountOzonPromotion} from './ozon-promotion-ui.js?v=0.2.447';
 import {loadWbAccrualDays,requestWbFinanceReport,wbAccrualDays,wbAnalyticsGroups,wbSellerId} from './wb-analytics.js?v=0.2.397';
 import {mountProductOrdersReport} from './marketplace-orders.js?v=0.2.472';
+import {mountPriceProfitReport} from './price-profit-report.js?v=0.2.486';
 
 const moneyFormat=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'});
 const pointsFormat=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
@@ -24,7 +25,7 @@ const standardRows={
  returns:['Возврат выручки','Баллы за скидки','Программы партнёров'],
  commission:['Вознаграждение за продажу','Возврат вознаграждения']
 };
-const reports=[['accruals','Начисления WB и Ozon'],['product-orders','Заказы по товарам'],['clusters','Заказы и остатки по кластерам Ozon'],['funnel','Воронка'],['promotion','Поиск и продвижение Ozon']];
+const reports=[['accruals','Начисления WB и Ozon'],['product-orders','Заказы по товарам'],['price-profit','Цены и прибыль'],['clusters','Заказы и остатки по кластерам Ozon'],['funnel','Воронка'],['promotion','Поиск и продвижение Ozon']];
 
 function requestClusterStocks(credentials,{signal,onProgress}){
  const request=(operation,body)=>{
@@ -36,7 +37,7 @@ function requestClusterStocks(credentials,{signal,onProgress}){
  return loadWarehouseStocks('ozon-fbo',request,{onProgress,wait:ms=>pause(ms,signal)});
 }
 
-export function mountAnalyticsWorkspace({root,state,database,profitForRow,saveOrders,getState,commitDay,getWbState,commitWbDays,getCredentials,getProducts,getSelectedProductId,hydrateProductImages,getPromotion,savePromotion,onOpenApi}){
+export function mountAnalyticsWorkspace({root,state,database,profitForRow,calculatePriceProfit,saveOrders,savePrices,getState,commitDay,getWbState,commitWbDays,getCredentials,getProducts,getSelectedProductId,hydrateProductImages,getPromotion,savePromotion,onOpenApi}){
  root.innerHTML=`
   <nav class="analytics-report-list" aria-labelledby="analytics-reports-label">
    <h2 id="analytics-reports-label">Отчёты</h2>
@@ -53,6 +54,7 @@ export function mountAnalyticsWorkspace({root,state,database,profitForRow,saveOr
  const mount={
   accruals:root=>mountAccrualAnalytics({root,getState,commitDay,getWbState,commitWbDays,getCredentials,onOpenApi}),
   'product-orders':root=>mountProductOrdersReport({root,database,state:state.productOrders??={},profitForRow,save:saveOrders,getCredentials}),
+  'price-profit':root=>mountPriceProfitReport({root,database,state:state.priceProfit??={},calculateProfit:calculatePriceProfit,save:savePrices,getCredentials,onOpenApi}),
   clusters:root=>mountOzonClusterOrders({root,state:state.clusters??={},database,getCredentials,getProducts,onOpenApi,loadStocks:requestClusterStocks}),
   funnel:root=>mountSalesFunnel({root,state:state.funnel??={},database,getCredentials,getProducts,hydrateProductImages,onOpenApi}),
   promotion:root=>mountOzonPromotion({root,state:state.promotion??={},getCredentials,getProducts,getSelectedProductId,
