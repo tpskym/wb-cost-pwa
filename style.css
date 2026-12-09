@@ -1339,7 +1339,11 @@ main[data-workspace="analytics"]{max-width:none;padding-inline:clamp(16px,2vw,28
 .price-profit-market dt,.price-profit-market small{color:#566457}
 .price-profit-market dd{margin:0;text-align:right;font-weight:650;font-variant-numeric:tabular-nums}
 .price-profit-market small{display:block;margin-top:8px}
-.price-profit-market .price-profit-negative{color:#a33f36}
+.price-profit-market .price-profit-summary{gap:6px;margin-top:10px;padding:8px 10px;border:1px solid #dfe5d8;border-radius:8px;background:#f3f5f0;color:#35443a}
+.price-profit-summary[data-tone="positive"]{border-color:#d1dfc2;background:#eaf2e2;color:#234c2b}
+.price-profit-summary[data-tone="negative"]{border-color:#ead3cc;background:#faeee9;color:#8b352d}
+.price-profit-market .price-profit-summary dt{color:inherit;font-weight:650}
+.price-profit-market .price-profit-summary dd{font-size:16px;font-weight:750}
 @container (max-width:620px){
  .price-profit-filters{display:grid;grid-template-columns:minmax(0,1fr)}
  .price-profit-scroll{max-height:none;overflow:visible}

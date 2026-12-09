@@ -34,14 +34,16 @@ function priceForReport(market,row,product,sku){
 
 function marketCell(market,scheme,{price,note},{cost,costPartial,amount,partial}){
  const fraction=Number.isFinite(amount)&&cost>0?amount/cost:null;
- const negative=amount<0?' class="price-profit-negative"':'';
- const line=(label,value,extra='')=>`<div><dt>${label}</dt><dd${extra}>${value}</dd></div>`;
+ const tone=amount<0?'negative':amount>0?'positive':'neutral';
+ const line=(label,value)=>`<div><dt>${label}</dt><dd>${value}</dd></div>`;
  return `<td class="price-profit-market" data-label="${market.name} · ${scheme}">
   <dl>
    ${line(market.priceLabel,shown(price,money))}
    ${line('Себестоимость',shown(cost,money,costPartial))}
-   ${line('Прибыль на шт.',shown(amount,money,partial),negative)}
-   ${line('Прибыль от себестоимости',shown(fraction,percent,partial),negative)}
+  </dl>
+  <dl class="price-profit-summary" data-tone="${tone}">
+   ${line('Прибыль на шт.',shown(amount,money,partial))}
+   ${line('Прибыль от себестоимости',shown(fraction,percent,partial))}
   </dl>
   ${note?`<small>${escape(note)}</small>`:''}
  </td>`;
