@@ -377,7 +377,8 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
     return {entry,report,rows,name:productName(product)};
    });
    for(const id of selectedCampaigns)campaignIds.add(id);
-   campaignOptions=new Map([...campaignIds].sort().map(id=>[id,(names.get(id)?.trim()||'Без названия')+' · № '+id]));
+   const campaignName=id=>names.get(id)?.trim()||'Без названия';
+   campaignOptions=new Map([...campaignIds].sort().map(id=>[id,campaignName(id)+' · № '+id]));
    const selection=[...selectedCampaigns].map(id=>campaignOptions.get(id));
    campaignButton.querySelector('span').textContent=selection.length>1?'Выбрано '+selection.length:selection[0]??'Все кампании';
    campaignButton.title=selection.join(', ')||'Все кампании';
@@ -413,7 +414,7 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
     const summary=promotionSummaryDays(groups.flatMap(group=>group.rows.filter(inPeriod)));
     const visibleCampaigns=campaignFiltered?selectedCampaigns:
      new Set(available.filter(campaign=>campaign.state==='CAMPAIGN_STATE_RUNNING').map(campaign=>campaign.id));
-    const campaigns=[...campaignOptions].filter(([id])=>visibleCampaigns.has(id));
+    const campaigns=[...visibleCampaigns].sort().map(id=>[id,campaignName(id)]);
     dailyResults.innerHTML=dailyMarkup(groups.map(({entry,rows,name})=>{
      const visibleRows=rows.filter(row=>inPeriod(row)&&(!campaignFiltered||selectedCampaigns.has(row.campaignId)));
      return {
