@@ -418,6 +418,10 @@ test('the daily report refreshes only the last saved date on open and catches up
 
 test('daily refresh controls request only the chosen date and keep saved data on empty responses',async()=>{
  const {window}=new JSDOM('<main></main>',{url:'https://tpskym.github.io/wb-cost-pwa/'});
+ const scrollWidth=1130,clientWidth=390,rightEdge=scrollWidth-clientWidth;
+ Object.defineProperties(window.HTMLElement.prototype,{
+  scrollWidth:{get:()=>scrollWidth},clientWidth:{get:()=>clientWidth}
+ });
  const root=window.document.querySelector('main');
  const product={...blankProduct(),id:'stand',sku:article,name:'Подставка'};
  const period={from:'2026-11-23',to:'2026-11-30'};
@@ -457,6 +461,7 @@ test('daily refresh controls request only the chosen date and keep saved data on
  const view=id=>root.querySelector(`[data-promotion-view="${id}"]`);
  const visiblePanels=()=>[...results.querySelectorAll('[role="tabpanel"]:not([hidden])')].map(panel=>panel.id);
  assert.deepEqual(visiblePanels(),['promotion-view-panel-summary']);
+ assert.equal(results.querySelector('.promotion-summary-scroll').scrollLeft,rightEdge);
  view('summary').focus();
  view('summary').dispatchEvent(new window.KeyboardEvent('keydown',{key:'ArrowRight'}));
  assert.deepEqual(visiblePanels(),['promotion-view-panel-campaigns']);
@@ -471,18 +476,26 @@ test('daily refresh controls request only the chosen date and keep saved data on
   assert.equal(results.querySelectorAll(`[data-promotion-table="${table}"] [data-refresh-performance-day]`).length,8);
   dayButton().focus();
   const scrollRegion=()=>results.querySelector(`.promotion-${scroll}-scroll`);
+  assert.equal(scrollRegion().scrollLeft,rightEdge);
   scrollRegion().scrollLeft=175;
+  scrollRegion().scrollTop=85;
   const loading=results.onclick({target:dayButton()});
   assert.ok([...results.querySelectorAll('[data-refresh-performance-day]')].every(button=>button.disabled));
   await loading;
   assert.equal(window.document.activeElement,dayButton());
-  assert.equal(scrollRegion().scrollLeft,175);
+  assert.equal(scrollRegion().scrollLeft,rightEdge);
+  assert.equal(scrollRegion().scrollTop,85);
  }
  view('summary').click();
- assert.equal(results.querySelector('.promotion-summary-scroll').scrollLeft,175);
+ assert.equal(results.querySelector('.promotion-summary-scroll').scrollLeft,rightEdge);
  view('summary').dispatchEvent(new window.KeyboardEvent('keydown',{key:'End'}));
  assert.deepEqual(visiblePanels(),['promotion-view-panel-products']);
- assert.equal(results.querySelector('.promotion-daily-scroll').scrollLeft,175);
+ const productScroll=results.querySelector('.promotion-daily-scroll');
+ assert.equal(productScroll.scrollLeft,rightEdge);
+ productScroll.scrollLeft=200;
+ view('products').click();
+ assert.equal(productScroll.scrollLeft,rightEdge);
+ assert.equal(productScroll.scrollTop,85);
  const form=root.querySelector('[data-promotion-filters]');
  assert.equal(form.elements.from.value,period.from);
  assert.equal(form.elements.to.value,period.to);

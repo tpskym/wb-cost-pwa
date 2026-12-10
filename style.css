@@ -1485,6 +1485,7 @@ main[data-workspace="analytics"]{max-width:none;padding-inline:clamp(16px,2vw,28
  .analytics-cluster-table thead th{font-size:12px}
  .analytics-cluster-table thead th:nth-child(2){width:23%}
  .analytics-cluster-table thead th:last-child{width:27%}
+ .promotion-breakdown-table thead th.promotion-period-total{width:var(--promotion-day-width);text-align:right}
  .analytics-cluster-table .table-product-with-photo{gap:8px}
  .analytics-cluster-table .table-product-image{flex-basis:32px;width:32px;height:42px}
 }

@@ -333,9 +333,12 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
  const status=$('[data-promotion-status]'),accessNote=$('[data-query-access-note]');
  const queryResults=$('[data-query-results]'),dailyResults=$('[data-daily-results]');
  const dailySection=$('[data-promotion-section="daily"]'),dailyTabs=[...root.querySelectorAll('[data-promotion-view]')];
- const dailyScrollPositions=new Map();
+ const dailyScrollTops=new Map();
  const dailyPanel=id=>$(`#promotion-view-panel-${id}`);
  const activeScroll=()=>dailyPanel(dailyView)?.querySelector('.analytics-cluster-results');
+ const dailyScrollObserver=window.ResizeObserver?new window.ResizeObserver(([entry])=>{
+  if(entry?.contentRect.width>0)scrollToDailyTotal(entry.target);
+ }):null;
  const product=()=>byId.get(filters.productId);
  const records=()=>new Map(getPromotion().products.map(entry=>[entry.id,entry]));
  const record=(id=filters.productId,saved=records())=>saved.get(id)??{id,rows:[],notes:[]};
@@ -348,18 +351,22 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
  function rememberDailyScroll(){
   if(dailySection.hidden)return;
   const scroll=activeScroll();
-  if(scroll)dailyScrollPositions.set(dailyView,[scroll.scrollLeft,scroll.scrollTop]);
+  if(scroll)dailyScrollTops.set(dailyView,scroll.scrollTop);
+ }
+ function scrollToDailyTotal(scroll){
+  if(scroll)scroll.scrollLeft=Math.max(0,scroll.scrollWidth-scroll.clientWidth);
  }
  function restoreDailyScroll(){
+  dailyScrollObserver?.disconnect();
   const scroll=activeScroll();
   if(scroll){
-   const [left,top]=dailyScrollPositions.get(dailyView)??[0,0];
-   scroll.scrollLeft=left;
-   scroll.scrollTop=top;
+   scrollToDailyTotal(scroll);
+   scroll.scrollTop=dailyScrollTops.get(dailyView)??0;
+   dailyScrollObserver?.observe(scroll);
   }
  }
  function selectDailyView(next){
-  if(next===dailyView)return;
+  if(next===dailyView){scrollToDailyTotal(activeScroll());return;}
   rememberDailyScroll();
   dailyView=state.dailyView=next;
   for(const tab of dailyTabs){
@@ -841,6 +848,7 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
  window.addEventListener('focus',refreshOnNewDay);
  return ()=>{
   disposed=true;
+  dailyScrollObserver?.disconnect();
   doc.removeEventListener('visibilitychange',refreshOnNewDay);
   window.removeEventListener('focus',refreshOnNewDay);
   pending?.abort();
