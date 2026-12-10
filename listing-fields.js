@@ -51,9 +51,34 @@ export function dimensionTriple(def){return !def.dictionary&&!def.multiple&&(/д
 export function splitDimensions(value){const match=String(value||'').trim().match(/^(\d+(?:[.,]\d+)?)\s*[хx×*]\s*(\d+(?:[.,]\d+)?)\s*[хx×*]\s*(\d+(?:[.,]\d+)?)(?:\s*(?:мм|см|м))?$/i);return match?match.slice(1).map(v=>v.replace(',','.')):['','',''];}
 export function joinDimensions(values,def){const text=def.name+' '+def.description;const separator=/д\s*×\s*ш|длина\s*×\s*ширина/i.test(text)?'×':/д\s*х\s*ш|длина\s*х\s*ширина/i.test(text)?'х':'x';return values.some(v=>String(v).trim())?values.map(v=>String(v).trim().replace(',','.')).join(separator):'';}
 
-export function confirmAction(message,{title='Подтвердите действие',accept='Продолжить',document:doc=globalThis.document}={}){
- if(!doc||typeof doc.createElement('dialog').showModal!=='function')return Promise.resolve(globalThis.confirm(message));
- return new Promise(resolve=>{const previous=doc.activeElement,dialog=doc.createElement('dialog');dialog.className='app-confirm';const heading=doc.createElement('h2');heading.id='action-confirm-title';heading.textContent=title;const text=doc.createElement('p');text.textContent=message;const actions=doc.createElement('div');actions.className='confirm-actions';const cancel=doc.createElement('button');cancel.textContent='Отмена';const ok=doc.createElement('button');ok.className='confirm-accept';ok.textContent=accept;actions.append(cancel,ok);dialog.append(heading,text,actions);dialog.setAttribute('aria-labelledby',heading.id);let settled=false;const finish=value=>{if(settled)return;settled=true;dialog.close();dialog.remove();previous?.focus();resolve(value);};cancel.onclick=()=>finish(false);ok.onclick=()=>finish(true);dialog.addEventListener('cancel',event=>{event.preventDefault();finish(false);});dialog.addEventListener('close',()=>{if(!settled)finish(false);});doc.body.append(dialog);dialog.showModal();cancel.focus();});
+export function confirmAction(message,{title='Подтвердите действие',accept='Продолжить',preview='',document:doc=globalThis.document}={}){
+ if(!doc||typeof doc.createElement('dialog').showModal!=='function')return Promise.resolve(globalThis.confirm(preview?title+'\n\n'+message+'\n\n'+preview:message));
+ return new Promise(resolve=>{
+  const previous=doc.activeElement,dialog=doc.createElement('dialog');
+  dialog.className='app-confirm';
+  const heading=doc.createElement('h2');heading.id='action-confirm-title';heading.textContent=title;
+  const text=doc.createElement('p');text.textContent=message;
+  dialog.append(heading,text);
+  if(preview){
+   const content=doc.createElement('pre');
+   content.className='confirm-preview';
+   content.tabIndex=0;
+   content.setAttribute('aria-label','Текст для выгрузки');
+   content.textContent=preview;
+   dialog.append(content);
+  }
+  const actions=doc.createElement('div');actions.className='confirm-actions';
+  const cancel=doc.createElement('button');cancel.textContent='Отмена';
+  const ok=doc.createElement('button');ok.className='confirm-accept';ok.textContent=accept;
+  actions.append(cancel,ok);dialog.append(actions);dialog.setAttribute('aria-labelledby',heading.id);
+  let settled=false;
+  const finish=value=>{if(settled)return;settled=true;dialog.close();dialog.remove();previous?.focus();resolve(value);};
+  cancel.onclick=()=>finish(false);
+  ok.onclick=()=>finish(true);
+  dialog.addEventListener('cancel',event=>{event.preventDefault();finish(false);});
+  dialog.addEventListener('close',()=>{if(!settled)finish(false);});
+  doc.body.append(dialog);dialog.showModal();cancel.focus();
+ });
 }
 
 export function actionIcon(name){const paths={spread:'<path d="M4 12h6m0 0 7-7m-7 7 7 7M13 5h4v4m-4 10h4v-4"/>',search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',sparkles:'<path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z"/><path d="M20 2v4M18 4h4"/>',labels:'<rect x="3" y="6" width="14" height="15" rx="2"/><path d="M7 3h12a2 2 0 0 1 2 2v12M6 11h8M6 15h8M6 18h5"/>',label:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',upload:'<path d="M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5"/>',up:'<path d="M12 20V4m-6 6 6-6 6 6"/>',down:'<path d="M12 4v16m-6-6 6 6 6-6"/>',remove:'<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6"/>',refresh:'<path stroke-width="2" d="M20 4v5h-5M20 9a8.5 8.5 0 1 0 .4 5"/>',edit:'<path d="m15 5 4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20Z"/>',download:'<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>'};return '<svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'+(paths[name]||paths.edit)+'</svg>';}
