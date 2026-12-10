@@ -249,6 +249,7 @@ test('promotion UI loads and refreshes campaigns from Performance API and preser
  assert.match(root.querySelector('[data-query-results]').textContent,/подставка <img>/);
  assert.equal(root.querySelector('[data-query-results] img'),null);
  root.querySelector('[data-promotion-tab="daily"]').click();
+ root.querySelector('[data-promotion-view="products"]').click();
  const addNote=root.querySelector('[data-promotion-note="2026-11-20"]');
  addNote.click();
  const form=doc.querySelector('dialog form');
@@ -286,6 +287,7 @@ test('promotion UI loads and refreshes campaigns from Performance API and preser
  assert.equal(root.querySelector('.promotion-daily-table tbody tr:nth-child(2) td:nth-child(3)').textContent,'10');
  dispose();
  dispose=mount();
+ assert.equal(root.querySelector('[data-promotion-view="products"]').getAttribute('aria-selected'),'true');
  assert.match(root.querySelector('[data-promotion-note="2026-11-20"]').textContent,/Поднял ставку до 10 ₽/);
  dispose();window.close();
 });
@@ -452,7 +454,19 @@ test('daily refresh controls request only the chosen date and keep saved data on
   }
  });
  const results=root.querySelector('[data-daily-results]');
+ const view=id=>root.querySelector(`[data-promotion-view="${id}"]`);
+ const visiblePanels=()=>[...results.querySelectorAll('[role="tabpanel"]:not([hidden])')].map(panel=>panel.id);
+ assert.deepEqual(visiblePanels(),['promotion-view-panel-summary']);
+ view('summary').focus();
+ view('summary').dispatchEvent(new window.KeyboardEvent('keydown',{key:'ArrowRight'}));
+ assert.deepEqual(visiblePanels(),['promotion-view-panel-campaigns']);
+ assert.equal(window.document.activeElement,view('campaigns'));
+ assert.equal(view('summary').tabIndex,-1);
+ assert.equal(view('campaigns').tabIndex,0);
+ assert.equal(requested.length,0);
  for(const [table,scroll] of [['summary','summary'],['campaigns','breakdown'],['products','daily']]){
+  view(table).click();
+  assert.deepEqual(visiblePanels(),['promotion-view-panel-'+table]);
   const dayButton=()=>results.querySelector(`[data-promotion-table="${table}"] [data-refresh-performance-day="2026-11-23"]`);
   assert.equal(results.querySelectorAll(`[data-promotion-table="${table}"] [data-refresh-performance-day]`).length,8);
   dayButton().focus();
@@ -464,6 +478,11 @@ test('daily refresh controls request only the chosen date and keep saved data on
   assert.equal(window.document.activeElement,dayButton());
   assert.equal(scrollRegion().scrollLeft,175);
  }
+ view('summary').click();
+ assert.equal(results.querySelector('.promotion-summary-scroll').scrollLeft,175);
+ view('summary').dispatchEvent(new window.KeyboardEvent('keydown',{key:'End'}));
+ assert.deepEqual(visiblePanels(),['promotion-view-panel-products']);
+ assert.equal(results.querySelector('.promotion-daily-scroll').scrollLeft,175);
  const form=root.querySelector('[data-promotion-filters]');
  assert.equal(form.elements.from.value,period.from);
  assert.equal(form.elements.to.value,period.to);
@@ -471,6 +490,7 @@ test('daily refresh controls request only the chosen date and keep saved data on
  form.elements.to.value='2026-11-29';
  form.elements.to.dispatchEvent(new window.Event('input',{bubbles:true}));
  await last.onclick();
+ assert.deepEqual(visiblePanels(),['promotion-view-panel-products']);
  assert.deepEqual(requested,[
   ...Array.from({length:3},()=>['submit',{campaigns:['1010'],dateFrom:'2026-11-23',dateTo:'2026-11-23'}]),
   ['recent',{campaignIds:['1010'],dateFrom:'2026-11-29',dateTo:'2026-11-29'}]
@@ -597,6 +617,7 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
  campaigns.close();
  assert.deepEqual(stored('two').performance.rows.map(row=>row.clicks),[4,9,12,0]);
  assert.deepEqual(stored('three').performance.rows.map(row=>row.clicks),[20,7,2,0]);
+ root.querySelector('[data-promotion-view="products"]').click();
  const note=root.querySelector('[data-promotion-rows="three"] [data-promotion-note="2026-11-30"]');
  await root.querySelector('[data-daily-results]').onclick({target:note});
  const form=doc.querySelector('dialog form');

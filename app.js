@@ -1,4 +1,4 @@
-import {mountAnalyticsWorkspace} from './ozon-analytics-ui.js?v=0.2.492';
+import {mountAnalyticsWorkspace} from './ozon-analytics-ui.js?v=0.2.493';
 import {wbAccrualDays} from './wb-analytics.js?v=0.2.397';
 import {waitForBackupTask,backupCheckpoint} from './backup-cancel.js?v=0.2.392';
 import {mountFinance} from './finance.js?v=0.2.429';
@@ -24,7 +24,7 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {openCostReport} from './cost-report.js?v=0.2.430';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.392';
-import {mountReleaseHistory} from './release-history.js?v=0.2.492';
+import {mountReleaseHistory} from './release-history.js?v=0.2.493';
 import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.486';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
@@ -39,7 +39,7 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.492';
+const APP_VERSION='0.2.493';
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.433';
 import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.491';
