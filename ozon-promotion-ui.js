@@ -147,68 +147,74 @@ function metricCells(values,unit,aggregation){
   `<td class="promotion-period-total" title="${title}">${display(aggregateMetricValues(values,aggregation),unit)}</td>`;
 }
 
-function minimumOrderTotals(groups,prices,inPeriod){
+function minimumCartTotals(groups,prices,inPeriod){
  const totals=new Map();
  for(const {entry,rows} of groups){
   const price=prices.get(entry.id);
   for(const row of rows){
-   if(row.orders==null||!inPeriod(row)||totals.get(row.day)===null)continue;
-   const cents=price>0?Math.round(price*100)*row.orders:row.orders===0?0:null;
+   if(row.cart==null||!inPeriod(row)||totals.get(row.day)===null)continue;
+   const cents=price>0?Math.round(price*100)*row.cart:row.cart===0?0:null;
    totals.set(row.day,cents===null?null:(totals.get(row.day)??0)+cents);
   }
  }
  return totals;
 }
 
-function chartSeries(id,label,values,unit='',divisor=1){
+function promotionChartMarkup(days,{id,title,unit,values,divisor=1,empty,note=''}){
  const total=aggregateMetricValues(values);
+ const titleId=`promotion-${id}-chart-title`;
+ const format=value=>display(value===null?null:value/divisor,unit);
+ const heading=`<div class="promotion-cart-head">
+  <div><h2 id="${titleId}">${title}</h2><p>По всем кампаниям</p></div>
+  <div class="promotion-chart-total"><strong>${format(total)}</strong><small>За период</small></div>
+ </div>`;
+ const footnote=note?`<p class="promotion-cart-note">${note}</p>`:'';
+ if(total===null)return `<section class="promotion-cart-chart" data-cart-series="${id}" aria-labelledby="${titleId}">
+  ${heading}<p class="analytics-empty">${empty}</p>${footnote}
+ </section>`;
  const peak=Math.max(2,Math.ceil(Math.max(0,...values)/(2*divisor))*2)*divisor;
  const shares=values.map(value=>value===null?null:value/peak*100);
  const path=shares.flatMap((share,index)=>share===null?[]:
   [`${shares[index-1]==null?'M':'L'} ${index+.5} ${100-share}`]).join(' ');
- const format=value=>display(value===null?null:value/divisor,unit);
- return {id,label,values,shares,path,total:format(total),format,
-  ticks:total===null?[]:[peak,peak/2,0].map(format)};
-}
-
-function cartChartMarkup(days,summary,orderTotals){
- const cart=chartSeries('cart','Добавили в корзину',days.map(({day})=>summary.get(day)?.totals.cart??null));
- const orders=chartSeries('orders','Положили в корзину на сумму',days.map(({day})=>orderTotals.get(day)??null),'₽',100);
- const series=[cart,orders];
- const axis=data=>`<div class="promotion-chart-axis" data-cart-series="${data.id}" aria-hidden="true">
-  ${data.ticks.map(tick=>`<span>${tick}</span>`).join('')}
- </div>`;
  const dayMarkup=days.map(({day},index)=>{
-  const date=dateLabel(day);
+  const date=dateLabel(day),value=format(values[index]),share=shares[index];
   return `<li class="promotion-cart-day">
-   <div class="promotion-cart-track" aria-hidden="true">${series.map(data=>data.shares[index]===null?'':`
-    <span class="promotion-cart-point" data-cart-series="${data.id}" style="--cart-share:${data.shares[index]}%"></span>`).join('')}</div>
+   <div class="promotion-cart-track" aria-hidden="true">${share===null?'':`
+    <span class="promotion-cart-point" style="--cart-share:${share}%"></span>`}</div>
    <time datetime="${day}" aria-label="${date}">${date.slice(0,5)}</time>
-   ${series.map(data=>`<div class="promotion-chart-value" data-cart-series="${data.id}"
-    aria-label="${data.label} · ${data.format(data.values[index])}" title="${data.label} · ${data.format(data.values[index])}">${data.format(data.values[index])}</div>`).join('')}
+   <div class="promotion-chart-value" title="${value}">${value}</div>
   </li>`;
  }).join('');
- const hasValues=series.some(data=>data.ticks.length);
- const incomplete=[...orderTotals.values()].includes(null);
- return `<section class="promotion-cart-chart" aria-labelledby="promotion-cart-title">
-  <div class="promotion-cart-head"><div><h2 id="promotion-cart-title">Корзина и заказы</h2><p>По всем кампаниям за выбранный период</p></div>
-   <div class="promotion-chart-totals">${series.map(data=>`<div data-cart-series="${data.id}">
-    <span>${data.label}</span><strong>${data.total}</strong>
-   </div>`).join('')}</div>
-  </div>
-  ${hasValues?`<div class="promotion-chart-body">${axis(cart)}
-   <div class="promotion-cart-scroll" role="region" aria-label="Корзина и сумма заказов по дням" tabindex="0">
+ return `<section class="promotion-cart-chart" data-cart-series="${id}" aria-labelledby="${titleId}">
+  ${heading}
+  <div class="promotion-chart-body">
+   <div class="promotion-chart-axis" aria-hidden="true">${[peak,peak/2,0].map(tick=>`<span>${format(tick)}</span>`).join('')}</div>
+   <div class="promotion-cart-scroll" role="region" aria-label="${title} по дням" tabindex="0">
     <div class="promotion-cart-plot" style="--cart-days:${days.length}">
      <svg aria-hidden="true" viewBox="0 0 ${days.length} 100" preserveAspectRatio="none">
-      ${series.map(data=>`<path data-cart-series="${data.id}" d="${data.path}" vector-effect="non-scaling-stroke"/>`).join('')}
+      <path d="${path}" vector-effect="non-scaling-stroke"/>
      </svg>
      <ol class="promotion-cart-days">${dayMarkup}</ol>
     </div>
-   </div>${axis(orders)}
-  </div>`:'<p class="analytics-empty">За выбранный период нет данных о корзине и заказах.</p>'}
-  <p class="promotion-cart-note">Расчёт за день по каждому товару. Заказы из рекламы × последняя сохранённая цена «Ограничение для акций и стратегий» Ozon.
-   ${incomplete?'Дни с заказами без цены пропущены в рублёвом итоге. Обновите цены в отчёте «Цены и прибыль».':''}</p>
+   </div>
+  </div>
+  ${footnote}
  </section>`;
+}
+
+function cartChartMarkup(days,summary,cartTotals){
+ const incomplete=[...cartTotals.values()].includes(null);
+ return promotionChartMarkup(days,{
+  id:'amount',title:'Положили в корзину на сумму',unit:'₽',divisor:100,
+  values:days.map(({day})=>cartTotals.get(day)??null),
+  empty:'За выбранный период нет данных для расчёта суммы.',
+  note:'Сумма за день = добавления в корзину × последняя сохранённая цена Ozon «Ограничение для акций и стратегий» по каждому товару.'+
+   (incomplete?' Дни с добавлениями товаров без цены пропущены в итоге. Обновите цены в отчёте «Цены и прибыль».':'')
+ })+promotionChartMarkup(days,{
+  id:'cart',title:'Добавили в корзину',unit:'шт.',
+  values:days.map(({day})=>summary.get(day)?.totals.cart??null),
+  empty:'За выбранный период нет данных о добавлениях в корзину.'
+ });
 }
 
 function summaryMarkup(days,summary,dateHeaders){
@@ -549,11 +555,11 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
       notes:new Map(entry.notes.filter(inPeriod).map(note=>[note.day,note]))
      };
     });
-    const orderTotals=minimumOrderTotals(groups,getOzonMinimumPrices(),inPeriod);
-    const chartMarkup=cartChartMarkup(productGroups[0].days,summary,orderTotals);
+    const cartTotals=minimumCartTotals(groups,getOzonMinimumPrices(),inPeriod);
+    const chartMarkup=cartChartMarkup(productGroups[0].days,summary,cartTotals);
     if(cartChart.innerHTML!==chartMarkup){
      cartChart.innerHTML=chartMarkup;
-     scrollToDailyTotal(cartChart.querySelector('.promotion-cart-scroll'));
+     cartChart.querySelectorAll('.promotion-cart-scroll').forEach(scrollToDailyTotal);
     }
     dailyResults.innerHTML=dailyMarkup(productGroups,{summary,campaigns,source,notices,busy:Boolean(pending),grouped,campaignFiltered,view:dailyView});
     restoreDailyScroll();
