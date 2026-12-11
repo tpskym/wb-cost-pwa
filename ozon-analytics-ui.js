@@ -3,10 +3,10 @@ import {accrualBreakdownVersion,analyticsGroups,dayKey,dateRange,parseAccrualTyp
 import {mountOzonClusterOrders} from './ozon-cluster-orders.js?v=0.2.478';
 import {loadWarehouseStocks} from './warehouse-stocks.js?v=0.2.474';
 import {mountSalesFunnel} from './sales-funnel.js?v=0.2.485';
-import {mountOzonPromotion} from './ozon-promotion-ui.js?v=0.2.496';
+import {mountOzonPromotion} from './ozon-promotion-ui.js?v=0.2.497';
 import {loadWbAccrualDays,requestWbFinanceReport,wbAccrualDays,wbAnalyticsGroups,wbSellerId} from './wb-analytics.js?v=0.2.397';
 import {mountProductOrdersReport} from './marketplace-orders.js?v=0.2.472';
-import {mountPriceProfitReport} from './price-profit-report.js?v=0.2.488';
+import {mountPriceProfitReport,priceForReport} from './price-profit-report.js?v=0.2.497';
 
 const moneyFormat=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'});
 const pointsFormat=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
@@ -58,14 +58,24 @@ export function mountAnalyticsWorkspace({root,state,database,profitForRow,calcul
   clusters:root=>mountOzonClusterOrders({root,state:state.clusters??={},database,getCredentials,getProducts,onOpenApi,loadStocks:requestClusterStocks}),
   funnel:root=>mountSalesFunnel({root,state:state.funnel??={},database,getCredentials,getProducts,hydrateProductImages,onOpenApi}),
   promotion:root=>mountOzonPromotion({root,state:state.promotion??={},getCredentials,getProducts,getSelectedProductId,
-   hydrateProductImages,getPromotion,savePromotion,onOpenApi})
+   hydrateProductImages,getPromotion,savePromotion,onOpenApi,
+   getOzonMinimumPrices:()=>{
+    const snapshot=database.priceSnapshots?.find(({market})=>market==='ozon');
+    const rows=new Map(snapshot?.rows.map(row=>[row.sku.trim(),row]));
+    return new Map(getProducts().map(product=>{
+     const sku=product.sku?.trim();
+     return [product.id,priceForReport('ozon',rows.get(sku),product,sku).price];
+    }));
+   }})
  };
  function show(report){
   state.report=report;
   for(const [id,panel] of panels)panel.hidden=id!==report;
   for(const button of buttons)button.setAttribute('aria-pressed',String(button.dataset.analyticsReport===report));
   picker.value=report;
-  if(!mounted.has(report))mounted.set(report,mount[report](panels.get(report)));
+  const panel=panels.get(report);
+  if(mounted.has(report))panel.dispatchEvent(new root.ownerDocument.defaultView.Event('workshop:report-shown'));
+  else mounted.set(report,mount[report](panel));
  }
  function select(report){
   if(report===state.report)return;

@@ -18,7 +18,7 @@ const shown=(value,format,partial)=>
  Number.isFinite(value)?(partial?'≈ ':'')+format.format(value):'—';
 const account=(market,keys)=>market==='wb'?keys.wbToken??'':JSON.stringify([keys.ozonClient,keys.ozonKey]);
 
-function priceForReport(market,row,product,sku){
+export function priceForReport(market,row,product,sku){
  const stored=product?.marketplaceCardPrices?.[market];
  const card=stored?.sku===sku?stored:null;
  if(row&&row.currency!=='RUB')return {price:null,note:'Цена в '+row.currency};
