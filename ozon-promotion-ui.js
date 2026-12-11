@@ -147,6 +147,41 @@ function metricCells(values,unit,aggregation){
   `<td class="promotion-period-total" title="${title}">${display(aggregateMetricValues(values,aggregation),unit)}</td>`;
 }
 
+function cartChartMarkup(days,summary){
+ const values=days.map(({day})=>summary.get(day)?.totals.cart??null);
+ const total=aggregateMetricValues(values);
+ const heading='<div><h2 id="promotion-cart-title">Добавили в корзину</h2><p>По всем кампаниям</p></div>';
+ if(total===null)return `<section class="promotion-cart-chart" aria-labelledby="promotion-cart-title">
+  <div class="promotion-cart-head">${heading}</div><p class="analytics-empty">За выбранный период нет данных о добавлениях в корзину.</p>
+ </section>`;
+ const peak=Math.max(1,...values);
+ const shares=values.map(value=>value===null?null:value/peak*100);
+ const path=shares.flatMap((share,index)=>share===null?[]:
+  [`${shares[index-1]==null?'M':'L'} ${index+.5} ${100-share}`]).join(' ');
+ return `<section class="promotion-cart-chart" aria-labelledby="promotion-cart-title">
+  <div class="promotion-cart-head">${heading}<p class="promotion-cart-total"><strong>${display(total)}</strong> за период</p></div>
+  <div class="promotion-cart-scroll" role="region" aria-label="Добавления в корзину по дням" tabindex="0">
+   <div class="promotion-cart-plot" style="--cart-days:${days.length}">
+    <svg aria-hidden="true" viewBox="0 0 ${days.length} 100" preserveAspectRatio="none">
+     <path d="${path}" vector-effect="non-scaling-stroke"/>
+    </svg>
+    <ol class="promotion-cart-days">${days.map(({day},index)=>{
+    const value=values[index],date=dateLabel(day);
+    return `<li class="promotion-cart-day" title="${date} · ${value===null?'Нет данных':display(value)}">
+     <div class="promotion-cart-track">
+      <div class="promotion-cart-point${value===null?' is-missing':''}" style="--cart-share:${shares[index]??0}%">
+       <span>${display(value)}</span>
+      </div>
+     </div>
+     <time datetime="${day}" aria-label="${date}">${date.slice(0,5)}</time>
+    </li>`;
+   }).join('')}</ol>
+   </div>
+  </div>
+  ${values.includes(null)?'<p class="promotion-cart-note">«—» означает, что данных за день нет.</p>':''}
+ </section>`;
+}
+
 function summaryMarkup(days,summary,dateHeaders){
  if(!summary.size)return '<p class="analytics-empty">Нет статистики за выбранный период.</p>';
  return `<p class="promotion-caption">Суммы по доступным данным. Средние по кампаниям учитывают нулевые значения.</p>
@@ -309,6 +344,7 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
       <button type="button" data-remove-performance-access>Удалить доступ с устройства</button></div>
     </form>
    </details>
+   <div data-promotion-cart-chart></div>
    <div class="analytics-view promotion-result-tabs" role="tablist" aria-label="Таблицы продвижения Ozon" ${products.length?'':'hidden'}>
     ${Object.entries(dailyViewLabels).map(([id,label])=>`<button type="button" role="tab" id="promotion-view-tab-${id}"
      data-promotion-view="${id}" aria-controls="promotion-view-panel-${id}" aria-selected="${id===dailyView}"
@@ -332,6 +368,7 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
  const campaignButton=$('[data-promotion-campaign]');
  const status=$('[data-promotion-status]'),accessNote=$('[data-query-access-note]');
  const queryResults=$('[data-query-results]'),dailyResults=$('[data-daily-results]');
+ const cartChart=$('[data-promotion-cart-chart]');
  const dailySection=$('[data-promotion-section="daily"]'),dailyTabs=[...root.querySelectorAll('[data-promotion-view]')];
  const dailyScrollTops=new Map();
  const dailyPanel=id=>$(`#promotion-view-panel-${id}`);
@@ -474,7 +511,7 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
     const visibleCampaigns=campaignFiltered?selectedCampaigns:
      new Set(available.filter(campaign=>campaign.state==='CAMPAIGN_STATE_RUNNING').map(campaign=>campaign.id));
     const campaigns=[...visibleCampaigns].sort().map(id=>[id,campaignName(id)]);
-    dailyResults.innerHTML=dailyMarkup(groups.map(({entry,rows,name})=>{
+    const productGroups=groups.map(({entry,rows,name})=>{
      const visibleRows=rows.filter(row=>inPeriod(row)&&(!campaignFiltered||selectedCampaigns.has(row.campaignId)));
      return {
       id:entry.id,name,hasData:visibleRows.length>0,
@@ -482,9 +519,18 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
       days:promotionDays(visibleRows,filters.from,filters.to),
       notes:new Map(entry.notes.filter(inPeriod).map(note=>[note.day,note]))
      };
-    }),{summary,campaigns,source,notices,busy:Boolean(pending),grouped,campaignFiltered,view:dailyView});
+    });
+    const chartMarkup=cartChartMarkup(productGroups[0].days,summary);
+    if(cartChart.innerHTML!==chartMarkup){
+     cartChart.innerHTML=chartMarkup;
+     scrollToDailyTotal(cartChart.querySelector('.promotion-cart-scroll'));
+    }
+    dailyResults.innerHTML=dailyMarkup(productGroups,{summary,campaigns,source,notices,busy:Boolean(pending),grouped,campaignFiltered,view:dailyView});
     restoreDailyScroll();
-   }catch(error){dailyResults.innerHTML=`<p class="analytics-empty">${esc(error.message)}</p>`;}
+   }catch(error){
+    cartChart.replaceChildren();
+    dailyResults.innerHTML=`<p class="analytics-empty">${esc(error.message)}</p>`;
+   }
   }else{
    const key=currentKey(),denied=state.queryDenied===key;
    accessNote.hidden=!denied||Boolean(pending);

@@ -1402,6 +1402,27 @@ main[data-workspace="analytics"]{max-width:none;padding-inline:clamp(16px,2vw,28
 .promotion-query-table{min-width:390px}
 .promotion-query-table th:first-child{min-width:145px}
 .promotion-query-table td{white-space:nowrap}
+.promotion-cart-chart{min-width:0;margin:20px 0 0;padding:16px 18px;border:1px solid #dfe6d7;border-radius:12px;background:#fafcf7}
+.promotion-cart-head{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:8px 12px}
+.promotion-cart-chart h2{margin:0;font-size:18px}
+.promotion-cart-head p,.promotion-cart-note{margin:4px 0 0;color:#526456;font-size:13px}
+.promotion-cart-chart .promotion-cart-total{margin:0;white-space:nowrap}
+.promotion-cart-total strong{font-size:22px;font-variant-numeric:tabular-nums;color:#344d38}
+.promotion-cart-scroll{min-width:0;margin:8px 0 0;overflow-x:auto;border-radius:6px;overscroll-behavior-inline:contain}
+.promotion-cart-scroll:focus-visible{outline:2px solid #6b8c5f;outline-offset:3px}
+.promotion-cart-plot{--cart-plot-height:108px;position:relative;min-width:calc(var(--cart-days)*56px)}
+.promotion-cart-plot svg{position:absolute;top:24px;left:0;width:100%;height:var(--cart-plot-height);overflow:visible;pointer-events:none}
+.promotion-cart-plot path{fill:none;stroke:#648258;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+.promotion-cart-days{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);margin:0;padding:24px 0 4px;list-style:none}
+.promotion-cart-day{min-width:0;text-align:center;font-size:12px;font-variant-numeric:tabular-nums;color:#526456}
+.promotion-cart-track{position:relative;height:var(--cart-plot-height);box-shadow:inset 0 -1px #c9d6c3}
+.promotion-cart-point{position:absolute;bottom:var(--cart-share);left:50%}
+.promotion-cart-point:not(.is-missing)::after{content:"";position:absolute;inset:-4px auto auto -4px;width:8px;height:8px;border:1px solid #fafcf7;border-radius:50%;background:#486c44}
+.promotion-cart-point span{position:absolute;bottom:6px;left:50%;transform:translateX(-50%);white-space:nowrap;font-size:13px;font-weight:650;color:#344d38}
+.promotion-cart-point.is-missing span{color:#697a6d}
+.promotion-cart-day time{display:block;margin-top:6px}
+.promotion-cart-note{margin-top:8px}
+.promotion-cart-chart>.analytics-empty{margin:12px 0 0}
 .promotion-result-tabs{margin-top:24px}
 .promotion-result-tabs[hidden]{display:none}
 @media(max-width:600px){

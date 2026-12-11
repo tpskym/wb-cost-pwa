@@ -535,7 +535,8 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
   {...blankProduct(),id:'other',name:'Без карточки',sku:'other'}
  ];
  const from='2026-11-28',to='2026-11-30';
- const past=parseOzonPerformanceRows([headers,row('28.11.2026',444,4,10),row('29.11.2026',444,9,15)],{
+ const past=parseOzonPerformanceRows([[...headers,'Добавления в корзину'],
+  row('28.11.2026',444,4,10),[...row('29.11.2026',444,9,15),0]],{
   ids:['444'],campaignId:'1010',from,to
  }).rows;
  let data={products:[
@@ -587,6 +588,8 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
   .find(cell=>cell.textContent===label).parentElement;
  const summaryTotal=label=>summaryRow(label).lastElementChild.textContent;
  const summaryValue=label=>summaryRow(label).lastElementChild.previousElementSibling.textContent;
+ const chart=root.querySelector('[data-promotion-cart-chart]');
+ const chartValues=()=>[...chart.querySelectorAll('.promotion-cart-point span')].map(point=>point.textContent);
  const breakdown=label=>[...root.querySelectorAll('.promotion-breakdown-table tbody')]
   .find(body=>body.querySelector('th[scope="rowgroup"]').textContent===label);
  const campaignTotals=label=>[...breakdown(label).rows].map(row=>[
@@ -614,6 +617,9 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
  assert.equal(summaryValue('Показы'),'500');
  assert.equal(summaryValue('Клики'),'39');
  assert.equal(summaryValue('Добавили в корзину'),'11');
+ assert.equal(chart.nextElementSibling.getAttribute('role'),'tablist');
+ assert.deepEqual(chartValues(),['—','0','11']);
+ assert.equal(chart.querySelector('.promotion-cart-total strong').textContent,summaryTotal('Добавили в корзину'));
  assert.equal(summaryValue('CTR'),'5,89 %');
  assert.equal(summaryValue('Цена добавления в корзину'),'2,5 ₽');
  assert.equal(summaryValue('Цена заказа'),'—');
@@ -648,6 +654,7 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
  assert.deepEqual(sectionLabels('small'),['Кампания · Общая · № 1010','Кампания · Общая · № 1010']);
  assert.deepEqual(campaignTotals('Клики'),[['Общая','47']]);
  assert.equal(summaryValue('Клики'),'39');
+ assert.deepEqual(chartValues(),['—','0','11']);
  selectCampaigns('2020');
  assert.deepEqual(sections(),['three']);
  assert.deepEqual(sectionLabels('strong'),['Тройка · three-white']);
@@ -675,6 +682,7 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
   dates.to.dispatchEvent(new window.Event('input',{bubbles:true}));
  };
  showDay(to);
+ assert.deepEqual(chartValues(),['11']);
  assert.equal(summaryTotal('Клики'),'39');
  assert.equal(summaryTotal('CTR'),'5,89 %');
  showDay('2026-11-27');
@@ -682,6 +690,7 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
  assert.match(root.querySelector('[data-promotion-rows="other"]').textContent,/Заметка без статистики/);
  assert.doesNotMatch(root.querySelector('[data-promotion-rows="other"]').textContent,/Показы/);
  showDay('2026-11-26');
+ assert.match(chart.textContent,/нет данных о добавлениях в корзину/);
  assert.deepEqual(sections(),[]);
  assert.equal(root.querySelector('.promotion-summary-table'),null);
  assert.deepEqual(campaignTotals('Клики'),[['Только тройка','—'],['Новая кампания','—'],['Без названия','—']]);
@@ -693,6 +702,7 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
  selectCampaigns('3030');
  newCampaignRows=[metric('3030',555,6,2)];
  await root.querySelector('[data-refresh-performance-last]').onclick();
+ assert.deepEqual(chartValues(),['13']);
  assert.deepEqual(campaignTotals('Клики'),[['Новая кампания','6']]);
  assert.deepEqual(sections(),['three']);
  root.querySelector('[data-promotion-tab="queries"]').click();
