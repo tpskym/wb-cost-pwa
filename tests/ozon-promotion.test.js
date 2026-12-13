@@ -524,6 +524,70 @@ test('daily refresh controls request only the chosen date and keep saved data on
  dispose();window.close();
 });
 
+test('a stalled second part times out, Stop releases the report and late replies cannot overwrite a retry',async t=>{
+ const {window}=new JSDOM('<main></main>',{url:'https://tpskym.github.io/wb-cost-pwa/'});
+ const root=window.document.querySelector('main'),find=selector=>root.querySelector(selector);
+ const product={id:'stand',name:'Подставка',sku:article};
+ const saved={products:[{id:product.id,rows:[],notes:[{day:dates.from,time:'10:00',text:'Заметка'}]}]};
+ let data=saved,attempt=0,releaseFirst,releaseSecond;
+ const flush=()=>new Promise(resolve=>setImmediate(resolve));
+ savePerformanceCredentials(window,access);
+ t.mock.timers.enable({apis:['Date','setTimeout','setInterval'],now:Date.parse('2026-11-21T12:00:00Z')});
+ const dispose=mountOzonPromotion({
+  root,state:{tab:'daily',filters:{from:dates.from}},getProducts:()=>[product],getSelectedProductId:()=>product.id,
+  getCredentials:()=>({}),getPromotion:()=>data,savePromotion:next=>{data=next;},
+  request:async()=>({items:[{offer_id:article,sku:444}]}),
+  requestPerformance:async(_window,operation)=>{
+   switch(operation){
+   case 'ping':
+    if(++attempt===2)return new Promise(()=>{});
+    return {version:2};
+   case 'token':return {access_token:'test'};
+   case 'campaigns':return {list:[cpc('1010')]};
+   case 'recent':
+    if(attempt===1)await new Promise(resolve=>{releaseFirst=resolve;});
+    return {rows:[{campaignId:'1010',date:dates.to,sku:444,clicks:10,expense:25}]};
+   case 'submit':return {UUID:uuid};
+   case 'status':return {state:'OK'};
+   case 'report':return new Promise(resolve=>{releaseSecond=resolve;});
+   default:assert.fail(operation);
+   }
+  }
+ });
+ t.after(()=>{dispose();window.close();});
+ const load=find('[data-load-performance]'),last=find('[data-refresh-performance-last]');
+ const stop=find('[data-stop-performance]'),status=find('[data-promotion-status]');
+ await flush();
+ assert.match(status.textContent,/часть 1 из 2/);
+ t.mock.timers.tick(45000);
+ releaseFirst();
+ await flush();
+ assert.match(status.textContent,/часть 2 из 2/);
+ assert.equal(find('[data-performance-timer]').textContent,'До остановки 60 с');
+ t.mock.timers.tick(59000);
+ assert.ok(load.disabled&&last.disabled&&!stop.closest('[hidden]'));
+ t.mock.timers.tick(1000);
+ await flush();
+ assert.match(status.textContent,/часть 2 из 2.*60 с/);
+ assert.ok(!load.disabled&&!last.disabled&&stop.closest('[hidden]'));
+ assert.equal(data,saved);
+ const stalled=load.onclick();
+ stop.click();
+ await stalled;
+ assert.match(status.textContent,/Загрузка остановлена/);
+ assert.equal(data,saved);
+ assert.equal(find('[name="from"]').disabled,false);
+ await last.onclick();
+ assert.equal(data.products[0].performance.rows[0].clicks,10);
+ assert.deepEqual(data.products[0].notes,saved.products[0].notes);
+ const latest=data,success=status.textContent;
+ releaseSecond(Buffer.from(csv([row('19.11.2026',444,99,36)])).toString('base64'));
+ t.mock.timers.tick(61000);
+ await flush();
+ assert.equal(data,latest);
+ assert.equal(status.textContent,success);
+});
+
 test('daily Ozon statistics total the displayed dates in all three tables',async()=>{
  const {window}=new JSDOM('<main></main>',{url:'https://tpskym.github.io/wb-cost-pwa/'});
  const {document:doc}=window,root=doc.querySelector('main');

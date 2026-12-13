@@ -16,6 +16,7 @@ const queryRange=({from,to})=>to&&to!==from?dateLabel(from)+' — '+dateLabel(to
 const phraseKey=phrase=>phrase.toLocaleLowerCase('ru-RU');
 const sellerSearchUrl='https://seller.ozon.ru/app/analytics-search/search-results/apz';
 const dailyFromKey='workshop-ozon-promotion-from-v1';
+const performanceStageSeconds=60;
 
 const dailyMetrics=[
  ['Показы',m=>m.views],['Клики',m=>m.clicks],['CTR',m=>ratio(m.clicks,m.views,100),'%','average'],
@@ -336,7 +337,13 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
   <div class="analytics-view" role="group" aria-label="Данные отчёта">
    ${Object.entries(tabLabels).map(([id,label])=>`<button type="button" data-promotion-tab="${id}" aria-pressed="false">${label}</button>`).join('')}
   </div>
-  <p class="analytics-status promotion-status" data-promotion-status role="status" hidden></p>
+  <div class="promotion-progress">
+   <p class="analytics-status promotion-status" data-promotion-status role="status" hidden></p>
+   <div class="promotion-actions" data-performance-wait hidden>
+    <span role="timer" data-performance-timer></span>
+    <button type="button" data-stop-performance>Стоп</button>
+   </div>
+  </div>
   <div data-promotion-section="queries">
    <p class="analytics-status promotion-status promotion-access-note" data-query-access-note role="status" hidden>
     Ozon ограничил выгрузку поисковых запросов через API. Доступные фразы и цифры можно посмотреть в отчёте Ozon Seller.
@@ -395,6 +402,7 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
  const manualText=manualForm.elements.phrases,manualSave=manualForm.querySelector('button'),manualResults=$('[data-manual-query-results]');
  const performanceButton=$('[data-load-performance]'),performanceSetup=$('[data-performance-setup]');
  const lastDayButton=$('[data-refresh-performance-last]');
+ const waitControls=$('[data-performance-wait]'),countdown=$('[data-performance-timer]'),stopButton=$('[data-stop-performance]');
  const performanceForm=$('[data-performance-credentials]'),removePerformanceAccess=$('[data-remove-performance-access]');
  const performanceId=performanceForm.elements.namedItem('id'),performanceSecret=performanceForm.elements.namedItem('secret');
  performanceId.value=performanceAccess.id;
@@ -721,6 +729,42 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
   });
  };
 
+ // Limit a whole part, including polling and retries. A silent extension may never call back.
+ async function downloadPerformance(controller,read){
+  const {signal}=controller;
+  let deadline,timeout,abort;
+  const cancelled=new Promise((_,reject)=>{
+   abort=()=>reject(signal.reason);
+   signal.addEventListener('abort',abort,{once:true});
+  });
+  function tick(){
+   const seconds=Math.max(0,Math.ceil((deadline-Date.now())/1000));
+   countdown.textContent=`До остановки ${seconds} с`;
+  }
+  function startStage(stage){
+   signal.throwIfAborted();
+   clearTimeout(timeout);
+   deadline=Date.now()+performanceStageSeconds*1000;
+   tick();
+   timeout=setTimeout(()=>controller.abort(Error(
+    `Статистика Ozon · ${stage} не завершена за ${performanceStageSeconds} с. Сохранённые данные не изменились. Повторите загрузку или сократите период.`
+   )),performanceStageSeconds*1000);
+  }
+  startStage('подготовка');
+  const ticker=setInterval(tick,1000);
+  stopButton.onclick=()=>controller.abort(Error('Загрузка остановлена. Сохранённые данные не изменились.'));
+  waitControls.hidden=false;
+  try{
+   return await Promise.race([read(startStage),cancelled]);
+  }finally{
+   clearTimeout(timeout);
+   clearInterval(ticker);
+   signal.removeEventListener('abort',abort);
+   stopButton.onclick=null;
+   waitControls.hidden=true;
+  }
+ }
+
  const fetchPerformance=({day='',latest=false,incremental=false}={})=>{
   if(disposed||pending)return;
   if(syncDailyToday())draw();
@@ -748,30 +792,32 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
   const partialRange=targets.every(target=>target.partial);
   const scope=partialRange?' за '+queryRange(period):'';
   return run(partialRange?`Загружаю статистику Ozon${scope}…`:'Загружаю кампании из Ozon…',async(call,signal)=>{
-   const access=performanceAccess,ads=(operation,body,token)=>requestPerformance(window,operation,body,token,signal);
-   let reports,missing;
-   try{
+   const access=performanceAccess,ads=(operation,body,token)=>{
+    signal.throwIfAborted();
+    return requestPerformance(window,operation,body,token,signal);
+   };
+   const {reports,missing}=await downloadPerformance(pending,async startStage=>{
     const link=await ads('ping',{});
+    signal.throwIfAborted();
     if(![1,2].includes(link?.version))throw Error('Обновите расширение «Мастерская — Ozon Performance API».');
     state.performanceExtensionVersion=link.version;
     const options={signal,today:link.version>=2?dailyToday:undefined,onCampaigns:campaigns=>{
      state.dailyCampaigns={client:access.id,campaigns};
     },onProgress:(index,total)=>{
+     startStage(`часть ${index} из ${total}`);
      message(`Получаю статистику Ozon${scope} · часть ${index} из ${total}…`);
     }};
     const byArticle=await resolveOzonProductSkus(targets.map(target=>target.article),call);
     const matched=targets.filter(target=>byArticle.has(target.article))
      .map(({id,article,from})=>({id,from,skus:byArticle.get(article)}));
-    missing=matched.length<targets.length;
     if(!matched.length)throw Error(grouped?'По артикулам из «Себестоимости» карточки Ozon не найдены.':
      `Карточку Ozon по артикулу «${targets[0].article}» не нашли.`);
     const result=await loadOzonPerformanceByProduct(matched,end,access,ads,options);
-    signal.throwIfAborted();
-    reports=result.reports;
-   }catch(error){
+    return {reports:result.reports,missing:matched.length<targets.length};
+   }).catch(error=>{
     if(['EXTENSION_REQUIRED','PERFORMANCE_ACCESS_DENIED'].includes(error.code))performanceSetup.open=true;
     throw error;
-   }
+   });
    signal.throwIfAborted();
    const updates=[],unavailable=new Set();
    let updated=false,preserved=false;

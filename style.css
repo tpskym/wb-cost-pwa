@@ -1384,6 +1384,11 @@ main[data-workspace="analytics"]{max-width:none;padding-inline:clamp(16px,2vw,28
 .promotion-open-seller:focus-visible{outline:2px solid #739460;outline-offset:2px}
 .promotion-report .promotion-caption{margin:12px 0;color:#526456;font-size:13px}
 .promotion-status{width:fit-content;max-width:100%;margin:12px 0;padding:10px 12px;border-radius:9px;background:#edf3e4}
+.promotion-progress{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.promotion-progress>.promotion-actions[hidden]{display:none}
+.promotion-progress>.promotion-actions{margin:0;align-items:center;color:#526456;font-variant-numeric:tabular-nums}
+.promotion-progress>.promotion-status{margin:0}
+.promotion-progress [data-stop-performance]{padding:10px 16px;color:#8b3525;border-color:#deb6a9}
 .promotion-access-note{background:#fbf2dc;color:#725321}
 .promotion-import-help{margin:12px 0 20px}
 .promotion-import-help label{max-width:320px;margin-bottom:12px}
