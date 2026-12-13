@@ -156,6 +156,69 @@ function coverageLabel(column,day=false){
  return day?(column.loaded?'Загружен':'Не загружен'):`${column.loaded} из ${column.expected} дней`;
 }
 
+function accrualChart(periods,market,mode){
+ if(!periods.some(period=>period.loaded))return '';
+ const combined=market==='all';
+ const series=combined?[...platformGroups,['all','Итого']]:[[market,platforms[market]]];
+ const shortDate=date=>date.slice(5).split('-').reverse().join('.');
+ const label=period=>mode==='months'?period.key.split('-').reverse().join('.'):
+  mode==='weeks'?shortDate(period.from)+'–'+shortDate(period.to):shortDate(period.key);
+ const columns=periods.map(period=>({
+  period,values:series.map(([key,name])=>{
+   const data=period.markets?.[key]??period;
+   const partial=data.loaded>0&&data.loaded<data.expected;
+   const text=data.loaded?money(data.total)+(partial?'*':''):'—';
+   return {key,name,partial,text,amount:data.loaded?data.total:null};
+  })
+ }));
+ const values=columns.flatMap(column=>column.values);
+ const amounts=values.map(value=>value.amount).filter(amount=>amount!==null);
+ const low=Math.min(0,...amounts),high=Math.max(0,...amounts);
+ // Keep the baseline on a tick and round the scale in kopecks, even for small refunds.
+ const rough=Math.max(1,(high-low)/4);
+ const unit=10**Math.floor(Math.log10(rough));
+ const step=unit*[1,2,2.5,5,10].find(n=>n*unit>=rough&&Number.isInteger(n*unit));
+ const first=Math.floor(low/step),last=high===low?1:Math.ceil(high/step);
+ const position=amount=>100*(amount/step-first)/(last-first);
+ const zero=position(0);
+ const ticks=Array.from({length:last-first+1},(_,i)=>(i+first)*step);
+ const axis=ticks.map(value=>`<span style="bottom:${position(value)}%">${points(value)} ₽</span>`).join('');
+ const grid=ticks.map(value=>`<i class="${value===0?'baseline':''}" style="bottom:${position(value)}%"></i>`).join('');
+ const legend=series.map(([key,name])=>`<span class="accrual-key accrual-${key}">${name}</span>`).join('');
+ let path='',connected=false;
+ const items=columns.map(({period,values},i)=>{
+  const total=values.at(-1);
+  if(combined&&total.amount!==null)path+=`${connected?'L':'M'}${i+.5} ${100-position(total.amount)} `;
+  connected=total.amount!==null;
+  const marks=values.map(({key,amount,partial})=>{
+   if(key==='all')return amount===null?'':`<i class="accrual-point${partial?' partial':''}" style="bottom:${position(amount)}%"></i>`;
+   if(amount===null)return '<i class="accrual-bar"></i>';
+   const y=position(amount);
+   return `<i class="accrual-bar accrual-${key}${amount<0?' negative':''}" style="bottom:${Math.min(zero,y)}%;height:max(2px,${Math.abs(y-zero)}%)"></i>`;
+  }).join('');
+  const labels=values.map(({key,text,name})=>`<span class="accrual-${key}" aria-label="${name} ${text}">${text}</span>`).join('');
+  const title=`${dateLabel(period.from)}${period.from===period.to?'':' — '+dateLabel(period.to)} · ${coverageLabel(period,mode==='days')}`;
+  return `<li title="${esc(title)}"><div class="accrual-marks" aria-hidden="true">${marks}</div><b>${label(period)}</b>${labels}</li>`;
+ }).join('');
+ const periodName={days:'по дням',weeks:'по неделям',months:'по месяцам'}[mode];
+ const width=Math.max(mode==='weeks'?98:78,...values.map(value=>value.text.length*8+8));
+ return `<section class="accrual-chart" aria-labelledby="accrual-chart-title">
+  <h2 id="accrual-chart-title">Начисления к выплате ${periodName}</h2>
+  <div class="accrual-body">
+   <div class="accrual-scale" aria-hidden="true"><div>${axis}</div>${legend}</div>
+   <div class="accrual-scroll" tabindex="0" role="region" aria-label="График начислений в рублях">
+    <div class="accrual-plot" data-min-column="${width}" style="min-width:${width*periods.length}px">
+     <div class="accrual-grid" aria-hidden="true">${grid}
+      ${path?`<svg viewBox="0 0 ${periods.length} 100" preserveAspectRatio="none"><path d="${path}" vector-effect="non-scaling-stroke"/></svg>`:''}
+     </div>
+     <ol>${items}</ol>
+    </div>
+   </div>
+  </div>
+  ${values.some(value=>value.partial)?'<p>* Итог по загруженным данным. Часть начислений ещё не получена.</p>':''}
+ </section>`;
+}
+
 function analyticsTable(periods,sum,mode,collapsed,market) {
  const columns=[...periods,{...sum,key:'total'}];
  const cell=(column,value,format=money,group)=>`<td class="${column.key==='total'?'analytics-total-column':''}">${(column.markets?.[group]?.loaded??column.loaded)?format(value):'—'}</td>`;
@@ -208,6 +271,20 @@ export function mountAccrualAnalytics({root,getState,commitDay,getWbState=()=>un
  const scrollbarSpacer=scrollbar.firstElementChild;
  const view=root.ownerDocument.defaultView;
 
+ // Show whole columns next to the fixed scale, including when a hidden report reopens.
+ function fitChart(){
+  const plot=results.querySelector('.accrual-plot');
+  if(!plot)return;
+  const scroll=plot.parentElement,width=scroll.clientWidth;
+  if(!width)return;
+  const count=plot.querySelector('ol').childElementCount;
+  const visible=Math.max(1,Math.floor(width/Number(plot.dataset.minColumn)));
+  plot.style.width=Math.max(width,width*count/visible)+'px';
+  scroll.scrollLeft=scroll.scrollWidth;
+ }
+ const chartObserver=view?.ResizeObserver?new view.ResizeObserver(fitChart):null;
+ chartObserver?.observe(results);
+
  function updateScrollbar(){
   const {clientWidth,scrollWidth}=tableScroll;
   scrollbar.hidden=!clientWidth||scrollWidth<=clientWidth;
@@ -257,11 +334,13 @@ export function mountAccrualAnalytics({root,getState,commitDay,getWbState=()=>un
    periods=analyticsPeriods(dates,days,mode);
   }
   const needsRefresh=ozon.some(day=>day.count>0&&day.breakdownVersion!==accrualBreakdownVersion);
-  results.innerHTML=`${payoutSummary(sum,market)}
+  periods.reverse();
+  results.innerHTML=`${accrualChart(periods,market,mode)}${payoutSummary(sum,market)}
   <p class="analytics-coverage">${dateLabel(from.value)} — ${dateLabel(to.value)} · ${coverageLabel(sum)}${sum.loaded<sum.expected?' · итоги неполные':''}</p>
   ${needsRefresh?'<p class="analytics-empty">В выбранном периоде есть дни со старой разбивкой Ozon. Обновите период, чтобы пересчитать выручку, баллы и выплаты партнёров.</p>':''}
   ${sum.loaded?'':'<p class="analytics-empty">За этот период нет сохранённых данных. Для загрузки используются ключи из раздела «API и доступы».</p>'}`;
-  table.innerHTML=analyticsTable(periods.reverse(),sum,mode,collapsed,market);
+  fitChart();
+  table.innerHTML=analyticsTable(periods,sum,mode,collapsed,market);
   tableLayout.hidden=false;
   tableScroll.scrollLeft=scrollLeft;
   tableScroll.scrollTop=scrollTop;
@@ -387,6 +466,7 @@ export function mountAccrualAnalytics({root,getState,commitDay,getWbState=()=>un
  return ()=>{
   disposed=true;
   controller?.abort();
+  chartObserver?.disconnect();
   resizeObserver?.disconnect();
   view?.removeEventListener('resize',updateScrollbar);
   view?.removeEventListener('workshop:zoom',updateScrollbar);

@@ -60,6 +60,37 @@ test('WB daily report IDs retain all int64 digits and distinct reports both reac
  assert.equal(day.total,100000);
 });
 
+test('accrual chart follows net payouts, platform and period, keeping gaps separate from zero',()=>{
+ const {window}=new JSDOM('<main></main>'),root=window.document.querySelector('main');
+ const day=(date,total)=>({date,count:1,total,breakdownVersion:3,rows:[{group:'sales',label:'Выручка',amount:total}]});
+ const ozon=[day('2026-11-01',-45597),day('2026-11-03',0)];
+ const wb=[day('2026-11-01',58983),day('2026-11-04',-6022)];
+ const dispose=mountAccrualAnalytics({
+  root,getState:()=>({accounts:[{clientId:'123',days:ozon}]}),getWbState:()=>({accounts:{[sellerId]:wb}}),
+  getCredentials:()=>({wbToken:token,ozonClient:'123'}),commitWbDays:async()=>true,
+  now:()=>new Date('2026-11-04T10:00:00Z')
+ });
+ const labels=selector=>[...root.querySelectorAll('.accrual-chart li '+selector)].map(el=>el.textContent.replace(/\s/g,''));
+ const choose=(type,key)=>root.querySelector(`[data-analytics-${type}="${key}"]`).click();
+ assert.deepEqual(labels('b'),['01.11','02.11','03.11','04.11']);
+ assert.deepEqual(labels('span.accrual-all'),['133,86₽','—','0,00₽*','-60,22₽*']);
+ assert.deepEqual(labels('span.accrual-ozon'),['-455,97₽','—','0,00₽','—']);
+ assert.equal(root.querySelector('.accrual-chart path').getAttribute('d').match(/M/g).length,2);
+ choose('mode','weeks');
+ assert.deepEqual(labels('span.accrual-all'),['133,86₽','-60,22₽*']);
+ choose('mode','months');
+ assert.deepEqual(labels('span.accrual-all'),['73,64₽*']);
+ choose('market','wb');
+ assert.deepEqual(labels('span'),['529,61₽*']);
+ choose('market','ozon');
+ assert.deepEqual(labels('span'),['-455,97₽*']);
+ const from=root.querySelector('[name="from"]');
+ from.value='2026-11-04';
+ from.dispatchEvent(new window.Event('change'));
+ assert.equal(root.querySelector('.accrual-chart'),null);
+ dispose();window.close();
+});
+
 test('shared report shows both totals and missing WB days, and uses the same dates in each view',async()=>{
  const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
  const ozon={accounts:[{clientId:'123',days:dates.map(date=>({
@@ -80,6 +111,7 @@ test('shared report shows both totals and missing WB days, and uses the same dat
  await new Promise(resolve=>setTimeout(resolve,0));
  assert.equal(requests,1);
  assert.match(root.querySelector('.analytics-net').textContent,/1\s020,25/);
+ assert.deepEqual([...root.querySelectorAll('.accrual-chart li span.accrual-wb')].map(el=>el.textContent),['820,25\u00a0₽','—']);
  assert.match(root.querySelector('.analytics-coverage').textContent,/Ozon 2\/2 · WB 1\/2 · итоги неполные/);
  const wbRow=root.querySelector('[data-analytics-group="wb"]').closest('tr');
  assert.deepEqual([...wbRow.querySelectorAll('td')].map(cell=>cell.textContent),['820,25\u00a0₽','—','820,25\u00a0₽']);
