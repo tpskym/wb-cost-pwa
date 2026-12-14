@@ -3,7 +3,7 @@ import {dayKey,validDay} from './ozon-analytics.js?v=0.2.392';
 import {openFunnelProductPicker,resolveOzonProductSkus,resolveOzonSkus} from './sales-funnel.js?v=0.2.440';
 import {actionIcon,confirmAction} from './listing-fields.js?v=0.2.433';
 import {loadRecentOzonQueries,promotionDays,promotionNoteLimit,promotionSummaryDays,queryTextLimit,readPastedOzonQueries,recentQueryPeriod,sellerQueriesPerSku,shiftDay} from './ozon-promotion.js?v=0.2.444';
-import {loadOzonPerformanceByProduct,performanceCredentials,performanceRequest,performanceStart,savePerformanceCredentials} from './ozon-performance.js?v=0.2.446';
+import {loadOzonPerformanceByProduct,performanceCredentials,performanceRequest,performanceStart,savePerformanceCredentials} from './ozon-performance.js?v=0.2.501';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const formatNumber=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
@@ -732,40 +732,47 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
  // Limit a whole part, including polling and retries. A silent extension may never call back.
  async function downloadPerformance(controller,read){
   const {signal}=controller;
-  let deadline,timeout,abort;
+  let deadline,timeout,abort,stage;
   const cancelled=new Promise((_,reject)=>{
    abort=()=>reject(signal.reason);
    signal.addEventListener('abort',abort,{once:true});
   });
+  function expire(){
+   controller.abort(Error(`Статистика Ozon · ${stage} не завершена за ${performanceStageSeconds} с. Сохранённые данные не изменились. Повторите загрузку или сократите период.`));
+  }
   function tick(){
    const seconds=Math.max(0,Math.ceil((deadline-Date.now())/1000));
+   if(!seconds)return expire();
    countdown.textContent=`До остановки ${seconds} с`;
   }
-  function startStage(stage){
+  function startStage(name){
    signal.throwIfAborted();
+   stage=name;
    clearTimeout(timeout);
    deadline=Date.now()+performanceStageSeconds*1000;
    tick();
-   timeout=setTimeout(()=>controller.abort(Error(
-    `Статистика Ozon · ${stage} не завершена за ${performanceStageSeconds} с. Сохранённые данные не изменились. Повторите загрузку или сократите период.`
-   )),performanceStageSeconds*1000);
+   timeout=setTimeout(expire,performanceStageSeconds*1000);
   }
   startStage('подготовка');
   const ticker=setInterval(tick,1000);
-  stopButton.onclick=()=>controller.abort(Error('Загрузка остановлена. Сохранённые данные не изменились.'));
+  window.addEventListener('focus',tick);
+  doc.addEventListener('visibilitychange',tick);
+  stopButton.onclick=()=>controller.abort(new DOMException('Загрузка остановлена. Сохранённые данные не изменились.','AbortError'));
   waitControls.hidden=false;
   try{
    return await Promise.race([read(startStage),cancelled]);
   }finally{
    clearTimeout(timeout);
    clearInterval(ticker);
+   window.removeEventListener('focus',tick);
+   doc.removeEventListener('visibilitychange',tick);
    signal.removeEventListener('abort',abort);
    stopButton.onclick=null;
    waitControls.hidden=true;
   }
  }
 
- const fetchPerformance=({day='',latest=false,incremental=false}={})=>{
+ const fetchPerformance=({day='',latest=false,incremental=false,newDay=false}={})=>{
   if(disposed||pending)return;
   if(syncDailyToday())draw();
   if(latest)day=filters.to;
@@ -779,19 +786,21 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
   if(!form.reportValidity())return;
   if(filters.from>filters.to){message('Дата начала должна быть не позже даты окончания.');return;}
   const saved=records(),end=day||filters.to;
-  const targets=products.map(product=>{
-   const entry=record(product.id,saved),report=dailyReport(entry);
-   const last=incremental?report?.rows.reduce((last,row)=>
-    row.day>last&&row.day<=end&&row.day>=performanceStart?row.day:last,''):'';
-   const checked=grouped&&incremental&&!report?.rows.length&&report?.lookup&&!report.lookup.unavailable?.length&&validFrom(report.to)&&report.to<=end?
-    report.to:'';
-   return {id:product.id,article:product.sku.trim(),entry,from:day||last||checked||filters.from,partial:!!(day||last||checked)};
-  });
+  const targets=products.map(product=>({id:product.id,article:product.sku.trim(),entry:record(product.id,saved)}));
   if(!targets.length)return;
-  const period={from:targets.reduce((first,target)=>target.from<first?target.from:first,end),to:end};
-  const partialRange=targets.every(target=>target.partial);
+  // The archive spans all campaigns. A single inactive or new SKU must not pull
+  // the entire history into the automatic refresh of a previously loaded report.
+  const cached=incremental?targets.map(({entry})=>dailyReport(entry)).filter(Boolean):[];
+  const yesterday=shiftDay(dailyToday,-1);
+  const quick=incremental&&(newDay||cached.length>0)&&end>=yesterday;
+  const includeYesterday=quick&&filters.from<=yesterday&&!cached.some(report=>report.rows.some(row=>row.day===end));
+  const fromDay=day||(quick?(includeYesterday?yesterday:end):filters.from);
+  const period={from:fromDay,to:end};
+  const partialRange=Boolean(day||quick);
   const scope=partialRange?' за '+queryRange(period):'';
+  let loadSignal;
   return run(partialRange?`Загружаю статистику Ozon${scope}…`:'Загружаю кампании из Ozon…',async(call,signal)=>{
+   loadSignal=signal;
    const access=performanceAccess,ads=(operation,body,token)=>{
     signal.throwIfAborted();
     return requestPerformance(window,operation,body,token,signal);
@@ -801,15 +810,15 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
     signal.throwIfAborted();
     if(![1,2].includes(link?.version))throw Error('Обновите расширение «Мастерская — Ozon Performance API».');
     state.performanceExtensionVersion=link.version;
-    const options={signal,today:link.version>=2?dailyToday:undefined,onCampaigns:campaigns=>{
+    const options={signal,today:link.version>=2?dailyToday:undefined,allowArchiveFallback:!partialRange,onCampaigns:campaigns=>{
      state.dailyCampaigns={client:access.id,campaigns};
-    },onProgress:(index,total)=>{
+    },onProgress:(index,total,part)=>{
      startStage(`часть ${index} из ${total}`);
-     message(`Получаю статистику Ozon${scope} · часть ${index} из ${total}…`);
+     message(`${part.recent?'Получаю статистику':'Запрашиваю архив'} Ozon за ${queryRange(part)} · часть ${index} из ${total}…`);
     }};
     const byArticle=await resolveOzonProductSkus(targets.map(target=>target.article),call);
     const matched=targets.filter(target=>byArticle.has(target.article))
-     .map(({id,article,from})=>({id,from,skus:byArticle.get(article)}));
+     .map(({id,article})=>({id,from:fromDay,skus:byArticle.get(article)}));
     if(!matched.length)throw Error(grouped?'По артикулам из «Себестоимости» карточки Ozon не найдены.':
      `Карточку Ozon по артикулу «${targets[0].article}» не нашли.`);
     const result=await loadOzonPerformanceByProduct(matched,end,access,ads,options);
@@ -824,14 +833,14 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
    for(const target of targets){
     const received=reports.get(target.id);
     if(!received)continue;
-    const {entry,partial}=target,old=entry.performance;
+    const {entry}=target,old=entry.performance;
     for(const id of received.lookup?.unavailable??[])unavailable.add(id);
     const hasSaved=old?.rows.length||entry.rows.length;
-    if(!received.rows.length&&(hasSaved||!grouped&&partial)){
+    if(!received.rows.length&&(hasSaved||!grouped&&partialRange)){
      preserved||=!!hasSaved;
      continue;
     }
-    updates.push({...entry,performance:mergeDailyReport(old,received,partial)});
+    updates.push({...entry,performance:mergeDailyReport(old,received,partialRange)});
     updated||=received.rows.length>0;
    }
    if(updates.length&&(!await saveRecords(updates)||disposed))return;
@@ -850,6 +859,8 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
      preserved?'Ранее загруженная статистика сохранена.':''].filter(Boolean).join(' '):'');
    }else if(partialRange)message(`Статистика Ozon${scope} ${unavailable.size?'обновлена частично.':'обновлена.'}`);
    else message('Статистика Ozon обновлена.');
+  }).finally(()=>{
+   if(incremental&&loadSignal?.reason?.name!=='AbortError'&&dailyToday!==dayKey(now()))refreshOnNewDay();
   });
  };
 
@@ -859,11 +870,11 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
   return fetchPerformance({incremental:true});
  }
  function refreshOnNewDay(){
-  if(doc.visibilityState!=='visible'||active!=='daily'||disposed||pending||dialog?.open)return;
+  if(doc.visibilityState!=='visible'||root.hidden||active!=='daily'||disposed||pending||dialog?.open)return;
   const throughToday=filters.to===dailyToday;
   if(!syncDailyToday())return;
   draw();
-  if(throughToday)maybeLoadActive();
+  if(throughToday&&performanceAccess.id&&performanceAccess.secret)fetchPerformance({incremental:true,newDay:true});
  }
  performanceButton.onclick=()=>fetchPerformance();
  lastDayButton.onclick=()=>{
@@ -972,12 +983,16 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
  };
  draw();
  queueMicrotask(maybeLoadActive);
- root.addEventListener('workshop:report-shown',draw);
+ function reportShown(){
+  if(active==='daily'&&dailyToday!==dayKey(now()))refreshOnNewDay();
+  else draw();
+ }
+ root.addEventListener('workshop:report-shown',reportShown);
  doc.addEventListener('visibilitychange',refreshOnNewDay);
  window.addEventListener('focus',refreshOnNewDay);
  return ()=>{
   disposed=true;
-  root.removeEventListener('workshop:report-shown',draw);
+  root.removeEventListener('workshop:report-shown',reportShown);
   dailyScrollObserver?.disconnect();
   doc.removeEventListener('visibilitychange',refreshOnNewDay);
   window.removeEventListener('focus',refreshOnNewDay);

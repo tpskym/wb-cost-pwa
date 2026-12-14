@@ -416,6 +416,83 @@ test('the daily report refreshes only the last saved date on open and catches up
  dispose();window.close();
 });
 
+test('waking after midnight skips archives for stale SKUs and never falls back to one on a failed live read',async()=>{
+ const {window}=new JSDOM('<main></main>',{url:'https://tpskym.github.io/',pretendToBeVisual:true});
+ const root=window.document.querySelector('main');
+ const products=[{id:'one',sku:'active'},{id:'two',sku:'inactive'}];
+ let now=new Date('2026-12-13T20:45:00Z'),fail=false;
+ const requests=[];
+ const from='2026-12-01',to='2026-12-13';
+ let data={products:products.map(({id},index)=>({id,rows:[],notes:[],performance:{
+  from,to,client:access.id,archived:0,campaigns:[cpc('1010')],
+  rows:parseOzonPerformanceRows([headers,row(index?'02.12.2026':'13.12.2026',444,6,9)],
+   {from,to,campaignId:'1010',ids:['444']}).rows
+ }}))};
+ savePerformanceCredentials(window,access);
+ const dispose=mountOzonPromotion({
+  root,state:{tab:'daily',filters:{from}},getProducts:()=>products,getSelectedProductId:()=>'one',
+  getCredentials:()=>({}),getPromotion:()=>data,savePromotion:next=>{data=next;},now:()=>now,
+  request:async()=>({items:[{offer_id:'active',sku:444},{offer_id:'inactive',sku:555}]}),
+  requestPerformance:async(_window,op,body)=>{
+   if(op==='ping')return {version:2};
+   if(op==='token')return {access_token:'test'};
+   if(op==='campaigns')return {list:[cpc('1010')]};
+   requests.push([op,body.dateFrom,body.dateTo]);
+   if(fail)throw Error('Нет ответа Ozon');
+   return {rows:[{date:body.dateTo,sku:444,campaignId:'1010',clicks:7}]};
+  }
+ });
+ const settle=()=>new Promise(resolve=>setImmediate(resolve));
+ await settle();
+ assert.deepEqual(requests,[['recent',to,to]]);
+ now=new Date('2026-12-14T06:00:00Z');
+ window.dispatchEvent(new window.Event('focus'));
+ window.document.dispatchEvent(new window.Event('visibilitychange'));
+ await settle();
+ assert.deepEqual(requests.slice(1),[['recent',to,'2026-12-14']]);
+ assert.equal(data.products[0].performance.rows.at(-1).day,'2026-12-14');
+ assert.equal(data.products[1].performance.rows[0].day,'2026-12-02');
+ assert.equal(root.querySelector('[name="from"]').value,from);
+ const saved=data;
+ fail=true;
+ await root.querySelector('[data-refresh-performance-last]').onclick();
+ assert.deepEqual(requests.slice(2),[['recent','2026-12-14','2026-12-14']]);
+ assert.equal(data,saved);
+ assert.match(root.querySelector('[data-promotion-status]').textContent,/Нет ответа Ozon/);
+ dispose();window.close();
+});
+
+test('a suspended automatic request expires on focus and refreshes the new day only once',async t=>{
+ const {window}=new JSDOM('<main></main>',{url:'https://tpskym.github.io/',pretendToBeVisual:true});
+ const root=window.document.querySelector('main');
+ const requests=[];
+ savePerformanceCredentials(window,access);
+ t.mock.timers.enable({apis:['Date','setTimeout','setInterval'],now:Date.parse('2026-12-13T20:55:00Z')});
+ const dispose=mountOzonPromotion({
+  root,state:{tab:'daily',filters:{from:'2026-12-01'}},getProducts:()=>[{id:'test',sku:article}],
+  getSelectedProductId:()=>'test',getCredentials:()=>({}),getPromotion:()=>({products:[]}),
+  request:async()=>({items:[{offer_id:article,sku:444}]}),
+  requestPerformance:async(_window,op,body)=>{
+   if(op==='ping')return {version:2};
+   if(op==='token')return {access_token:'test'};
+   if(op==='campaigns')return {list:[cpc('1010')]};
+   requests.push([op,body.dateFrom,body.dateTo]);
+   if(op==='submit')return new Promise(()=>{});
+   return {rows:[]};
+  }
+ });
+ t.after(()=>{dispose();window.close();});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(requests.at(-1)[0],'submit');
+ assert.match(root.querySelector('[data-promotion-status]').textContent,/архив Ozon.*часть 2 из 2/);
+ t.mock.timers.setTime(Date.parse('2026-12-14T06:00:00Z'));
+ window.dispatchEvent(new window.Event('focus'));
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(requests.slice(2),[['recent','2026-12-13','2026-12-14']]);
+ assert.equal(root.querySelector('[name="to"]').value,'2026-12-14');
+ assert.equal(root.querySelector('[data-load-performance]').disabled,false);
+});
+
 test('daily refresh controls request only the chosen date and keep saved data on empty responses',async()=>{
  const {window}=new JSDOM('<main></main>',{url:'https://tpskym.github.io/wb-cost-pwa/'});
  const scrollWidth=1130,clientWidth=390,rightEdge=scrollWidth-clientWidth;
@@ -609,7 +686,7 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
   {id:'other',rows:[],notes:[{day:'2026-11-27',text:'Заметка без статистики',time:''}]}
  ]};
  const archive=Buffer.from(zipSync({
-  '1010-statistics.csv':strToU8(csv([row('28.11.2026',444,99,10),row('28.11.2026',555,2,10)])),
+  '1010-statistics.csv':strToU8(csv([row('28.11.2026',444,4,10),row('28.11.2026',555,2,10)])),
   '2020-statistics.csv':strToU8(csv([row('28.11.2026',555,0,0)])),
   '3030-statistics.csv':strToU8(csv([])),
   '4040-statistics.csv':strToU8(csv([]))
@@ -674,6 +751,11 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
  };
  const stored=id=>data.products.find(product=>product.id===id);
  assert.deepEqual(offers,[['two-white','three-white','other']]);
+ assert.deepEqual(requests,[['recent','2026-11-29',to]]);
+ assert.deepEqual(stored('two').performance.rows.map(row=>row.clicks),[4,9,12,0]);
+ assert.deepEqual(stored('three').performance.rows.map(row=>row.clicks),[20,7]);
+ requests.length=0;
+ await root.querySelector('[data-load-performance]').onclick();
  assert.equal(root.querySelector('[data-promotion-status]').textContent,'Статистика Ozon обновлена. Некоторые карточки Ozon не найдены.');
  assert.deepEqual(requests,[['recent','2026-11-29',to],['submit',from,from]]);
  assert.deepEqual(sections(),['two','three']);
@@ -774,7 +856,7 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
  assert.match(root.querySelector('[data-daily-results]').textContent,/Нет статистики и заметок за выбранный период/);
  assert.ok(root.querySelector('[data-refresh-performance-day="2026-11-26"]'));
  assert.equal(stored('other').notes[0].text,'Заметка без статистики');
- assert.equal(offers.length,1);
+ assert.equal(offers.length,2);
  showDay(to);
  minimumPrices.delete('three');
  root.dispatchEvent(new window.Event('workshop:report-shown'));

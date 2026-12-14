@@ -185,7 +185,7 @@ async function readRecent(call,job,ids){
  };
 }
 
-export async function loadOzonPerformance(ids,period,credentials,request,{signal,onProgress=()=>{},onCampaigns,wait=pause,today,targetsBySku}={}){
+export async function loadOzonPerformance(ids,period,credentials,request,{signal,onProgress=()=>{},onCampaigns,wait=pause,today,targetsBySku,allowArchiveFallback=true}={}){
  const {from,to}=period;
  const days=dateRange(from,to);
  if(validDay(today)&&to>today)throw Error('Дата окончания не может быть позже сегодняшней.');
@@ -229,13 +229,18 @@ export async function loadOzonPerformance(ids,period,credentials,request,{signal
  let completed=0,firstError;
  for(const [index,part] of jobs.entries()){
   const job={...part,targetsBySku};
-  onProgress(index+1,jobs.length);
+  onProgress(index+1,jobs.length,part);
   let result;
-  if(job.recent){
-   try{result=await readRecent(call,job,ids);}
-   catch{signal?.throwIfAborted();}
+  try{
+   if(job.recent){
+    try{result=await readRecent(call,job,ids);}
+    catch(error){
+     signal?.throwIfAborted();
+     if(!allowArchiveFallback||[401,403,429].includes(error.status))throw error;
+    }
+   }
+   result??=await readHistorical(call,job,ids,wait,signal);
   }
-  try{result??=await readHistorical(call,job,ids,wait,signal);}
   catch(error){
    signal?.throwIfAborted();
    firstError??=error;
