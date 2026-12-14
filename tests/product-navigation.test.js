@@ -741,3 +741,32 @@ test('price report covers the catalogue, filters by group and uses the product c
  assert.equal($('#mobile-product').value,current.id);
  assert.deepEqual(await readDatabase(),before);
 });
+
+test('button-only packaging quantities spread the displayed value only to selected products',async()=>{
+ const $=selector=>document.querySelector(selector);
+ $('[data-space="cost"]').click();
+ $('[data-tab="packaging"]').click();
+ await settle();
+ const input=$('[data-field="bubbleYield"]');
+ assert.equal(input.readOnly,true);
+ input.value='99';
+ input.closest('.quantity-control').querySelector('[data-delta="1"]').click();
+ assert.equal(input.closest('.quantity-control').querySelector('output').textContent,'100');
+ const before=(await readDatabase()).products;
+ const target=before.find(row=>row.id!==$('#mobile-product').value&&row.values.bubbleYield!==100);
+ input.closest('.cost-spread-field').querySelector('.spread-marketplace-field').click();
+ const dialog=$('.marketplace-profit-picker');
+ assert.ok(dialog,$('#toast').textContent);
+ assert.match(dialog.textContent,/На сколько изделий хватит плёнки.*«100»/);
+ dialog.querySelector(`[name="target"][value="${target.id}"]`).click();
+ assert.equal(dialog.querySelector('[value="apply"]').disabled,false);
+ const nativeFormData=globalThis.FormData;
+ try{
+  globalThis.FormData=window.FormData;
+  dialog.returnValue='apply';
+  dialog.close();
+ }finally{globalThis.FormData=nativeFormData;}
+ assert.deepEqual((await readDatabase()).products,before.map(row=>row===target
+  ? {...row,values:{...row.values,bubbleYield:100}}
+  : row));
+});

@@ -731,7 +731,7 @@ button.print-action.print-action--model,button.print-action.print-action--label{
 #app>.product-catalogue .catalogue-product-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:0 12px;container-type:inline-size}#app>.product-catalogue .catalogue-product-actions button{display:inline-flex;justify-content:center;align-items:center;gap:6px;min-width:0;min-height:44px;padding:10px 6px;font-size:14px;white-space:nowrap}#app>.product-catalogue .catalogue-product-actions .print-action-icon{width:18px;height:18px;flex-basis:18px}.catalogue-print-compact{display:none}@container(max-width:310px){.catalogue-product-actions .catalogue-print-full{display:none}.catalogue-product-actions .catalogue-print-compact{display:inline}}
 @media(max-width:600px){#fields.important-fields .form-grid{grid-template-columns:minmax(0,1fr)}}
 .product-description-editor{display:flex;flex-direction:column;gap:10px;margin:20px 0;min-width:0;grid-column:1/-1}.description-editor-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}.description-editor-head label{font-weight:650;color:#536653}.description-editor-head button{min-height:44px;margin:0;padding:10px 14px;font-size:14px;background:#edf3e5;border:1px solid #b8cba5;color:#3f5c36;border-radius:10px}.product-description-editor textarea{width:100%;min-height:130px;resize:vertical;padding:14px;font:inherit;line-height:1.6;border:1px solid #d5dfcd;border-radius:12px;background:#fff;color:#293e34}.product-description-editor small{color:#7b8973;font-size:12px;line-height:1.5}.product-description-editor textarea:focus-visible{outline:3px solid #dfead2;border-color:#819d67}
-#fields.important-fields{container-type:inline-size}.important-production-blocks{display:grid;grid-template-columns:minmax(0,1fr);gap:20px}.important-production-blocks>.packaging-group{min-width:0;margin:0}.important-production-blocks .form-grid{grid-template-columns:minmax(0,1fr)}@container(min-width:600px){.important-production-blocks{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#fields{container-type:inline-size}.important-production-blocks{display:grid;grid-template-columns:minmax(0,1fr);gap:20px}.important-production-blocks>.packaging-group{min-width:0;margin:0}.important-production-blocks .form-grid{grid-template-columns:minmax(0,1fr)}@container(min-width:600px){.important-production-blocks{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .product-files{container-type:inline-size}.product-file-columns{display:grid;grid-template-columns:minmax(0,1fr);gap:24px;align-items:start}.product-file-columns>.packaging-group,.product-file-columns>#product-files>.print-model-panel{margin-top:0;min-width:0}.product-file-columns>#product-files{min-width:0}.product-file-columns .label-panel-layout{grid-template-columns:minmax(0,1fr)}.product-file-columns .print-model-toolbar{grid-template-columns:minmax(0,1fr);gap:12px}.product-file-columns .print-model-toolbar>label:first-child{grid-column:auto}@container(min-width:760px){main[data-workspace="cost"] .product-file-columns{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .important-equipment-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:24px;align-items:start}.important-equipment-layout>.form-grid{grid-template-columns:minmax(0,1fr);align-content:start;gap:20px}.important-equipment-layout>#product-filament-colors{min-width:0}.important-equipment-layout .product-material-colors{margin:0}.important-equipment-layout .product-material-color-grid{grid-template-columns:minmax(0,1fr)}@container(min-width:600px){.important-equipment-layout{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container(min-width:600px){.important-equipment-layout>#product-filament-colors{grid-column:1;grid-row:1}.important-equipment-layout>.form-grid{grid-column:2;grid-row:1}}
@@ -1006,7 +1006,7 @@ button:is(.spread-marketplace-field,#spread-marketplace-profit):hover:not(:disab
 .spread-marketplace-field svg{width:18px;height:18px}
 .marketplace-profit-targets fieldset{min-width:0;display:grid;gap:8px;padding:10px}
 .marketplace-profit-targets label>img{width:42px;height:56px;object-fit:contain;border-radius:6px;flex:none}
-.cost-spread-field{min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}
+.cost-spread-field{min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px}
 .cost-spread-field:has(>label){grid-template-rows:1fr auto auto;row-gap:0;align-items:stretch}
 .cost-spread-field>label{min-width:0;display:grid;grid-column:1;grid-row:1 / 4;grid-template-rows:subgrid;row-gap:0}
 .cost-spread-field>label>:is(input,select,.input-unit,.number-control){grid-row:2;margin-bottom:0;min-width:0}
@@ -1015,7 +1015,7 @@ button:is(.spread-marketplace-field,#spread-marketplace-profit):hover:not(:disab
 .product-material-picker>.spread-marketplace-field{flex:0 0 44px}
 .product-material-picker>.material-spool-picker-button{min-width:0;flex:1}
 .cost-spread-field>label>small{grid-row:3}
-.cost-spread-field>label>.quantity-control{width:max-content;max-width:100%}
+.cost-spread-field>label>.quantity-control{width:max-content;max-width:100%;margin-top:10px}
 .cost-spread-field>label+.spread-marketplace-field{grid-column:2;grid-row:2;align-self:end;height:44px}
 #fields .individual-packaging-controls{row-gap:8px}
 .individual-packaging-controls>.form-grid{display:contents}
@@ -1033,8 +1033,8 @@ button:is(.spread-marketplace-field,#spread-marketplace-profit):hover:not(:disab
 .filament-edit-dialog [data-filament-edit-status]:empty{display:none}
 .filament-edit-dialog .sync-actions{margin-top:22px}
 @media(max-width:520px){.filament-edit-dialog{padding:16px}.filament-edit-dialog .form-grid{grid-template-columns:minmax(0,1fr)}}
-@container (width < 560px){
- .form-grid:has(> .cost-spread-field [data-cost-printer]){grid-template-columns:minmax(0,1fr)}
+@container (width < 600px){
+ .form-grid:has(> .cost-spread-field){grid-template-columns:minmax(0,1fr)}
 }
 .cost-product-image:has(.image-profit-summary [data-product-profit-summary]:not(:empty)){grid-template-columns:120px minmax(0,1fr) minmax(0,1fr)}
 .cost-product-image:has(>img[hidden]):has(.image-profit-summary [data-product-profit-summary]:not(:empty)){grid-template-columns:repeat(2,minmax(0,1fr))}

@@ -24,7 +24,7 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {openCostReport} from './cost-report.js?v=0.2.430';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.392';
-import {mountReleaseHistory} from './release-history.js?v=0.2.502';
+import {mountReleaseHistory} from './release-history.js?v=0.2.503';
 import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.486';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
@@ -40,7 +40,7 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.502';
+const APP_VERSION='0.2.503';
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.433';
 import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.491';
@@ -1283,14 +1283,16 @@ function marketplaceProfitEditor(source){
  ${market==='Ozon'?'<small>При невыкупе возврат и повторная доставка считаются по FBO.</small>':'<small>Срок отгрузки учитывается для обычных товаров FBS.</small>'}<small data-logistics-result="${market==='Ozon'?'ozon':'wb'}"></small></fieldset><div class="marketplace-profit-fields">${(market==='Ozon'?[[warehouse,scheme],[fbs,'FBS']]:[[fbs,'']]).map(([key,label])=>`<div>${label?`<strong>${label}</strong>`:''}<div>К выплате · <output data-calculated-payout="${key}"></output></div><div class="marketplace-profit-result" data-profit-result="${key}"></div></div>`).join('')}</div><div class="fbs-price-targets" data-fbs-prices="${market==='Ozon'?'ozon':'wb'}"></div></div>`).join('')}</div>
  <button type="button" id="spread-marketplace-profit">Применить ко всем товарам группы</button></fieldset>`;
 }
-function addCostFieldSpread(anchor,apply,{input,inline=false,label=anchor.childNodes[0]?.textContent.trim(),read=()=>{
- if(!input?.validity.valid||input.readOnly||input.value==='')return null;
- return input.type==='number'?input.valueAsNumber:input.value.trim();
-}}={}){
- const field={apply,label,read};
+function addCostFieldSpread(anchor,apply,{input,inline=false,label=anchor.childNodes[0]?.textContent.trim(),read}={}){
+ // The stepper locks keyboard entry but still allows copying its value.
+ const locked=()=>input?.readOnly&&!input.hasAttribute('data-buttons-only');
+ const field={apply,label,read:read??(()=>{
+  if(!input?.validity.valid||locked()||input.value==='')return null;
+  return input.type==='number'?input.valueAsNumber:input.value.trim();
+ })};
  const button=document.createElement('button');
  button.type='button';
- button.disabled=!!input?.readOnly;
+ button.disabled=!!locked();
  button.className='spread-marketplace-field';
  button.innerHTML=actionIcon('spread');
  button.title='Распространить поле «'+label+'»';
