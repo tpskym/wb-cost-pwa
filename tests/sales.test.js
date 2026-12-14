@@ -16,3 +16,40 @@ test('sale records snapshot the product and reject malformed amounts',()=>{
 test('sales workspace has no manual entry or payout editing and preserves historical sales read-only',()=>{
  const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root'),p=blankProduct(),database={products:[p],sales:[makeSale()]},before=structuredClone(database.sales);let saves=0;mountSales({root,database,selectedProductId:p.id,save:()=>saves++,toast:()=>{}});assert.equal(root.querySelector('#sale-form'),null);assert.equal(root.querySelector('[data-sale-payout]'),null);assert.equal(root.querySelector('[data-sale-delete]'),null);assert.equal(root.querySelectorAll('tbody input').length,0);assert.match(root.querySelector('.sales-journal').textContent,/только чтение/);assert.deepEqual(database.sales,before);assert.equal(saves,0);assert.ok(root.querySelector('#orders-refresh'));
 });
+
+test('sales print the exact WB or Ozon model independently of labels and retain bindings after filtering',async t=>{
+ const {window}=new JSDOM('<main></main>'),root=window.document.querySelector('main');
+ const products=['white','black','missing','duplicate','duplicate'].map((sku,id)=>({sku,id:String(id),name:'Подставка'}));
+ products[2].labelPdf={data:'data:application/pdf;base64,JVBERi0='};
+ const snapshot=(source,skus)=>({source,rows:skus.map((sku,i)=>({
+  source,sku,id:source+i,orderId:source+i,name:sku,status:'Доставлен',rawStatus:'delivered',substatus:'',
+  orderedAt:new Date(Date.now()-86400000).toISOString(),quantity:1,price:200,currency:'RUB'
+ }))});
+ const database={products,sales:[],orderSnapshots:[snapshot('wb-fbs',['white','missing','unknown']),snapshot('ozon-fbs',['black','white','duplicate'])]};
+ const before=structuredClone(database),checks=[],opened=[];
+ let saves=0;
+ const dispose=mountSales({root,database,save:()=>saves++,
+  hasModel:async product=>{checks.push(product.sku);return product.sku!=='missing';},
+  onOpenModel:product=>opened.push(product.id)
+ });
+ t.after(()=>{dispose();window.close();});
+ const settle=()=>new Promise(resolve=>setImmediate(resolve));
+ await settle();
+ const model=sku=>root.querySelector('[data-order-model-sku="'+sku+'"]');
+ assert.equal(root.querySelector('[data-order-label-sku="white"]').disabled,true);
+ assert.equal(root.querySelector('[data-order-label-sku="missing"]').disabled,false);
+ for(const sku of ['missing','unknown','duplicate'])assert.ok(model(sku).disabled);
+ assert.equal(root.querySelectorAll('[data-order-model-sku="white"]:enabled').length,2);
+ model('white').querySelector('svg').dispatchEvent(new window.MouseEvent('click',{bubbles:true}));
+ const input=root.querySelector('#orders-query');
+ input.value='black';
+ input.dispatchEvent(new window.Event('input'));
+ await settle();
+ assert.equal(model('white'),null);
+ model('black').click();
+ await settle();
+ assert.deepEqual(opened,['0','1']);
+ assert.deepEqual(checks.sort(),['black','missing','white']);
+ assert.equal(saves,0);
+ assert.deepEqual(database,before);
+});
