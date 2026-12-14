@@ -24,7 +24,7 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {openCostReport} from './cost-report.js?v=0.2.430';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.392';
-import {mountReleaseHistory} from './release-history.js?v=0.2.503';
+import {mountReleaseHistory} from './release-history.js?v=0.2.504';
 import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.486';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
@@ -40,7 +40,7 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.503';
+const APP_VERSION='0.2.504';
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.433';
 import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.491';
@@ -1286,7 +1286,7 @@ function marketplaceProfitEditor(source){
 function addCostFieldSpread(anchor,apply,{input,inline=false,label=anchor.childNodes[0]?.textContent.trim(),read}={}){
  // The stepper locks keyboard entry but still allows copying its value.
  const locked=()=>input?.readOnly&&!input.hasAttribute('data-buttons-only');
- const field={apply,label,read:read??(()=>{
+ const field={apply,label,input,read:read??(()=>{
   if(!input?.validity.valid||locked()||input.value==='')return null;
   return input.type==='number'?input.valueAsNumber:input.value.trim();
  })};
@@ -1347,7 +1347,20 @@ function bindCostFieldSpread(root,source){
 }
 function openMarketplaceProfitPicker(field){
  const value=field.read();
- if(value==null||value==='')return toast('Сначала заполните поле');
+ if(value==null||value===''){
+  const {input,label}=field;
+  const name='«'+label+'»';
+  if(input?.hasAttribute('data-buttons-only')){
+   input.closest('.quantity-control')?.querySelector('[data-delta="1"]')?.focus();
+   return toast('Задайте количество в поле '+name+' кнопками «−» и «+».');
+  }
+  input?.focus();
+  if(input?.validity.rangeUnderflow)return toast('В поле '+name+' введите число не меньше '+input.min+'.');
+  if(input?.validity.rangeOverflow)return toast('В поле '+name+' введите число не больше '+input.max+'.');
+  if(input&&!input.validity.valid)return toast('Проверьте значение в поле '+name+'.');
+  return toast('Заполните поле '+name+' перед распространением.');
+ }
+ const displayValue=typeof value==='number'?String(value).replace('.',','):value.label??value.code??value;
  const targets=db.products.filter(row=>row.id!==product().id);
  if(!targets.length)return toast('В каталоге нет других товаров');
  const groups=new Map();
@@ -1360,7 +1373,7 @@ function openMarketplaceProfitPicker(field){
  dialog.className='marketplace-profit-picker';
  dialog.setAttribute('aria-labelledby','marketplace-profit-picker-title');
  dialog.innerHTML=`<form method="dialog"><div class="modal-head"><h2 id="marketplace-profit-picker-title">Распространить на товары</h2></div>
- <p>Поле «${esc(field.label)}» получит значение «${esc(value?.label??value?.code??value)}» у выбранных товаров.</p>
+ <p>Поле «${esc(field.label)}» получит значение «${esc(displayValue)}» у выбранных товаров.</p>
  <button type="button" data-select-all-targets>Выбрать все товары</button>
  <div class="marketplace-profit-targets">${[...groups].map(([group,rows])=>`<fieldset><legend>${esc(group||'Без группы')} · ${rows.length}</legend>
  <label><input type="checkbox" data-select-profit-group>Выбрать всю группу</label>

@@ -770,3 +770,37 @@ test('button-only packaging quantities spread the displayed value only to select
   ? {...row,values:{...row.values,bubbleYield:100}}
   : row));
 });
+
+test('spread feedback identifies the source field and distinguishes empty, invalid, decimal and zero values',async()=>{
+ const $=selector=>document.querySelector(selector);
+ $('[data-tab="packaging"]').click();
+ await settle();
+ const tape=$('[data-field="tape"]'),plan=$('[data-field="bubbleYield"]');
+ const spread=input=>input.closest('.cost-spread-field').querySelector('.spread-marketplace-field').click();
+ const before=await readDatabase();
+ plan.value='';
+ spread(plan);
+ assert.match($('#toast').textContent,/На сколько изделий хватит плёнки.*«−» и «\+»/);
+ assert.equal(document.activeElement,plan.closest('.quantity-control').querySelector('[data-delta="1"]'));
+ tape.value='';
+ spread(tape);
+ assert.match($('#toast').textContent,/Заполните поле «Скотч, пакет, прочая упаковка»/);
+ assert.equal(document.activeElement,tape);
+ tape.value='-0.5';
+ spread(tape);
+ assert.match($('#toast').textContent,/Скотч, пакет, прочая упаковка.*не меньше 0/);
+ assert.equal($('.marketplace-profit-picker'),null);
+ const nativeFormData=globalThis.FormData;
+ try{
+  globalThis.FormData=window.FormData;
+  for(const [input,n,display] of [[tape,'0.5','0,5'],[tape,'0','0'],[plan,'100','100']]){
+   input.value=n;
+   spread(input);
+   const dialog=$('.marketplace-profit-picker');
+   assert.ok(dialog.textContent.includes('«'+input.getAttribute('aria-label')+'» получит значение «'+display+'»'));
+   dialog.returnValue='cancel';
+   dialog.close();
+  }
+ }finally{globalThis.FormData=nativeFormData;}
+ assert.deepEqual(await readDatabase(),before);
+});
