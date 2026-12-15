@@ -148,32 +148,19 @@ function metricCells(values,unit,aggregation){
   `<td class="promotion-period-total" title="${title}">${display(aggregateMetricValues(values,aggregation),unit)}</td>`;
 }
 
-function minimumCartTotals(groups,prices,inPeriod){
- const totals=new Map();
- for(const {entry,rows} of groups){
-  const price=prices.get(entry.id);
-  for(const row of rows){
-   if(row.cart==null||!inPeriod(row)||totals.get(row.day)===null)continue;
-   const cents=price>0?Math.round(price*100)*row.cart:row.cart===0?0:null;
-   totals.set(row.day,cents===null?null:(totals.get(row.day)??0)+cents);
-  }
- }
- return totals;
-}
-
-function promotionChartMarkup(days,{id,title,unit,values,divisor=1,empty,note=''}){
+function cartChartMarkup(days,summary){
+ const values=days.map(({day})=>summary.get(day)?.totals.cart??null);
  const total=aggregateMetricValues(values);
- const titleId=`promotion-${id}-chart-title`;
- const format=value=>display(value===null?null:value/divisor,unit);
+ const format=value=>display(value,'шт.');
+ const title='Добавили в корзину',titleId='promotion-cart-chart-title';
  const heading=`<div class="promotion-cart-head">
   <div><h2 id="${titleId}">${title}</h2><p>По всем кампаниям</p></div>
   <div class="promotion-chart-total"><strong>${format(total)}</strong><small>За период</small></div>
  </div>`;
- const footnote=note?`<p class="promotion-cart-note">${note}</p>`:'';
- if(total===null)return `<section class="promotion-cart-chart" data-cart-series="${id}" aria-labelledby="${titleId}">
-  ${heading}<p class="analytics-empty">${empty}</p>${footnote}
+ if(total===null)return `<section class="promotion-cart-chart" data-cart-series="cart" aria-labelledby="${titleId}">
+  ${heading}<p class="analytics-empty">За выбранный период нет данных о добавлениях в корзину.</p>
  </section>`;
- const peak=Math.max(2,Math.ceil(Math.max(0,...values)/(2*divisor))*2)*divisor;
+ const peak=Math.max(2,Math.ceil(Math.max(0,...values)/2)*2);
  const shares=values.map(value=>value===null?null:value/peak*100);
  const path=shares.flatMap((share,index)=>share===null?[]:
   [`${shares[index-1]==null?'M':'L'} ${index+.5} ${100-share}`]).join(' ');
@@ -186,7 +173,7 @@ function promotionChartMarkup(days,{id,title,unit,values,divisor=1,empty,note=''
    <div class="promotion-chart-value" title="${value}">${value}</div>
   </li>`;
  }).join('');
- return `<section class="promotion-cart-chart" data-cart-series="${id}" aria-labelledby="${titleId}">
+ return `<section class="promotion-cart-chart" data-cart-series="cart" aria-labelledby="${titleId}">
   ${heading}
   <div class="promotion-chart-body">
    <div class="promotion-chart-axis" aria-hidden="true">${[peak,peak/2,0].map(tick=>`<span>${format(tick)}</span>`).join('')}</div>
@@ -199,23 +186,7 @@ function promotionChartMarkup(days,{id,title,unit,values,divisor=1,empty,note=''
     </div>
    </div>
   </div>
-  ${footnote}
  </section>`;
-}
-
-function cartChartMarkup(days,summary,cartTotals){
- const incomplete=[...cartTotals.values()].includes(null);
- return promotionChartMarkup(days,{
-  id:'amount',title:'Положили в корзину на сумму',unit:'₽',divisor:100,
-  values:days.map(({day})=>cartTotals.get(day)??null),
-  empty:'За выбранный период нет данных для расчёта суммы.',
-  note:'Сумма за день = добавления в корзину × последняя сохранённая цена Ozon «Ограничение для акций и стратегий» по каждому товару.'+
-   (incomplete?' Дни с добавлениями товаров без цены пропущены в итоге. Обновите цены в отчёте «Цены и прибыль».':'')
- })+promotionChartMarkup(days,{
-  id:'cart',title:'Добавили в корзину',unit:'шт.',
-  values:days.map(({day})=>summary.get(day)?.totals.cart??null),
-  empty:'За выбранный период нет данных о добавлениях в корзину.'
- });
 }
 
 function summaryMarkup(days,summary,dateHeaders){
@@ -300,7 +271,7 @@ function dailyMarkup(groups,{summary,campaigns,source,notices,busy,grouped,campa
 }
 
 export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,hydrateProductImages,getCredentials,
- getPromotion,savePromotion,onOpenApi,getOzonMinimumPrices=()=>new Map(),request=marketRequest,requestPerformance=performanceRequest,now=()=>new Date()}){
+ getPromotion,savePromotion,onOpenApi,request=marketRequest,requestPerformance=performanceRequest,now=()=>new Date()}){
  const doc=root.ownerDocument,window=doc.defaultView;
  const today=dayKey(now());
  let dailyToday=today;
@@ -563,8 +534,7 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
       notes:new Map(entry.notes.filter(inPeriod).map(note=>[note.day,note]))
      };
     });
-    const cartTotals=minimumCartTotals(groups,getOzonMinimumPrices(),inPeriod);
-    const chartMarkup=cartChartMarkup(productGroups[0].days,summary,cartTotals);
+    const chartMarkup=cartChartMarkup(productGroups[0].days,summary);
     if(cartChart.innerHTML!==chartMarkup){
      cartChart.innerHTML=chartMarkup;
      cartChart.querySelectorAll('.promotion-cart-scroll').forEach(scrollToDailyTotal);

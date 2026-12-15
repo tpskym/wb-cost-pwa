@@ -694,12 +694,10 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
  const requests=[],offers=[];
  let newCampaignRows=[];
  const metric=(campaignId,sku,clicks,toCart,expense=10,orders=0)=>({campaignId,date:to,sku,clicks,toCart,views:100,expense,orders});
- const minimumPrices=new Map([['two',297],['three',199.5]]);
  savePerformanceCredentials(window,access);
  const dispose=mountOzonPromotion({
   root,state:{tab:'daily',filters:{productId:'two',from}},getProducts:()=>products,
   getSelectedProductId:()=>products[0].id,getCredentials:()=>({}),getPromotion:()=>data,
-  getOzonMinimumPrices:()=>minimumPrices,
   savePromotion:next=>{validateDB(structuredClone({schema:1,id:'db',products,ozonPromotion:next}));data=next;return true;},
   now:()=>new Date('2026-11-30T10:00:00Z'),
   request:async(_market,operation,_access,body)=>{
@@ -732,9 +730,7 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
  const summaryTotal=label=>summaryRow(label).lastElementChild.textContent;
  const summaryValue=label=>summaryRow(label).lastElementChild.previousElementSibling.textContent;
  const chart=root.querySelector('[data-promotion-cart-chart]');
- const chartSection=series=>chart.querySelector(`[data-cart-series="${series}"]`);
- const chartValues=(series='cart')=>[...chartSection(series).querySelectorAll('.promotion-chart-value')].map(point=>point.textContent);
- const chartTotal=series=>chartSection(series).querySelector('.promotion-chart-total strong').textContent;
+ const chartValues=()=>[...chart.querySelectorAll('.promotion-chart-value')].map(point=>point.textContent);
  const breakdown=label=>[...root.querySelectorAll('.promotion-breakdown-table tbody')]
   .find(body=>body.querySelector('th[scope="rowgroup"]').textContent===label);
  const campaignTotals=label=>[...breakdown(label).rows].map(row=>[
@@ -768,16 +764,12 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
  assert.equal(summaryValue('Клики'),'39');
  assert.equal(summaryValue('Добавили в корзину'),'11');
  assert.equal(chart.nextElementSibling.getAttribute('role'),'tablist');
- assert.deepEqual([...chart.children].map(section=>section.dataset.cartSeries),['amount','cart']);
- for(const [series,unit] of [['amount','₽'],['cart','шт.']]){
-  assert.equal(chartSection(series).querySelectorAll('svg path').length,1);
-  assert.ok([...chartSection(series).querySelectorAll('.promotion-chart-axis span')].every(tick=>tick.textContent.endsWith(unit)));
- }
+ assert.deepEqual([...chart.children].map(section=>section.dataset.cartSeries),['cart']);
+ assert.equal(chart.querySelectorAll('svg path').length,1);
+ assert.ok([...chart.querySelectorAll('.promotion-chart-axis span')].every(tick=>tick.textContent.endsWith('шт.')));
  assert.deepEqual(chartValues(),['—','0 шт.','11 шт.']);
- assert.equal(chartTotal('cart'),summaryTotal('Добавили в корзину')+' шт.');
- assert.deepEqual(chartValues('amount'),['—','0 ₽','2\u00a0584,5 ₽']);
- assert.equal(chartTotal('amount'),'2\u00a0584,5 ₽');
- assert.match(chart.textContent,/Положили в корзину на сумму.*Ограничение для акций и стратегий/s);
+ assert.equal(chart.querySelector('.promotion-chart-total strong').textContent,summaryTotal('Добавили в корзину')+' шт.');
+ assert.doesNotMatch(chart.textContent,/Положили в корзину на сумму|₽/);
  assert.equal(summaryValue('CTR'),'5,89 %');
  assert.equal(summaryValue('Цена добавления в корзину'),'2,5 ₽');
  assert.equal(summaryValue('Цена заказа'),'—');
@@ -848,8 +840,7 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
  assert.match(root.querySelector('[data-promotion-rows="other"]').textContent,/Заметка без статистики/);
  assert.doesNotMatch(root.querySelector('[data-promotion-rows="other"]').textContent,/Показы/);
  showDay('2026-11-26');
- assert.match(chartSection('cart').textContent,/нет данных о добавлениях в корзину/);
- assert.match(chartSection('amount').textContent,/нет данных для расчёта суммы/);
+ assert.match(chart.textContent,/нет данных о добавлениях в корзину/);
  assert.deepEqual(sections(),[]);
  assert.equal(root.querySelector('.promotion-summary-table'),null);
  assert.deepEqual(campaignTotals('Клики'),[['Только тройка','—'],['Новая кампания','—'],['Без названия','—']]);
@@ -858,19 +849,12 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
  assert.equal(stored('other').notes[0].text,'Заметка без статистики');
  assert.equal(offers.length,2);
  showDay(to);
- minimumPrices.delete('three');
  root.dispatchEvent(new window.Event('workshop:report-shown'));
- assert.equal(chartTotal('amount'),'—');
  assert.deepEqual(chartValues(),['11 шт.']);
- assert.match(chart.textContent,/Дни с добавлениями товаров без цены пропущены/);
- minimumPrices.set('three',199.5);
- root.dispatchEvent(new window.Event('workshop:report-shown'));
- assert.deepEqual(chartValues('amount'),['2\u00a0584,5 ₽']);
  selectCampaigns('3030');
  newCampaignRows=[metric('3030',555,6,2,10,1)];
  await root.querySelector('[data-refresh-performance-last]').onclick();
  assert.deepEqual(chartValues(),['13 шт.']);
- assert.deepEqual(chartValues('amount'),['2\u00a0983,5 ₽']);
  assert.deepEqual(campaignTotals('Клики'),[['Новая кампания','6']]);
  assert.deepEqual(sections(),['three']);
  root.querySelector('[data-promotion-tab="queries"]').click();
