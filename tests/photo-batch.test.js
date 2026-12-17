@@ -83,3 +83,29 @@ test('extra live photos and videos stay separate from the replacement',async()=>
  assert.throws(()=>snapshot('ozon','ABC',[{...live,images:['https://v.mp4']}]));
  assert.deepEqual(snapshot('wb','ABC',[{nmID:6,vendorCode:'ABC',video:'https://wb.mp4',photos:[{big:'https://photo'}]}]).images,['https://photo']);
 });
+test('Disk token is entered only in API settings and connection can be forgotten',async t=>{
+ const {window}=new JSDOM('<main></main><section><div class="api-key-transfer"></div></section>',{url:'https://example.com'});
+ const doc=window.document;
+ const {mountDiskAccess}=await import('../photo-batch-ui.js');
+ window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ window.HTMLDialogElement.prototype.close=function(){this.onclose();};
+ attachPhotos(doc.querySelector('main'),()=>[],()=>({}),()=>mountDiskAccess(doc.querySelector('section')));
+ doc.querySelector('button').click();
+ assert.equal(doc.querySelector('dialog #pb-token'),null);
+ doc.querySelector('#pb-settings').click();
+ const input=doc.querySelector('section #pb-token');
+ assert.equal(doc.activeElement,input);
+ assert.equal(input.type,'password');
+ const original=globalThis.fetch;
+ t.after(()=>{globalThis.fetch=original;});
+ globalThis.fetch=async(url,options)=>{
+  assert.equal(options.headers.Authorization,'OAuth demo');
+  return Response.json({user:{display_name:'Test'}});
+ };
+ input.value='demo';
+ await doc.querySelector('#pb-connect').onclick();
+ assert.equal(input.value,'');
+ assert.match(doc.querySelector('#pb-account').textContent,/Подключено/);
+ doc.querySelector('#pb-clear').click();
+ assert.match(doc.querySelector('#pb-account').textContent,/не подключён/);
+});

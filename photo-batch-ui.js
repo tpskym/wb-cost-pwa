@@ -4,14 +4,45 @@ const key='workshop-yandex-disk-photos';
 let session='';
 try{session=localStorage.getItem(key)||'';}catch{}
 export function forgetDisk(){session='';try{localStorage.removeItem(key);}catch{}}
-export function attachPhotos(panel,products,credentials){
+export function mountDiskAccess(panel){
+ const box=panel.ownerDocument.createElement('fieldset');
+ box.className='packaging-group';
+ box.innerHTML=`<legend>Яндекс Диск для Ozon</legend>
+ <p>Откройте <a target="_blank" rel="noopener noreferrer" href="https://yandex.ru/dev/disk/poligon/">Полигон Яндекса</a>, получите OAuth-токен Диска и вставьте его сюда. Нужны чтение, запись и публикация файлов.</p>
+ <label>OAuth-токен Яндекс Диска<input id="pb-token" type="password" autocomplete="off" aria-label="Токен Яндекс Диска" placeholder="Вставьте токен Диска"></label>
+ <label><input type="checkbox" id="pb-keep"> Сохранить в этом браузере без шифрования</label>
+ <div class="file-actions"><button type="button" id="pb-connect">Проверить и подключить</button><button type="button" id="pb-clear">Забыть токен</button></div>
+ <p role="status" id="pb-account"></p>
+ <p>Токен Диска не входит в резервную копию и перенос ключей.</p>`;
+ panel.querySelector('.api-key-transfer').before(box);
+ const $=id=>box.querySelector('#pb-'+id);
+ try{$('keep').checked=!!localStorage.getItem(key);}catch{}
+ const account=()=>$('account').textContent=session?'Токен введён':'Диск не подключён';
+ account();
+ $('clear').onclick=()=>{forgetDisk();$('token').value='';$('keep').checked=false;account();};
+ $('connect').onclick=async()=>{
+  const token=$('token').value.trim().replace(/^OAuth\s+/i,'')||session;
+  box.disabled=true;
+  $('account').textContent='Проверяем доступ…';
+  try{
+   const data=await diskClient(token).test();
+   if(!box.isConnected)return;
+   if($('keep').checked)localStorage.setItem(key,token);
+   else forgetDisk();
+   session=token;$('token').value='';
+   $('account').textContent='Подключено · '+(data.user?.display_name||'Яндекс Диск')+($('keep').checked?' · сохранено в браузере':' · до перезагрузки');
+  }catch(error){$('account').textContent=error.message+(session?' Действующий токен не изменён.':'');}
+  finally{box.disabled=false;}
+ };
+}
+export function attachPhotos(panel,products,credentials,onOpenSettings=()=>{}){
  const launch=panel.ownerDocument.createElement('button');
  launch.type='button';
  launch.textContent='Заменить фотографии';
- launch.onclick=()=>openPhotos(products(),credentials(),panel.ownerDocument);
+ launch.onclick=()=>openPhotos(products(),credentials(),panel.ownerDocument,onOpenSettings);
  panel.prepend(launch);
 }
-function openPhotos(products,keys,document){
+function openPhotos(products,keys,document,onOpenSettings){
  const dialog=document.createElement('dialog');
  dialog.className='photo-batch';
  dialog.setAttribute('aria-label','Замена фотографий');
@@ -20,13 +51,7 @@ function openPhotos(products,keys,document){
  <fieldset>
  <div class="pb-line"><label><input type="checkbox" id="pb-wb"> Wildberries</label>
  <label><input type="checkbox" id="pb-oz"> Ozon</label></div>
- <details id="pb-disk"><summary>Яндекс Диск для Ozon</summary>
- <p>Откройте <a target="_blank" rel="noopener noreferrer" href="https://yandex.ru/dev/disk/poligon/">Полигон Яндекса</a>, получите OAuth-токен Диска и вставьте его сюда. Нужны чтение, запись и публикация файлов.</p>
- <input id="pb-token" type="password" autocomplete="off" aria-label="Токен Яндекс Диска" placeholder="Токен Диска">
- <label><input type="checkbox" id="pb-keep"> Сохранить в этом браузере без шифрования</label>
- <div class="pb-line"><button id="pb-connect">Проверить и подключить</button><button id="pb-clear">Забыть токен</button></div>
- <p role="status" id="pb-account"></p>
- </details>
+ <div class="pb-line"><span id="pb-account"></span><button type="button" id="pb-settings">API и доступы ↗</button></div>
  <label>Товары<select id="pb-product" class="ui-select"></select></label>
  <p>Для группы выберите папку с подпапками по артикулам. Для одного товара выберите файлы. Номер в имени подсказывает позицию. Сверьте её с текущими фото каждой площадки. Видео не нумеруются и не отправляются.</p>
  <input type="file" id="pb-dir" webkitdirectory multiple aria-label="Папка с артикулами">
@@ -48,9 +73,12 @@ function openPhotos(products,keys,document){
  items.forEach((p,i)=>add(p.sku+' · '+(p.name||''),String(i)));
  let rows=[],client,busy=false;
  const message=text=>$('message').textContent=text;
- const account=()=>$('account').textContent=session?'Токен введён':'Диск не подключён';
- account();
- $('oz').onchange=()=>{$('disk').open=$('oz').checked&&!session;};
+ $('account').textContent=session?'Яндекс Диск · токен введён':'Яндекс Диск для Ozon не подключён';
+ $('settings').onclick=()=>{
+  dialog.close();
+  onOpenSettings();
+  document.querySelector('#pb-token')?.focus();
+ };
  function reset(){
   urls.splice(0).forEach(url=>URL.revokeObjectURL(url));
   rows=[];message('');$('preview').replaceChildren();$('approval').hidden=$('refresh').hidden=true;
@@ -69,15 +97,6 @@ function openPhotos(products,keys,document){
   try{await fn();}catch(e){message(e.message);}
   finally{busy=field.disabled=$('close').disabled=$('refresh').disabled=false;}
  };
- $('clear').onclick=()=>{forgetDisk();$('token').value='';$('keep').checked=false;reset();account();};
- $('connect').onclick=run(async()=>{
-  reset();
-  const token=$('token').value.trim().replace(/^OAuth\s+/i,'')||session;
-  const data=await diskClient(token).test();
-  forgetDisk();session=token;$('token').value='';
-  if($('keep').checked)localStorage.setItem(key,token);
-  $('account').textContent='Подключено · '+(data.user?.display_name||'Яндекс Диск');
- });
  function image(url,alt){
   const img=document.createElement('img');img.alt=alt;img.referrerPolicy='no-referrer';img.src=url;
   return img;
@@ -130,7 +149,7 @@ function openPhotos(products,keys,document){
   reset();
   const markets=['wb','ozon'].filter(m=>$(m==='wb'?'wb':'oz').checked);
   if(!markets.length)throw Error('Выберите площадку');
-  if($('oz').checked&&(!session||$('token').value))throw Error('Сначала подключите Яндекс Диск');
+  if($('oz').checked&&!session)throw Error('Подключите Яндекс Диск в разделе «API и доступы»');
   const scope=options.value,single=$('dir').hidden;
   const selection=single?[items[Number(scope)]]:items.filter(p=>scope==='all'||scope==='group:'+p.productGroup);
   const plans=mapPhotos($(single?'files':'dir').files,selection,single);
