@@ -21,7 +21,12 @@ export function savePerformanceCredentials(window,credentials){
  else window.localStorage.removeItem(storageKey);
 }
 
-export function performanceRequest(window,operation,body,token,signal){
+const performanceStages={
+ token:'получение доступа',campaigns:'загрузка списка кампаний',recent:'загрузка статистики по дням',
+ submit:'создание отчёта',status:'проверка готовности отчёта',report:'скачивание отчёта'
+};
+
+function sendPerformanceRequest(window,operation,body,token,signal){
  return new Promise((resolve,reject)=>{
   signal?.throwIfAborted();
   const unavailable='Установите расширение «Мастерская — Ozon Performance API» в Chrome или Edge и обновите страницу.';
@@ -40,11 +45,61 @@ export function performanceRequest(window,operation,body,token,signal){
     const message=denied?'Ozon отклонил доступ. Проверьте Client ID и Client Secret в разделе Performance API.':
      status===429?'Достигнут лимит отчётов Ozon Performance API. Повторите позже.':
      response.error||'Ошибка Ozon Performance API'+(status?' (HTTP '+status+')':'')+'.';
-    reject(Object.assign(Error(message),{status,code:denied?'PERFORMANCE_ACCESS_DENIED':undefined}));return;
+    // Installed extension 1.1.0 reports a failed fetch with only this message.
+    const network=!status&&response.error==='Ozon Performance API не ответил. Повторите загрузку.';
+    const code=denied?'PERFORMANCE_ACCESS_DENIED':network?'PERFORMANCE_NETWORK':undefined;
+    reject(Object.assign(Error(message),{status,code}));return;
    }
    resolve(response.data);
   });
  });
+}
+
+async function checkPerformanceConnection(window,signal){
+ // Only test reachability. An opaque response (including HTTP 404) proves no API permissions.
+ try{
+  await window.fetch('https://api-performance.ozon.ru/',{
+   method:'HEAD',mode:'no-cors',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store',
+   signal:AbortSignal.any([AbortSignal.timeout(3000),signal].filter(Boolean))
+  });
+  return true;
+ }catch{
+  signal?.throwIfAborted();
+  return false;
+ }
+}
+
+function transientFailure(error){
+ return error.code==='PERFORMANCE_NETWORK'||[502,503,504].includes(error.status);
+}
+
+export async function performanceRequest(window,operation,body,token,signal,onRetry=()=>{}){
+ const send=()=>sendPerformanceRequest(window,operation,body,token,signal);
+ const stage=performanceStages[operation];
+ let reachable;
+ try{return await send();}
+ catch(error){
+  signal?.throwIfAborted();
+  if(!stage||!transientFailure(error))throw error;
+  // Ozon may have created the archive even if its response was lost.
+  if(operation==='submit'){
+   error.message='Ozon не подтвердил создание отчёта. Чтобы не создать дубликат, запрос не повторяли. Проверьте отчёт позже.';
+   throw error;
+  }
+  onRetry(stage);
+  if(error.code==='PERFORMANCE_NETWORK')reachable=await checkPerformanceConnection(window,signal);
+  await pause(1000,signal);
+ }
+ try{return await send();}
+ catch(error){
+  signal?.throwIfAborted();
+  if(!transientFailure(error))throw error;
+  const reason=error.status?`Ozon вернул HTTP ${error.status}.`:
+   reachable===false?'Проверка связи с Ozon из браузера тоже не прошла. Проверьте сеть и VPN.':
+   'Расширение не получило ответ Ozon. Проверьте подключение и доступ расширения к api-performance.ozon.ru.';
+  error.message=`Ozon Performance · ${stage}. Повторная попытка не удалась. ${reason}`;
+  throw error;
+ }
 }
 
 function pause(ms,signal){
@@ -236,7 +291,7 @@ export async function loadOzonPerformance(ids,period,credentials,request,{signal
     try{result=await readRecent(call,job,ids);}
     catch(error){
      signal?.throwIfAborted();
-     if(!allowArchiveFallback||[401,403,429].includes(error.status))throw error;
+     if(!allowArchiveFallback||transientFailure(error)||[401,403,429].includes(error.status))throw error;
     }
    }
    result??=await readHistorical(call,job,ids,wait,signal);

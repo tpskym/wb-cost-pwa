@@ -3,7 +3,7 @@ import {dayKey,validDay} from './ozon-analytics.js?v=0.2.392';
 import {openFunnelProductPicker,resolveOzonProductSkus,resolveOzonSkus} from './sales-funnel.js?v=0.2.440';
 import {actionIcon,confirmAction} from './listing-fields.js?v=0.2.433';
 import {loadRecentOzonQueries,promotionDays,promotionNoteLimit,promotionSummaryDays,queryTextLimit,readPastedOzonQueries,recentQueryPeriod,sellerQueriesPerSku,shiftDay} from './ozon-promotion.js?v=0.2.444';
-import {loadOzonPerformanceByProduct,performanceCredentials,performanceRequest,performanceStart,savePerformanceCredentials} from './ozon-performance.js?v=0.2.501';
+import {loadOzonPerformanceByProduct,performanceCredentials,performanceRequest,performanceStart,savePerformanceCredentials} from './ozon-performance.js?v=0.2.507';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const formatNumber=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
@@ -773,7 +773,9 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
    loadSignal=signal;
    const access=performanceAccess,ads=(operation,body,token)=>{
     signal.throwIfAborted();
-    return requestPerformance(window,operation,body,token,signal);
+    return requestPerformance(window,operation,body,token,signal,stage=>{
+     message(`Ozon Performance · ${stage}. Нет ответа, повторяю запрос…`);
+    });
    };
    const {reports,missing}=await downloadPerformance(pending,async startStage=>{
     const link=await ads('ping',{});

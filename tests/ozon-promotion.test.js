@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
 import {strToU8,zipSync} from 'fflate';
-import {loadOzonPerformance,savePerformanceCredentials} from '../ozon-performance.js';
+import {loadOzonPerformance,performanceRequest,savePerformanceCredentials} from '../ozon-performance.js';
 import {handleOzonPerformance} from '../ozon-performance-extension/worker.js';
 import {blankProduct,validateDB} from '../calc.js';
 import {marketRequest} from '../marketplace-api.js';
@@ -190,6 +190,75 @@ test('extension sends credentials only to the documented Performance API operati
   return Response.json({rows:[]});
  });
  assert.deepEqual(recent.data,{rows:[]});
+});
+
+test('a failed last-day fetch probes Ozon without credentials and retries only the interrupted request',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const calls=[],probes=[],stages=[];
+ const sender={url:'https://tpskym.github.io/wb-cost-pwa/',frameId:0};
+ const window={
+  fetch:async(...args)=>{probes.push(args);return new Response(null,{status:404});},
+  chrome:{runtime:{sendMessage(_id,message,reply){
+   calls.push(message.operation);
+   handleOzonPerformance(message,sender,async()=>{
+    if(message.operation==='token')return Response.json({access_token:'bearer'});
+    if(message.operation==='campaigns')return Response.json({list:[cpc('1010')]});
+    if(calls.length===3)throw new TypeError('Failed to fetch');
+    return Response.json({rows:[{campaignId:'1010',date:dates.to,sku:'444',clicks:7}]});
+   }).then(reply);
+  }}}
+ };
+ const request=(...args)=>performanceRequest(window,...args);
+ const load=loadOzonPerformance(['444'],{from:dates.to,to:dates.to},access,
+  (op,body,token)=>request(op,body,token,undefined,stage=>stages.push(stage)),{today:dates.to,allowArchiveFallback:false});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(stages,['загрузка статистики по дням']);
+ assert.deepEqual(calls,['token','campaigns','recent']);
+ assert.equal(probes.length,1);
+ const [[url,options]]=probes;
+ assert.equal(url,'https://api-performance.ozon.ru/');
+ assert.deepEqual([options.method,options.credentials,options.referrerPolicy,options.headers,options.body],
+  ['HEAD','omit','no-referrer',undefined,undefined]);
+ t.mock.timers.tick(1000);
+ assert.equal((await load).rows[0].clicks,7);
+ assert.deepEqual(calls,['token','campaigns','recent','recent']);
+});
+
+test('a persistent outage identifies the stage without creating an archive, and Stop cancels the retry',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const calls=[],controller=new AbortController();
+ const window={fetch:async()=>{throw Error('offline');},chrome:{runtime:{sendMessage(_id,{operation},reply){
+  calls.push(operation);
+  if(operation==='token')return reply({ok:true,data:{access_token:'bearer'}});
+  if(operation==='campaigns')return reply({ok:true,data:{list:[cpc('1010')]}});
+  reply({ok:false,error:'Ozon Performance API не ответил. Повторите загрузку.'});
+ }}}};
+ const request=(op,body,token)=>performanceRequest(window,op,body,token,controller.signal);
+ const load=loadOzonPerformance(['444'],{from:dates.to,to:dates.to},access,request,{today:dates.to});
+ await new Promise(resolve=>setImmediate(resolve));
+ t.mock.timers.tick(1000);
+ await assert.rejects(load,/загрузка статистики по дням.*Проверка связи с Ozon из браузера/);
+ assert.deepEqual(calls,['token','campaigns','recent','recent']);
+ await assert.rejects(request('submit',{},'bearer'),/не подтвердил создание/);
+ const cancelled=request('recent',{},'bearer');
+ await new Promise(resolve=>setImmediate(resolve));
+ controller.abort();
+ await assert.rejects(cancelled,{name:'AbortError'});
+ t.mock.timers.tick(60000);
+ assert.deepEqual(calls.slice(4),['submit','recent']);
+});
+
+test('only transient gateway errors are retried, never rejected credentials or report limits',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ for(const status of [400,401,403,429,502,503,504]){
+  let calls=0;
+  const window={chrome:{runtime:{sendMessage(_id,_message,reply){calls++;reply({ok:false,status});}}}};
+  const result=assert.rejects(performanceRequest(window,'token',access),{status});
+  await new Promise(resolve=>setImmediate(resolve));
+  t.mock.timers.tick(1000);
+  await result;
+  assert.equal(calls,status>=500?2:1);
+ }
 });
 
 test('positive sales with a zero count stay unconfirmed when the second response is from a different period',async()=>{
