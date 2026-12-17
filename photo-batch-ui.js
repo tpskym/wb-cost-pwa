@@ -3,6 +3,16 @@ import {mapPhotos,diskClient,galleryClient} from './photo-batch.js?v=0.2.510';
 const key='workshop-yandex-disk-photos';
 let session='';
 try{session=localStorage.getItem(key)||'';}catch{}
+export function checkDiskToken(token){
+ if(typeof token!=='string'||!token||token.length>8192||!/^[!-~]+$/.test(token))throw Error('Неверный формат токена Яндекс Диска');
+ return token;
+}
+export const currentDisk=()=>session;
+export function saveDisk(token){
+ checkDiskToken(token);
+ localStorage.setItem(key,token);
+ session=token;
+}
 export function forgetDisk(){session='';try{localStorage.removeItem(key);}catch{}}
 export function mountDiskAccess(panel){
  const box=panel.ownerDocument.createElement('fieldset');
@@ -13,7 +23,7 @@ export function mountDiskAccess(panel){
  <label><input type="checkbox" id="pb-keep"> Сохранить в этом браузере без шифрования</label>
  <div class="file-actions"><button type="button" id="pb-connect">Проверить и подключить</button><button type="button" id="pb-clear">Забыть токен</button></div>
  <p role="status" id="pb-account"></p>
- <p>Токен Диска не входит в резервную копию и перенос ключей.</p>`;
+ <p>Токен переносится вместе с ключами WB и Ozon через «Поделиться токенами». В резервные копии он не входит.</p>`;
  panel.querySelector('.api-key-transfer').before(box);
  const $=id=>box.querySelector('#pb-'+id);
  try{$('keep').checked=!!localStorage.getItem(key);}catch{}

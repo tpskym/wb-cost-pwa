@@ -33,3 +33,26 @@ test('opening a marketplace card hands it to the matching local product without 
  globalThis.fetch=async url=>{const path=new URL(url).pathname;if(path==='/content/v2/get/cards/list')return new Response(JSON.stringify({cards:[{nmID:123,vendorCode:'MATCH',subjectID:5,title:'Верный товар',sizes:[{chrtID:10,skus:['CODE']}],characteristics:[]}],cursor:{total:1}}));return new Response(JSON.stringify({data:[]}));};
  try{mountMarketplaceUI({container,product:p,owner:'test:other',initialMarket:'wb',save:()=>{},toast:()=>{},onCardLoaded:(draft,sku,market)=>{received.push({draft,sku,market});return true;}});const $=selector=>container.querySelector(selector);$('#wb-api-token').value='test';$('#api-save-keys').click();await $('#api-list').onclick();await $('[data-edit-card]').onclick();assert.equal(received.length,1);assert.equal(received[0].sku,'MATCH');assert.equal(received[0].market,'wb');assert.equal(JSON.parse(received[0].draft.body)[0].nmID,123);assert.equal(p.listingDrafts.wb,undefined);}finally{globalThis.fetch=oldFetch;disposeListingEditor();}
 });
+test('Disk token transfers alongside WB and Ozon and old bundles preserve it',async t=>{
+ const {mountMarketplaceUI,serializeSharedCredentials,parseSharedCredentials}=await import('../marketplace-ui.js');
+ const {currentDisk,forgetDisk}=await import('../photo-batch-ui.js?v=0.2.512');
+ const dom=new JSDOM('<main></main>',{url:'https://example.com'});
+ const storage=globalThis.localStorage;
+ globalThis.localStorage=dom.window.localStorage;
+ t.after(()=>{forgetDisk();globalThis.localStorage=storage;});
+ const container=dom.window.document.querySelector('main');
+ const $=s=>container.querySelector(s);
+ mountMarketplaceUI({container,product:{sku:'A'},settingsOnly:true,toast:()=>{},save:()=>{}});
+ const bundle=serializeSharedCredentials({wbToken:'wb',ozonClient:'123',ozonKey:'oz',yandexDiskToken:'disk-example'});
+ assert.equal(parseSharedCredentials(bundle).yandexDiskToken,'disk-example');
+ $('#api-transfer-text').value=bundle;
+ $('#api-import-keys').click();
+ assert.equal(currentDisk(),'disk-example');
+ assert.ok($('#pb-keep').checked);
+ assert.equal($('#pb-token').value,'');
+ $('#api-transfer-text').value=serializeSharedCredentials({wbToken:'other'});
+ $('#api-import-keys').click();
+ assert.equal(currentDisk(),'disk-example');
+ assert.throws(()=>serializeSharedCredentials({yandexDiskToken:'invalid token'}));
+ assert.equal(parseSharedCredentials(serializeSharedCredentials({yandexDiskToken:'disk-only'})).yandexDiskToken,'disk-only');
+});
