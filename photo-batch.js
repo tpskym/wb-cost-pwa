@@ -1,4 +1,4 @@
-import {marketRequest,readAllWBCards,uploadWBPhoto} from './marketplace-api.js?v=0.2.510';
+import {marketRequest,readAllWBCards,uploadWBPhoto} from './marketplace-api.js?v=0.2.517';
 
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const check=(condition,message)=>{if(!condition)throw Error(message);};
@@ -46,7 +46,7 @@ export function snapshot(market,sku,cards){
  check(first.length<=1&&color.length<=1&&Array.isArray(card.images),'Неполные данные фото Ozon');
  if(first.length&&images[0]!==first[0])images.unshift(first[0]);
  check(new Set(images).size===images.length,'Дубли в галерее Ozon');
- return {id,images,images360:links(card.images360),color_image:color[0]||''};
+ return {id,sku,images,images360:links(card.images360),color_image:color[0]||''};
 }
 export function ozonBody(before,changes,urls){
  const images=[...before.images];
@@ -56,7 +56,8 @@ export function ozonBody(before,changes,urls){
   images[number-1]=urls[i];
  });
  links(images);
- return {product_id:before.id,images,images360:before.images360,color_image:before.color_image};
+ check(before.sku&&images.length<=50&&!before.images360.length,'Ozon v2 · проверьте артикул, число фото и наличие 360°');
+ return {items:[{offer_id:before.sku,images,...(before.color_image?{color_image:before.color_image}:{})}]};
 }
 
 export function diskClient(token,send=fetch){
@@ -117,6 +118,7 @@ export function galleryClient(keys,disk,{request=marketRequest,upload=uploadWBPh
     await upload(keys,before.id,number,file);
    }
   }else{
+   check(before.sku===sku&&!before.images360.length,'Ozon · замена остановлена для защиты 360° или при несовпадении артикула');
    const urls=[];
    for(const change of changes){
     notify('Яндекс Диск · № '+change.number);
@@ -125,7 +127,20 @@ export function galleryClient(keys,disk,{request=marketRequest,upload=uploadWBPh
    await unchanged();
    notify('Отправка в Ozon');
    const result=await request('ozon','importPictures',keys,ozonBody(before,changes,urls));
-   check(!result.errors?.length&&!result.result?.errors?.length&&!result.result?.pictures?.some?.(p=>p.error||p.errors?.length||/fail|error|reject/i.test(p.state)),'Ozon сообщил об ошибке фото');
+   const task=Number(result.result?.task_id??result.task_id);
+   check(Number.isSafeInteger(task)&&task>0,'Нет номера задания Ozon. Проверьте результат перед повтором.');
+   for(let attempt=0;attempt<10;attempt++){
+    notify('Проверка задания Ozon '+task);
+    await pause(3000);
+    const status=await request('ozon','status',keys,{task_id:task});
+    const item=status.result?.items?.find(x=>x.offer_id===sku);
+    if(!item)continue;
+    const errors=(item.errors||[]).filter(e=>!['warning','info'].includes(String(e.level).toLowerCase()));
+    const detail=String(errors[0]?.message||errors[0]?.code||item.status).replace(/https?:\/\/\S+/g,'[ссылка]').slice(0,150);
+    check(!errors.length&&!['failed','error','declined'].includes(item.status),'Задание Ozon '+task+' · '+detail);
+    if(['imported','success','processed'].includes(item.status))return;
+   }
+   throw Error('Задание Ozon '+task+' ещё не подтверждено. Проверьте результат позже.');
   }
  }
  return {read,replace};

@@ -4,7 +4,7 @@ import {mapPhotos,snapshot,ozonBody,diskClient,galleryClient} from '../photo-bat
 import {marketRequest} from '../marketplace-api.js';
 const file={name:'002-фото.png',webkitRelativePath:'Фото/ABC/002-фото.png',size:24};
 const changes=[{number:2,file}];
-const card={id:123,offer_id:'ABC',primary_image:['https://a'],images:['https://b','https://c'],color_image:['https://color'],images360:['https://360']};
+const card={id:123,offer_id:'ABC',primary_image:['https://a'],images:['https://b','https://c'],color_image:['https://color'],images360:[]};
 const before=snapshot('ozon','ABC',[card]);
 const pause=async()=>{};
 test('exact folder and numbered photos only',()=>{
@@ -14,13 +14,13 @@ test('exact folder and numbered photos only',()=>{
  assert.throws(()=>mapPhotos([file],[{sku:'ABC'},{sku:'ABC'}]));
  assert.throws(()=>snapshot('ozon','ABC',[card,card]));
 });
-test('Ozon preserves cover, other photos, color and 360',async()=>{
+test('Ozon v2 preserves first photo, other photos and color',async()=>{
  const body=ozonBody(before,changes,['https://new']);
- assert.deepEqual(body,{product_id:123,images:['https://a','https://new','https://c'],color_image:'https://color',images360:card.images360});
+ assert.deepEqual(body,{items:[{offer_id:'ABC',images:['https://a','https://new','https://c'],color_image:'https://color'}]});
  assert.equal(before.images[1],'https://b');
  assert.deepEqual(snapshot('ozon','ABC',[{...card,images:before.images}]),before);
  await marketRequest('ozon','importPictures',{ozonClient:'123',ozonKey:'abc'},body,async(url,options)=>{
-  assert.equal(url,'https://api-seller.ozon.ru/v1/product/pictures/import');
+  assert.equal(url,'https://api-seller.ozon.ru/v2/product/pictures/import');
   assert.deepEqual(JSON.parse(options.body),body);return Response.json({});
  });
 });
@@ -78,10 +78,11 @@ test('extra live photos and videos stay separate from the replacement',async()=>
  const sends=[];
  const client=galleryClient({},{publish:async()=> 'https://new'},{pause,request:async(m,op,k,body)=>{
   if(op==='info')return {items:[live]};
-  sends.push(body);return {result:{pictures:[]}};
+  if(op==='status')return {result:{items:[{offer_id:'ABC',status:'imported'}]}};
+  sends.push(body);return {result:{task_id:23}};
  }});
  await client.replace({market:'ozon',sku:'ABC',changes:[{number:3,file}],before});
- assert.deepEqual(sends,[{product_id:123,images:['https://a','https://extra','https://new','https://c'],images360:card.images360,color_image:'https://color'}]);
+ assert.deepEqual(sends,[{items:[{offer_id:'ABC',images:['https://a','https://extra','https://new','https://c'],color_image:'https://color'}]}]);
  assert.throws(()=>snapshot('ozon','ABC',[{...live,images:['https://v.mp4']}]));
  assert.deepEqual(snapshot('wb','ABC',[{nmID:6,vendorCode:'ABC',video:'https://wb.mp4',photos:[{big:'https://photo'}]}]).images,['https://photo']);
 });
@@ -162,4 +163,14 @@ test('gallery preview reads Ozon without Disk, even when WB fails, and blocks wr
 test('Disk rejects download links outside Yandex Disk',async()=>{
  const disk=diskClient('test',async url=>Response.json({href:url.includes('/resources/upload')?'https://uploader.disk.yandex.net/file':'https://disk.yandex.ru.example.org/fake'}));
  await assert.rejects(disk.publish('ABC',changes[0]),/Неизвестный адрес скачивания/);
+});
+
+test('Ozon v2 stops before replacing a 360 gallery and reports failed import',async()=>{
+ assert.throws(()=>ozonBody({...before,images360:['https://360']},changes,['https://new']),/360/);
+ const client=galleryClient({},{publish:async()=> 'https://new'},{pause,request:async(m,op)=>{
+  if(op==='info')return {items:[card]};
+  if(op==='importPictures')return {task_id:123};
+  return {result:{items:[{offer_id:'ABC',status:'failed',errors:[{code:'bad_image'}]}]}};
+ }});
+ await assert.rejects(client.replace({market:'ozon',sku:'ABC',changes,before}),/bad_image/);
 });
