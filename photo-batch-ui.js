@@ -208,19 +208,30 @@ function openPhotos(products,keys,document,onOpenSettings){
   reset();
   const markets=['wb','ozon'].filter(m=>$(m==='wb'?'wb':'oz').checked);
   if(!markets.length)throw Error('Выберите площадку');
-  if($('oz').checked&&!session)throw Error('Подключите Яндекс Диск в разделе «API и доступы»');
+
   const scope=options.value,single=$('dir').hidden;
   const selection=single?[items[Number(scope)]]:items.filter(p=>scope==='all'||scope==='group:'+p.productGroup);
   const plans=mapPhotos($(single?'files':'dir').files,selection,single);
   const disk=diskClient(session);
-  if($('oz').checked)await disk.test();
   client=galleryClient(keys,disk);
-  for(const plan of plans)for(const market of markets){
-   const row={...plan,market,changes:plan.changes.map(c=>({...c}))};
-   message('Сверка · '+plan.sku+' · '+market);
-   row.before=await client.read(row);
-   rows.push(row);show(row);
-  }
+  const errors=[],state=new Map(markets.map(m=>[m,'ожидание']));
+  const progress=()=>message(Array.from(state,([m,value])=>m.toUpperCase()+' · '+value).join(' — '));
+  await Promise.all(markets.map(async market=>{
+   for(const plan of plans){
+    const row={...plan,market,changes:plan.changes.map(c=>({...c}))};
+    state.set(market,plan.sku);progress();
+    try{
+     row.before=await client.read(row);
+     rows.push(row);show(row);
+    }catch(error){
+     const reason=market.toUpperCase()+' · '+plan.sku+' · '+error.message;
+     errors.push(reason);state.set(market,'ошибка');progress();return;
+    }
+   }
+   state.set(market,'проверено '+plans.length);progress();
+  }));
+  if(errors.length)throw Error('Проверено '+rows.length+' из '+(plans.length*markets.length)+'. Отправка отключена. '+errors.join(' / '));
+  if($('oz').checked&&!session)throw Error('Галереи загружены. Для отправки в Ozon подключите Яндекс Диск в разделе «API и доступы».');
   message('Проверено карточек — '+rows.length+'. Проверьте каждую пару ниже.');
   $('summary').textContent='Замен фото — '+rows.reduce((n,r)=>n+r.changes.length,0)+'. '+($('oz').checked?'Новые файлы Ozon станут доступны по публичным ссылкам в /Мастерская/Ozon на вашем Диске. ':'')+'Не закрывайте вкладку во время отправки.';
   $('approval').hidden=false;
@@ -241,6 +252,12 @@ function openPhotos(products,keys,document,onOpenSettings){
  $('refresh').onclick=run(verify);
  $('send').onclick=run(async()=>{
   if(!$('agree').checked||$('approval').hidden||!rows.every(r=>r.valid))return;
+  if(rows.some(row=>row.market==='ozon')){
+   message('Проверяем Яндекс Диск перед отправкой…');
+   try{await diskClient(session).test();}
+   catch(error){throw Error(error.message+' Изменения не отправлены.');}
+   if(!$('agree').checked||!rows.every(r=>r.valid))return;
+  }
   $('preview').querySelectorAll('select').forEach(el=>el.disabled=true);
   $('approval').hidden=true;
   let count=0;

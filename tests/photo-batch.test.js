@@ -132,3 +132,27 @@ test('visible picker opens folder or files, reports selection and resets it',()=
  $('pick').click();
  assert.deepEqual(clicks,['dir','files']);
 });
+test('gallery preview reads Ozon without Disk, even when WB fails, and blocks writes',async t=>{
+ const {window}=new JSDOM('<main></main>');
+ const doc=window.document,$=id=>doc.querySelector('#pb-'+id);
+ window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ const oldFetch=globalThis.fetch,calls=[];
+ t.after(()=>globalThis.fetch=oldFetch);
+ globalThis.fetch=async url=>{
+  calls.push(url);
+  if(url.includes('wildberries'))throw Error('offline');
+  return Response.json({items:[card]});
+ };
+ attachPhotos(doc.querySelector('main'),()=>[{sku:'ABC'}],()=>({wbToken:'wb',ozonClient:'123',ozonKey:'oz'}));
+ doc.querySelector('button').click();
+ $('wb').click();$('oz').click();
+ $('product').value='0';$('product').dispatchEvent(new window.Event('change',{bubbles:true}));
+ Object.defineProperty($('files'),'files',{value:[new File(['test'],'002.png')]});
+ $('files').dispatchEvent(new window.Event('change',{bubbles:true}));
+ await $('check').onclick();
+ assert.equal(calls.length,2);
+ assert.equal(calls.some(url=>url.includes('yandex')),false);
+ assert.match($('preview').textContent,/OZON · ABC/);
+ assert.match($('message').textContent,/1 из 2/);
+ assert.equal($('approval').hidden,true);
+});

@@ -35,7 +35,7 @@ test('opening a marketplace card hands it to the matching local product without 
 });
 test('Disk token transfers alongside WB and Ozon and old bundles preserve it',async t=>{
  const {mountMarketplaceUI,serializeSharedCredentials,parseSharedCredentials}=await import('../marketplace-ui.js');
- const {currentDisk,forgetDisk}=await import('../photo-batch-ui.js?v=0.2.514');
+ const {currentDisk,forgetDisk}=await import('../photo-batch-ui.js?v=0.2.515');
  const dom=new JSDOM('<main></main>',{url:'https://example.com'});
  const storage=globalThis.localStorage;
  globalThis.localStorage=dom.window.localStorage;
@@ -61,7 +61,7 @@ test('Disk shares persistence with Ozon across restarts, replacement and forget'
  const storage=globalThis.localStorage;
  globalThis.localStorage=dom.window.localStorage;
  const {mountMarketplaceUI,getMarketplaceCredentials}=await import('../marketplace-ui.js?restart');
- const {forgetDisk}=await import('../photo-batch-ui.js?v=0.2.514');
+ const {forgetDisk}=await import('../photo-batch-ui.js?v=0.2.515');
  t.after(()=>{forgetDisk();globalThis.localStorage=storage;});
  const container=dom.window.document.querySelector('main');
  const $=s=>container.querySelector(s);
