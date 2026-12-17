@@ -1693,3 +1693,10 @@ dialog.photo-batch{width:min(92vw,780px);max-height:90dvh;overflow:auto;padding:
 .photo-batch .pb-strip img{width:82px}
 .photo-batch .pb-strip .pb-mark{border-color:#b55c24}
 .photo-batch .pb-line select{width:auto;min-width:146px;padding-right:36px}
+.photo-batch .pb-source{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:20px 0 10px}
+.photo-batch .pb-source .file-button{display:inline-flex;align-items:center;gap:10px;font-size:15px;min-height:44px;background:#22483c;color:#fff;border-color:#22483c;padding:10px 14px}
+.photo-batch .pb-source .file-button:hover{background:#16372c}
+.photo-batch .pb-source .action-icon{width:20px;height:20px}
+.photo-batch #pb-selection{overflow-wrap:anywhere;min-width:0;font-size:14px}
+.photo-batch #pb-hint{margin:0;line-height:1.45}
+.photo-batch #pb-product{min-width:0;max-width:100%;text-overflow:ellipsis}

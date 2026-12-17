@@ -109,3 +109,26 @@ test('Disk token is entered only in API settings and connection can be forgotten
  doc.querySelector('#pb-clear').click();
  assert.match(doc.querySelector('#pb-account').textContent,/не подключён/);
 });
+test('visible picker opens folder or files, reports selection and resets it',()=>{
+ const {window}=new JSDOM('<main></main>');
+ const doc=window.document,$=id=>doc.querySelector('#pb-'+id);
+ window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ attachPhotos(doc.querySelector('main'),()=>[{sku:'ABC',productGroup:'test'}],()=>({}));
+ doc.querySelector('button').click();
+ const clicks=[];
+ for(const id of ['dir','files'])$(id).onclick=e=>{e.preventDefault();clicks.push(id);};
+ assert.equal($('caption').textContent,'Выбрать папку');
+ $('pick').click();
+ $('wb').click();
+ assert.ok($('check').disabled);
+ const sample=[{name:'005.png',webkitRelativePath:'R11/ABC/005.png'}];
+ Object.defineProperty($('dir'),'files',{value:sample});
+ $('dir').dispatchEvent(new window.Event('change',{bubbles:true}));
+ assert.match($('selection').textContent,/R11 · файлов: 1/);
+ assert.equal($('check').disabled,false);
+ $('product').value='0';$('product').dispatchEvent(new window.Event('change',{bubbles:true}));
+ assert.equal($('caption').textContent,'Выбрать фотографии');
+ assert.equal($('check').disabled,true);
+ $('pick').click();
+ assert.deepEqual(clicks,['dir','files']);
+});

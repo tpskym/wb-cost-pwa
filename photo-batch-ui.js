@@ -1,3 +1,4 @@
+import {actionIcon} from './listing-fields.js?v=0.2.392';
 import {mapPhotos,diskClient,galleryClient} from './photo-batch.js?v=0.2.510';
 
 const key='workshop-marketplace-keys-v1';
@@ -87,10 +88,16 @@ function openPhotos(products,keys,document,onOpenSettings){
  <label><input type="checkbox" id="pb-oz"> Ozon</label></div>
  <div class="pb-line"><span id="pb-account"></span><button type="button" id="pb-settings">API и доступы ↗</button></div>
  <label>Товары<select id="pb-product" class="ui-select"></select></label>
- <p>Для группы выберите папку с подпапками по артикулам. Для одного товара выберите файлы. Номер в имени подсказывает позицию. Сверьте её с текущими фото каждой площадки. Видео не нумеруются и не отправляются.</p>
+ <div class="pb-source">
+  <button type="button" class="file-button" id="pb-pick" aria-describedby="pb-hint">${actionIcon('upload')}<span id="pb-caption"></span></button>
+  <span id="pb-selection" role="status"></span>
+  <button type="button" id="pb-reset" hidden>Сбросить выбор</button>
+ </div>
+ <p id="pb-hint"></p>
  <input type="file" id="pb-dir" webkitdirectory multiple aria-label="Папка с артикулами">
  <input type="file" id="pb-files" accept=".png,.jpg,.jpeg" multiple aria-label="Слайды">
- <button id="pb-check">Сверить с площадками</button>
+ <button type="button" id="pb-check" disabled>Сверить с площадками</button>
+ <p>Номер в имени файла подсказывает позицию фото. Перед заменой сверьте её с каждой площадкой. Видео в нумерацию не входят.</p>
  </fieldset>
  <p role="status" id="pb-message"></p><div id="pb-preview"></div>
  <div id="pb-approval" hidden><p id="pb-summary"></p>
@@ -100,11 +107,19 @@ function openPhotos(products,keys,document,onOpenSettings){
  document.body.append(dialog);
  const $=id=>dialog.querySelector('#pb-'+id);
  const options=$('product'),field=dialog.querySelector('fieldset'),urls=[];
- const add=(name,value)=>options.add(new document.defaultView.Option(name,value));
+ const group=label=>{
+  const section=document.createElement('optgroup');section.label=label;options.append(section);return section;
+ };
+ const add=(name,value,parent=options)=>parent.append(new document.defaultView.Option(name,value));
  const items=products.filter(p=>p.sku?.trim());
  add('Все артикулы из выбранной папки','all');
- for(const group of new Set(items.map(p=>p.productGroup).filter(Boolean)))add('Группа · '+group,'group:'+group);
- items.forEach((p,i)=>add(p.sku+' · '+(p.name||''),String(i)));
+ const groups=[...new Set(items.map(p=>p.productGroup).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ru'));
+ if(groups.length){
+  const list=group('Группы товаров');
+  for(const name of groups)add(name,'group:'+name,list);
+ }
+ const singles=group('Отдельные товары');
+ items.forEach((p,i)=>add(p.sku+' · '+(p.name||''),String(i),singles));
  let rows=[],client,busy=false;
  const message=text=>$('message').textContent=text;
  $('account').textContent=session?'Яндекс Диск · токен введён':'Яндекс Диск для Ozon не подключён';
@@ -113,14 +128,24 @@ function openPhotos(products,keys,document,onOpenSettings){
   onOpenSettings();
   document.querySelector('#pb-token')?.focus();
  };
+ const source=()=>$('dir').hidden?$('files'):$('dir');
+ $('pick').onclick=()=>source().click();
  function reset(){
   urls.splice(0).forEach(url=>URL.revokeObjectURL(url));
   rows=[];message('');$('preview').replaceChildren();$('approval').hidden=$('refresh').hidden=true;
   $('agree').checked=false;$('send').disabled=true;
-  $('dir').hidden=/^\d+$/.test(options.value);$('files').hidden=!$('dir').hidden;
+  const single=/^\d+$/.test(options.value);
+  $('dir').hidden=single;$('files').hidden=!single;
+  const files=source().files,count=files.length;
+  $('caption').textContent=single?'Выбрать фотографии':'Выбрать папку';
+  $('hint').textContent=single?'Выберите файлы JPG или PNG с номером в начале имени.':'Выберите общую папку. Внутри неё для каждого артикула должна быть своя подпапка с его названием.';
+  const label=count?(single?files[0].name:files[0].webkitRelativePath?.split('/')[0]||'Папка'):'';
+  $('selection').textContent=count?label+' · файлов: '+count:(single?'Фото не выбраны':'Папка не выбрана');
+  $('reset').hidden=!count;
+  $('check').disabled=!count||!($('wb').checked||$('oz').checked);
  }
  field.oninput=field.onchange=reset;
- options.onchange=()=>{$('files').value=$('dir').value='';reset();};
+ $('reset').onclick=options.onchange=()=>{$('files').value=$('dir').value='';reset();};
  reset();
  dialog.onclose=()=>{reset();dialog.remove();};
  dialog.oncancel=e=>{if(busy)e.preventDefault();};

@@ -1,4 +1,4 @@
-import {attachPhotos,forgetDisk,mountDiskAccess,saveDisk,currentDisk,checkDiskToken} from "./photo-batch-ui.js?v=0.2.513";
+import {attachPhotos,forgetDisk,mountDiskAccess,saveDisk,currentDisk,checkDiskToken} from "./photo-batch-ui.js?v=0.2.514";
 import {validGoogleClientId} from './google-drive-setup.js?v=0.2.392';
 import {performanceCredentials,savePerformanceCredentials} from './ozon-performance.js?v=0.2.430';
 import {skuCopyButton} from './sku-copy.js?v=0.2.392';
