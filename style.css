@@ -1675,3 +1675,21 @@ main[data-workspace="analytics"]{max-width:none;padding-inline:clamp(16px,2vw,28
 .catalogue-item-refresh[aria-busy=true]{opacity:1}
 @media(prefers-reduced-motion:no-preference){.catalogue-item-refresh[aria-busy=true] .action-icon{animation:catalogue-refresh-spin 1s linear infinite}}
 @keyframes catalogue-refresh-spin{to{transform:rotate(360deg)}}
+
+dialog.photo-batch{width:min(92vw,780px);max-height:90dvh;overflow:auto;padding:22px;border:0;border-radius:16px}
+.photo-batch :is(fieldset,section,details){padding:18px;border:1px solid #87939166;border-radius:12px;margin:18px 0;min-width:0;overflow-wrap:anywhere}
+.photo-batch .pb-line{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:14px 0}
+.photo-batch :is(button,select,input:not([type=checkbox])){min-height:44px;font-size:15px;max-width:100%;padding:10px 12px;border-radius:10px}
+.photo-batch input[type=checkbox]{width:20px;height:20px;vertical-align:middle}
+.photo-batch label{display:block;margin:10px 0}
+.photo-batch select{display:block;margin-top:10px;width:100%}
+.photo-batch img{width:min(22vw,130px);aspect-ratio:3/4;object-fit:contain;vertical-align:middle}
+.photo-batch button{margin:0}
+.photo-batch #pb-check{margin-top:20px;display:block}
+.photo-batch summary{cursor:pointer;font-weight:600}
+.photo-batch [hidden]{display:none!important}
+.photo-batch .pb-strip{display:flex;gap:10px;overflow-x:auto;padding:12px 0}
+.photo-batch .pb-strip a{display:grid;text-align:center;border:3px solid transparent;padding:4px;border-radius:10px;flex:none}
+.photo-batch .pb-strip img{width:82px}
+.photo-batch .pb-strip .pb-mark{border-color:#b55c24}
+.photo-batch .pb-line select{width:auto;min-width:146px;padding-right:36px}

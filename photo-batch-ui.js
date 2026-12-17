@@ -1,0 +1,183 @@
+import {mapPhotos,diskClient,galleryClient} from './photo-batch.js?v=0.2.510';
+
+const key='workshop-yandex-disk-photos';
+let session='';
+try{session=localStorage.getItem(key)||'';}catch{}
+export function forgetDisk(){session='';try{localStorage.removeItem(key);}catch{}}
+export function attachPhotos(panel,products,credentials){
+ const launch=panel.ownerDocument.createElement('button');
+ launch.type='button';
+ launch.textContent='Заменить фотографии';
+ launch.onclick=()=>openPhotos(products(),credentials(),panel.ownerDocument);
+ panel.prepend(launch);
+}
+function openPhotos(products,keys,document){
+ const dialog=document.createElement('dialog');
+ dialog.className='photo-batch';
+ dialog.setAttribute('aria-label','Замена фотографий');
+ dialog.innerHTML=`
+ <div class="pb-line"><h2>Замена фотографий</h2><button id="pb-close">Закрыть</button></div>
+ <fieldset>
+ <div class="pb-line"><label><input type="checkbox" id="pb-wb"> Wildberries</label>
+ <label><input type="checkbox" id="pb-oz"> Ozon</label></div>
+ <details id="pb-disk"><summary>Яндекс Диск для Ozon</summary>
+ <p>Откройте <a target="_blank" rel="noopener noreferrer" href="https://yandex.ru/dev/disk/poligon/">Полигон Яндекса</a>, получите OAuth-токен Диска и вставьте его сюда. Нужны чтение, запись и публикация файлов.</p>
+ <input id="pb-token" type="password" autocomplete="off" aria-label="Токен Яндекс Диска" placeholder="Токен Диска">
+ <label><input type="checkbox" id="pb-keep"> Сохранить в этом браузере без шифрования</label>
+ <div class="pb-line"><button id="pb-connect">Проверить и подключить</button><button id="pb-clear">Забыть токен</button></div>
+ <p role="status" id="pb-account"></p>
+ </details>
+ <label>Товары<select id="pb-product" class="ui-select"></select></label>
+ <p>Для группы выберите папку с подпапками по артикулам. Для одного товара выберите файлы. Номер в имени подсказывает позицию. Сверьте её с текущими фото каждой площадки. Видео не нумеруются и не отправляются.</p>
+ <input type="file" id="pb-dir" webkitdirectory multiple aria-label="Папка с артикулами">
+ <input type="file" id="pb-files" accept=".png,.jpg,.jpeg" multiple aria-label="Слайды">
+ <button id="pb-check">Сверить с площадками</button>
+ </fieldset>
+ <p role="status" id="pb-message"></p><div id="pb-preview"></div>
+ <div id="pb-approval" hidden><p id="pb-summary"></p>
+ <label><input type="checkbox" id="pb-agree"> Проверил артикулы, номера и фотографии</label>
+ <button id="pb-send" disabled>Подтвердить замену</button></div>
+ <button hidden id="pb-refresh">Проверить результат ещё раз</button>`;
+ document.body.append(dialog);
+ const $=id=>dialog.querySelector('#pb-'+id);
+ const options=$('product'),field=dialog.querySelector('fieldset'),urls=[];
+ const add=(name,value)=>options.add(new document.defaultView.Option(name,value));
+ const items=products.filter(p=>p.sku?.trim());
+ add('Все артикулы из выбранной папки','all');
+ for(const group of new Set(items.map(p=>p.productGroup).filter(Boolean)))add('Группа · '+group,'group:'+group);
+ items.forEach((p,i)=>add(p.sku+' · '+(p.name||''),String(i)));
+ let rows=[],client,busy=false;
+ const message=text=>$('message').textContent=text;
+ const account=()=>$('account').textContent=session?'Токен введён':'Диск не подключён';
+ account();
+ $('oz').onchange=()=>{$('disk').open=$('oz').checked&&!session;};
+ function reset(){
+  urls.splice(0).forEach(url=>URL.revokeObjectURL(url));
+  rows=[];message('');$('preview').replaceChildren();$('approval').hidden=$('refresh').hidden=true;
+  $('agree').checked=false;$('send').disabled=true;
+  $('dir').hidden=/^\d+$/.test(options.value);$('files').hidden=!$('dir').hidden;
+ }
+ field.oninput=field.onchange=reset;
+ options.onchange=()=>{$('files').value=$('dir').value='';reset();};
+ reset();
+ dialog.onclose=()=>{reset();dialog.remove();};
+ dialog.oncancel=e=>{if(busy)e.preventDefault();};
+ $('close').onclick=()=>dialog.close();
+ const run=fn=>async()=>{
+  if(busy)return;
+  busy=field.disabled=$('close').disabled=$('refresh').disabled=true;
+  try{await fn();}catch(e){message(e.message);}
+  finally{busy=field.disabled=$('close').disabled=$('refresh').disabled=false;}
+ };
+ $('clear').onclick=()=>{forgetDisk();$('token').value='';$('keep').checked=false;reset();account();};
+ $('connect').onclick=run(async()=>{
+  reset();
+  const token=$('token').value.trim().replace(/^OAuth\s+/i,'')||session;
+  const data=await diskClient(token).test();
+  forgetDisk();session=token;$('token').value='';
+  if($('keep').checked)localStorage.setItem(key,token);
+  $('account').textContent='Подключено · '+(data.user?.display_name||'Яндекс Диск');
+ });
+ function image(url,alt){
+  const img=document.createElement('img');img.alt=alt;img.referrerPolicy='no-referrer';img.src=url;
+  return img;
+ }
+ function show(row){
+  const block=document.createElement('section'),title=document.createElement('strong');
+  title.textContent=row.market.toUpperCase()+' · '+row.sku+' · ID '+row.before.id;
+  block.append(title);
+  const strip=document.createElement('div');
+  strip.className='pb-strip';
+  row.before.images.forEach((url,i)=>{
+   const tile=document.createElement('a');
+   tile.href=url;tile.target='_blank';tile.rel='noopener noreferrer';
+   tile.append(image(url,'Фото '+(i+1)),'№ '+(i+1));
+   strip.append(tile);
+  });
+  block.append(strip);
+  const controls=[];
+  const validate=()=>{
+   const occupied=new Set();
+   let valid=true;
+   for(const {change,old} of controls){
+    const src=row.before.images[change.number-1];
+    if(!src||occupied.has(change.number))valid=false;
+    occupied.add(change.number);
+    old.replaceChildren(src?image(src,'Было'):'Выберите фото');
+   }
+   Array.from(strip.children).forEach((el,i)=>el.classList.toggle('pb-mark',occupied.has(i+1)));
+   row.valid=valid;
+   row.status.textContent=valid?'Остальные фото сохранят свои позиции':'Выберите разные существующие позиции для всех замен';
+   $('agree').checked=false;$('send').disabled=true;
+  };
+  for(const change of row.changes){
+   const line=document.createElement('div'),url=URL.createObjectURL(change.file);
+   urls.push(url);line.className='pb-line';
+   const select=document.createElement('select'),old=document.createElement('span');
+   select.className='ui-select';select.setAttribute('aria-label','Заменить фото · '+row.sku+' · '+row.market+' · '+change.file.name);
+   select.add(new document.defaultView.Option('Выберите фото','0'));
+   row.before.images.forEach((_,i)=>select.add(new document.defaultView.Option('Фото № '+(i+1),String(i+1))));
+   if(!row.before.images[change.number-1])change.number=0;
+   select.value=String(change.number);
+   controls.push({change,old});
+   select.onchange=()=>{change.number=Number(select.value);validate();};
+   line.append(select,old,'→',image(url,'Будет'),change.file.name);
+   block.append(line);
+  }
+  row.status=document.createElement('p');block.append(row.status);$('preview').append(block);validate();
+ }
+ $('check').onclick=run(async()=>{
+  reset();
+  const markets=['wb','ozon'].filter(m=>$(m==='wb'?'wb':'oz').checked);
+  if(!markets.length)throw Error('Выберите площадку');
+  if($('oz').checked&&(!session||$('token').value))throw Error('Сначала подключите Яндекс Диск');
+  const scope=options.value,single=$('dir').hidden;
+  const selection=single?[items[Number(scope)]]:items.filter(p=>scope==='all'||scope==='group:'+p.productGroup);
+  const plans=mapPhotos($(single?'files':'dir').files,selection,single);
+  const disk=diskClient(session);
+  if($('oz').checked)await disk.test();
+  client=galleryClient(keys,disk);
+  for(const plan of plans)for(const market of markets){
+   const row={...plan,market,changes:plan.changes.map(c=>({...c}))};
+   message('Сверка · '+plan.sku+' · '+market);
+   row.before=await client.read(row);
+   rows.push(row);show(row);
+  }
+  message('Проверено карточек — '+rows.length+'. Проверьте каждую пару ниже.');
+  $('summary').textContent='Замен фото — '+rows.reduce((n,r)=>n+r.changes.length,0)+'. '+($('oz').checked?'Новые файлы Ozon станут доступны по публичным ссылкам в /Мастерская/Ozon на вашем Диске. ':'')+'Не закрывайте вкладку во время отправки.';
+  $('approval').hidden=false;
+ });
+ const messageText=row=>row.market.toUpperCase()+' · '+row.sku;
+ $('agree').onchange=()=>{$('send').disabled=!$('agree').checked||!rows.every(r=>r.valid);};
+ async function verify(){
+  for(const row of rows.filter(r=>r.started)){
+   try{
+    const after=await client.read(row);
+    const changed=new Set(row.changes.map(c=>c.number-1));
+    const same=after.color_image===row.before.color_image&&JSON.stringify(after.images360)===JSON.stringify(row.before.images360)&&after.id===row.before.id&&after.images.length===row.before.images.length&&after.images.every((url,i)=>changed.has(i)||row.before.images[i]===url);
+    row.status.replaceChildren(row.report+' · '+(!same?'Проверьте состав галереи':row.changes.every(c=>after.images[c.number-1]!==row.before.images[c.number-1])?'Ссылки обновились. Сверьте фото':'Обновление пока не подтверждено'));
+    for(const i of changed)if(after.images[i])row.status.append(' № '+(i+1),image(after.images[i],'Сейчас'));
+   }catch{row.status.textContent=row.report+' · Не удалось проверить результат';}
+  }
+ }
+ $('refresh').onclick=run(verify);
+ $('send').onclick=run(async()=>{
+  if(!$('agree').checked||$('approval').hidden||!rows.every(r=>r.valid))return;
+  $('preview').querySelectorAll('select').forEach(el=>el.disabled=true);
+  $('approval').hidden=true;
+  let count=0;
+  for(const row of rows){
+   row.started=true;message('Обработка '+(count+1)+' из '+rows.length+' · '+messageText(row));
+   try{
+    await client.replace(row,text=>row.status.textContent=text);
+    row.report='Запрос отправлен';count++;
+   }catch(e){row.report='Остановлено · '+e.message+' · возможна частичная замена';row.status.textContent=row.report;break;}
+   row.status.textContent=row.report;
+  }
+  message('Отправлено карточек — '+count+' из '+rows.length+'. Сверяем результат…');
+  await verify();
+  message('Отправлено карточек — '+count+' из '+rows.length+'. Площадки могут обновить фото позже. Перед повторной отправкой проверьте результат.');
+  $('refresh').hidden=false;
+ });
+ dialog.showModal();
+}
