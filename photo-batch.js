@@ -87,13 +87,10 @@ export function diskClient(token,send=fetch){
    check(url.protocol==='https:'&&/\.yandex\.(net|ru|com)$/.test(url.hostname),'Неизвестный адрес загрузки Диска');
    const result=await send(href,{method:'PUT',body:file,credentials:'omit',redirect:'error',signal:AbortSignal.timeout(60000)}).catch(()=>null);
    check(result?.ok,'Не удалось загрузить фото на Диск');
-   await api('PUT','/resources/publish',{path});
-   for(let i=0;i<5;i++){
-    if(i)await wait(1000);
-    const data=await api('GET','/resources',{path,fields:'public_url'});
-    if(/^https:\/\/(disk\.yandex\.ru|yadi\.sk)\/i\/[\w-]+$/.test(data.public_url))return data.public_url;
-   }
-   throw Error('Нет публичной ссылки на изображение. Проверьте файл на Диске.');
+   const download=await api('GET','/resources/download',{path});
+   const direct=new URL(download.href);
+   check(direct.protocol==='https:'&&!direct.username&&!direct.password&&!direct.port&&/^([a-z0-9-]+\.)*disk\.yandex\.(ru|net|com)$/.test(direct.hostname),'Неизвестный адрес скачивания Диска');
+   return download.href;
   }
  };
 }

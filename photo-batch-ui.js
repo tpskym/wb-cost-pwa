@@ -1,5 +1,5 @@
 import {actionIcon} from './listing-fields.js?v=0.2.392';
-import {mapPhotos,diskClient,galleryClient} from './photo-batch.js?v=0.2.510';
+import {mapPhotos,diskClient,galleryClient} from './photo-batch.js?v=0.2.516';
 
 const key='workshop-marketplace-keys-v1';
 const legacy='workshop-yandex-disk-photos';
@@ -233,7 +233,7 @@ function openPhotos(products,keys,document,onOpenSettings){
   if(errors.length)throw Error('Проверено '+rows.length+' из '+(plans.length*markets.length)+'. Отправка отключена. '+errors.join(' / '));
   if($('oz').checked&&!session)throw Error('Галереи загружены. Для отправки в Ozon подключите Яндекс Диск в разделе «API и доступы».');
   message('Проверено карточек — '+rows.length+'. Проверьте каждую пару ниже.');
-  $('summary').textContent='Замен фото — '+rows.reduce((n,r)=>n+r.changes.length,0)+'. '+($('oz').checked?'Новые файлы Ozon станут доступны по публичным ссылкам в /Мастерская/Ozon на вашем Диске. ':'')+'Не закрывайте вкладку во время отправки.';
+  $('summary').textContent='Замен фото — '+rows.reduce((n,r)=>n+r.changes.length,0)+'. '+($('oz').checked?'Файлы сохранятся в /Мастерская/Ozon на вашем Диске. Ozon получит временные ссылки для скачивания. ':'')+'Не закрывайте вкладку во время отправки.';
   $('approval').hidden=false;
  });
  const messageText=row=>row.market.toUpperCase()+' · '+row.sku;

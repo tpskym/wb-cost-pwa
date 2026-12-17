@@ -44,14 +44,16 @@ test('disk publishes a single file, never forwards token on binary upload',async
  const disk=diskClient('test',async(url,options)=>{
   requests.push([new URL(url),options]);
   if(url.includes('/resources/upload'))return Response.json({href:'https://uploader.disk.yandex.net/file'});
-  if(url.includes('public_url'))return Response.json({public_url:'https://disk.yandex.ru/i/key'});
+  if(url.includes('/resources/download'))return Response.json({href:'https://downloader.disk.yandex.ru/disk/file?sig=test'});
   return Response.json({});
  });
- assert.equal(await disk.publish('ABC',changes[0]),'https://disk.yandex.ru/i/key');
+ assert.equal(await disk.publish('ABC',changes[0]),'https://downloader.disk.yandex.ru/disk/file?sig=test');
  assert.equal(requests[4][1].headers,undefined);
  assert.equal(requests[4][1].body,file);
  assert.match(requests[5][0].searchParams.get('path'),/^\/Мастерская\/Ozon\/ABC\/002-.*\.png$/);
- assert.equal(requests[5][0].pathname,'/v1/disk/resources/publish');
+ assert.equal(requests[5][0].pathname,'/v1/disk/resources/download');
+ assert.equal(requests[5][1].method,'GET');
+ assert.equal(requests.length,6);
 });
 import {JSDOM} from 'jsdom';
 import {attachPhotos} from '../photo-batch-ui.js';
@@ -155,4 +157,9 @@ test('gallery preview reads Ozon without Disk, even when WB fails, and blocks wr
  assert.match($('preview').textContent,/OZON · ABC/);
  assert.match($('message').textContent,/1 из 2/);
  assert.equal($('approval').hidden,true);
+});
+
+test('Disk rejects download links outside Yandex Disk',async()=>{
+ const disk=diskClient('test',async url=>Response.json({href:url.includes('/resources/upload')?'https://uploader.disk.yandex.net/file':'https://disk.yandex.ru.example.org/fake'}));
+ await assert.rejects(disk.publish('ABC',changes[0]),/Неизвестный адрес скачивания/);
 });
