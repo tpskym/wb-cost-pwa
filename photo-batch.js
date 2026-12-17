@@ -1,4 +1,4 @@
-import {marketRequest,readAllWBCards,uploadWBPhoto} from './marketplace-api.js?v=0.2.520';
+import {marketRequest,readAllWBCards,uploadWBPhoto} from './marketplace-api.js?v=0.2.521';
 
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const check=(condition,message)=>{if(!condition)throw Error(message);};

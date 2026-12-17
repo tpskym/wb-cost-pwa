@@ -273,3 +273,31 @@ export async function pullProductBarcodes(product,products,credentials,{request=
  for(const market of ['wb','ozon']){if(market==='wb'?!credentials.wbToken:!credentials.ozonKey||!credentials.ozonClient)continue;try{if(market==='wb'){const cards=await readAllWBCards((operation,body)=>request('wb',operation,credentials,{...body,settings:{...body.settings,filter:{...body.settings.filter,textSearch:sku}}}));cards.forEach(item=>collect(market,item));}else{const result=await request('ozon','info',credentials,{offer_id:[sku],product_id:[],sku:[]});(result.items||result.result?.items||[]).forEach(item=>collect(market,item));}}catch(error){errors.push((market==='wb'?'WB':'Ozon')+': '+redact(error.message,credentials));}}
  if(!found.size)throw Error(errors.length?errors.join('\n'):'Штрихкод не найден в сохранённых карточках. Проверьте артикул и настройте API-доступы WB / Ozon.');return {codes:[...found.values()],errors};
 }
+
+// WB replaces the card, so build the update from a fresh read, never a local draft.
+export async function confirmWBNoDocuments(request,{vendorCode,nmID},onSend=()=>{},pause=ms=>new Promise(r=>setTimeout(r,ms))){
+ if(!vendorCode?.trim()||!Number.isSafeInteger(nmID)||nmID<=0)throw Error('Не указан артикул или ID WB');
+ async function read(){
+  const matches=(await readAllWBCards(request,vendorCode)).filter(c=>c.vendorCode===vendorCode);
+  if(matches.length!==1||matches[0].nmID!==nmID)throw Error('Не совпадает артикул или ID WB');
+  return matches[0];
+ }
+ const card=await read();
+ const docs=card.documents;
+ if(docs?.excludeDocuments===true)return card;
+ if(docs!=null&&(typeof docs!=='object'||Array.isArray(docs)||Object.keys(docs).some(k=>!['items','excludeDocuments'].includes(k))||
+   (docs.items!=null&&(!Array.isArray(docs.items)||docs.items.length))))throw Error('Проверьте прикреплённые документы WB');
+ if(!card.title||!card.dimensions||!Array.isArray(card.characteristics)||!card.sizes?.every(s=>s.skus?.length))throw Error('WB вернул неполные данные карточки');
+ const body=wbUpdateDraft(card);
+ if(body[0].characteristics.length!==card.characteristics.length)throw Error('Есть несовместимые характеристики WB');
+ if(card.gtin)body[0].gtin=card.gtin;
+ body[0].documents={excludeDocuments:true};
+ onSend();
+ await request('update',body);
+ for(const delay of [1800,3500,6000]){
+  await pause(delay);
+  const updated=await read();
+  if(updated.documents?.excludeDocuments===true)return updated;
+ }
+ return null;
+}

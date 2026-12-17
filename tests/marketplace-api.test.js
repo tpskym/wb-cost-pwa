@@ -18,3 +18,20 @@ test('Ozon access summary confirms complete roles and never confirms unknown or 
 test('Ozon category and type use characteristic details when summary contains empty IDs',()=>{const body=ozonUpdateDraft({offer_id:'stand',description_category_id:0,type_id:null},{offer_id:'stand',description_category_id:123,type_id:456,attributes:[]});assert.equal(body.items[0].type_id,456);assert.equal(body.items[0].description_category_id,123);});
 test('Ozon role summary includes Barcode and barcode generation failures name the role',async()=>{const {ozonAccessSummary}=await import('../marketplace-api.js');assert.match(ozonAccessSummary({roles:[{name:'Product'},{name:'Description Category'},{name:'Stocks'},{name:'Rating'}]}),/не подтверждены права Ozon: Barcode/);await assert.rejects(()=>marketRequest('ozon','barcodes',credentials,{product_ids:[42]},async()=>new Response(JSON.stringify({message:'Api-Key is missing a required role for a method'}),{status:403})),/Нужная роль Ozon: «Barcode»/);});
 test('FBO permission hint points to reports and checks the exact method instead of an invented Analytics role',async()=>{const {ozonPermissionHint,ozonAccessSummary}=await import('../marketplace-api.js');const hint=ozonPermissionHint('warehouseFbo',true);assert.match(hint,/«Report»/);assert.match(hint,/\/v1\/analytics\/stocks/);assert.doesNotMatch(hint,/Нужная роль Ozon: «Analytics»/);assert.doesNotMatch(ozonAccessSummary({roles:[{name:'Product'}]}),/Analytics/);});
+
+test('WB document exemption uses fresh listing, protects documents and verifies result',async()=>{
+ const {confirmWBNoDocuments}=await import('../marketplace-api.js');
+ const card={nmID:77,vendorCode:'SKU',title:'Fresh',dimensions:{length:2},characteristics:[{id:1,value:['A']}],sizes:[{chrtID:5,skus:['123']}],gtin:'123',kizMarked:false,photos:[{big:'url'}]};
+ const writes=[];
+ let live=card;
+ const request=async(op,body)=>{
+  if(op==='list')return {cards:[live]};
+  assert.equal(op,'update');writes.push(body);live={...card,documents:{excludeDocuments:true}};return {};
+ };
+ const run=()=>confirmWBNoDocuments(request,{...card,title:'Old'},()=>{},async()=>{});
+ live={...card,nmID:78};await assert.rejects(run(),/ID WB/);
+ live={...card,documents:{items:[{id:5}]}};await assert.rejects(run(),/документы/);
+ live=card;assert.equal((await run()).documents.excludeDocuments,true);await run();
+ const {photos,...expected}=card;
+ assert.deepEqual(writes,[[{...expected,documents:{excludeDocuments:true}}]]);
+});
