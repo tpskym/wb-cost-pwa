@@ -1,3 +1,4 @@
+import {autoAddField,autoAddStatus,blockOzonAutoActions} from './ozon-auto-actions.js?v=0.2.522';
 import {stockPresence,presenceMatches} from './availability-filters.js?v=0.2.392';
 import {skuCopyButton} from './sku-copy.js?v=0.2.392';
 import {mainPhoto,tableProductPhoto,bindTablePhotos} from './marketplace-metrics.js?v=0.2.392';
@@ -39,16 +40,17 @@ export function normalizePrice(market,item){
  if(market==='wb'){const base=wbPriceValue(item),sale=[...new Set((item.sizes||[]).map(s=>number(s.discountedPrice)))];return {sku:String(item.vendorCode||''),name:String(item.title||item.vendorCode||''),market,id:Number(item.nmID),currency:item.currencyIsoCode4217||'RUB',base,price:sale.length===1?sale[0]:(base===null||number(item.discount)===null?null:discountedPrice(base,number(item.discount))),discount:number(item.discount),minimum:null,raw:item};}
  const p=item.price||{};return {sku:String(item.offer_id||''),name:String(item.name||item.offer_id||''),market,id:String(item.product_id||''),currency:p.currency_code||'RUB',base:number(p.old_price),price:number(p.price),discount:null,minimum:number(p.min_price),raw:p};
 }
-export async function loadMarketplacePrices(market,request,{wait=ms=>new Promise(r=>setTimeout(r,ms))}={}){
+export async function loadMarketplacePrices(market,request,{wait=ms=>new Promise(r=>setTimeout(r,ms)),offers,pricesOnly=false}={}){
  const rows=[],ids=new Set(),cursors=new Set();let cursor='';
  for(let page=0;page<1000;page++){
   if(page)await wait(650);
-  const response=await request(market==='wb'?'pricesAll':'prices',market==='wb'?{offset:page*1000}:{filter:{visibility:'ALL'},limit:1000,cursor}),data=market==='wb'?response.data:response.result||response,batch=market==='wb'?data?.listGoods:data?.items;
+  const response=await request(market==='wb'?'pricesAll':'prices',market==='wb'?{offset:page*1000}:{filter:{visibility:'ALL',...(offers?{offer_id:offers}:{})},limit:1000,cursor}),data=market==='wb'?response.data:response.result||response,batch=market==='wb'?data?.listGoods:data?.items;
   if(!Array.isArray(batch))throw Error('Площадка не вернула список цен');
   for(const item of batch){const row=normalizePrice(market,item),id=market==='wb'?String(row.id):row.sku;if(!row.sku||!id||ids.has(id))throw Error('Не удалось сопоставить цены: повтор или отсутствие артикула');ids.add(id);rows.push(row);if(rows.length>100000)throw Error('Слишком много товаров для локальной таблицы цен');}
   if(market==='wb'){if(batch.length<1000)break;}else{const next=data.cursor;if(!next||!batch.length)break;if(cursors.has(next))throw Error('Ozon повторил страницу цен');cursors.add(next);cursor=next;}
   if(page===999)throw Error('Слишком много страниц цен');
  }
+ if(pricesOnly)return {rows};
  // Names are optional: prices remain usable if access to card content is restricted.
  let warning='';try{if(market==='wb'){const cards=await readAllWBCards(request),byId=new Map(cards.map(c=>[Number(c.nmID),c]));for(const row of rows){const card=byId.get(row.id);row.name=card?.title||row.name;row.imageUrl=mainPhoto(card?.photos);}}else{for(let i=0;i<rows.length;i+=100){if(i)await wait(650);const response=await request('info',{offer_id:rows.slice(i,i+100).map(r=>r.sku),product_id:[],sku:[]});for(const item of response.items||response.result?.items||[]){const row=rows.find(r=>r.sku===item.offer_id);if(row){row.name=item.name||row.name;row.imageUrl=mainPhoto(item.primary_image)||mainPhoto(item.images);}}}}}catch{warning='Названия и фото не обновлены; цены загружены по артикулам.';}
  return {market,updatedAt:new Date().toISOString(),rows,warning};
@@ -287,6 +289,12 @@ export function mountMarketplacePrices({root,database,save,getCredentials,getCos
    <small class="prices-filter-hint">Цены и остатки проверяются на одной площадке. Остатки — из сохранённых данных.</small>
    <label>Поиск<input type="search" id="prices-query" placeholder="Артикул или название"></label>
    <button type="button" id="prices-filter-reset" class="prices-filter-reset">Сбросить фильтры</button><button id="prices-refresh">Обновить цены</button><button id="prices-keys">API и доступы</button>
+   <section id="ozon-auto-actions" class="ozon-auto-actions">
+    <strong>Автоакции Ozon</strong>
+    <small>Для всего каталога, независимо от фильтров.</small>
+    <button type="button" id="ozon-block-all">Заблокировать для всех товаров</button>
+    <div class="ozon-block-result" role="status"></div>
+   </section>
    <div id="prices-freshness"></div><p id="prices-status" role="status"></p>
    <small>Для публикации нажмите «Отправить цену» у нужной площадки.</small>
    <small>WB: доступ «Цены и скидки» с записью. Ozon: Product с записью.</small>
@@ -307,6 +315,16 @@ export function mountMarketplacePrices({root,database,save,getCredentials,getCos
  const quoteMarkup=({row,market,prices,missing},values)=>costPriceMarkup(prices,market,{
   disabled:busy,editable:row?.currency==='RUB',missing:row&&row.currency!=='RUB'?'Подстановка доступна для цен в рублях.':missing,values
  });
+ const statusLabel=value=>value===false?'Заблокированы':value===true?'Разрешены':'Статус неизвестен';
+ const actionLabel=value=>value===false?'Проверить блокировку':'Заблокировать автоакции';
+ function autoActionMarkup(row){
+  const status=autoAddStatus(row);
+  return `<div class="ozon-auto-actions">
+   <strong>Автоакции Ozon <span data-allowed="${status}">${statusLabel(status)}</span></strong>
+   <div class="price-cell-buttons"><button type="button" data-ozon-block ${busy?'disabled':''}>${actionLabel(status)}</button></div>
+   <div class="ozon-block-result" role="status"></div>
+  </div>`;
+ }
  function priceCellMarkup(entry){
   const {row}=entry;
   const draft=edits.get(key(row)),values=draft||row;
@@ -324,6 +342,7 @@ export function mountMarketplacePrices({root,database,save,getCredentials,getCos
      <button type="button" data-price-check ${busy?'disabled':''}>Проверить / получить</button>
     </div>
    </div>
+   ${wb?'':autoActionMarkup(row)}
   </div>`;
  }
  let rendered=[];const photoUrls=new Map();
@@ -335,6 +354,7 @@ export function mountMarketplacePrices({root,database,save,getCredentials,getCos
  function draw(){
   if(!root.isConnected)return;
   const market=$('#prices-market').value,markets=market==='all'?['wb','ozon']:[market];
+  $('#ozon-auto-actions').hidden=market==='wb';
   const rows=new Map(allRows().map(row=>[key(row),row]));
   const skus=filterPriceArticles(database,{market,query:$('#prices-query').value,groups:selectedGroups,price:$('#prices-price-presence').value,stock:$('#prices-stock-presence').value});
   const pages=Math.max(1,Math.ceil(skus.length/30));
@@ -419,10 +439,69 @@ export function mountMarketplacePrices({root,database,save,getCredentials,getCos
   const status=cell.querySelector('[data-price-preset-status]');
   if(status)status.textContent='';
  };
+ async function blockAutoActions(button,target){
+  if(busy||button.disabled)return;
+  const container=button.closest('.ozon-auto-actions');
+  const status=container.querySelector('.ozon-block-result');
+  const controls=root.querySelectorAll('button:enabled,input:enabled,select:enabled');
+  const credentials=getCredentials();
+  const alive=()=>!disposed&&container.isConnected;
+  const call=(operation,body)=>{
+   if(!alive()||getCredentials().ozonClient!==credentials.ozonClient||getCredentials().ozonKey!==credentials.ozonKey)
+    throw Error('Профиль Ozon изменился. Обновите цены.');
+   return overrideRequest?overrideRequest('ozon',operation,body):marketRequest('ozon',operation,credentials,body);
+  };
+  const observations=new Map();
+  const progress=text=>{if(alive())status.textContent=text;};
+  busy=true;
+  controls.forEach(control=>control.disabled=true);
+  progress(target?'Проверяю карточку Ozon…':'Проверяю весь каталог Ozon…');
+  try{
+   const result=await blockOzonAutoActions({
+    target,request:call,alive,progress,wait:ms=>new Promise(resolve=>setTimeout(resolve,ms)),
+    read:async offers=>(await loadMarketplacePrices('ozon',call,{offers,pricesOnly:true})).rows,
+    confirm:overrideConfirm||(message=>confirmAction(message,{
+     document:doc,title:target?'Заблокировать автоакции Ozon?':'Заблокировать автоакции для всего каталога Ozon?',
+     accept:target?'Заблокировать':'Заблокировать для всех'
+    })),
+    observed:(row,value=autoAddStatus(row))=>observations.set(row.sku,{id:row.id,value})
+   });
+   if(!alive())return;
+   progress(redact(result||'',credentials));
+   let changed=false;
+   for(const row of database.priceSnapshots.find(s=>s.market==='ozon')?.rows||[]){
+    const observation=observations.get(row.sku);
+    if(!observation||row.id&&row.id!==observation.id||autoAddStatus(row)===observation.value)continue;
+    row.raw={...row.raw,[autoAddField]:observation.value};
+    changed=true;
+   }
+   if(changed){
+    for(const [index,{row}] of rendered.entries()){
+     if(row.market!=='ozon'||!observations.has(row.sku))continue;
+     const block=root.querySelector(`[data-price-index="${index}"] .ozon-auto-actions`);
+     const allowed=autoAddStatus(row);
+     const label=block.querySelector('[data-allowed]');
+     label.dataset.allowed=String(allowed);
+     label.textContent=statusLabel(allowed);
+     block.querySelector('button').textContent=actionLabel(allowed);
+     if(block!==container)block.querySelector('.ozon-block-result').textContent='';
+    }
+    try{if(await save()===false)throw Error();}catch{status.textContent+=' Не удалось сохранить статус на устройстве. Обновите цены.';}
+   }
+  }catch(error){progress(redact(error.message,credentials));}
+  finally{
+   busy=false;
+   controls.forEach(control=>control.disabled=false);
+   if(alive())button.focus({preventScroll:true});
+  }
+ }
+ $('#ozon-block-all').onclick=event=>blockAutoActions(event.currentTarget);
  $('#prices-rows').onclick=async event=>{
   const cell=event.target.closest('[data-price-index]');
   if(!cell||busy)return;
   const entry=rendered[Number(cell.dataset.priceIndex)],{row}=entry;
+  const block=event.target.closest('[data-ozon-block]');
+  if(block&&row.market==='ozon')return blockAutoActions(block,row);
   const preset=event.target.closest('[data-price-preset]');
   if(preset){
    if(!preset.disabled)applyPreset(cell,row,Number(preset.dataset.pricePreset),preset.dataset.pricePresetField||'price');
