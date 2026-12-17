@@ -174,3 +174,15 @@ test('Ozon v2 stops before replacing a 360 gallery and reports failed import',as
  }});
  await assert.rejects(client.replace({market:'ozon',sku:'ABC',changes,before}),/bad_image/);
 });
+test('initial WB upload checks positions and empty gallery again before upload',async()=>{
+ const cards=[{vendorCode:'ABC',nmID:6,photos:[]}],sent=[];
+ const client=galleryClient({},null,{pause,request:async()=>({cards}),upload:async(...args)=>sent.push(args.slice(1))});
+ const row={initial:true,market:'wb',sku:'ABC',changes:[{number:1,file},...changes],before:snapshot('wb','ABC',cards)};
+ await assert.rejects(client.replace({...row,changes}),/001/);
+ await assert.rejects(client.replace({...row,market:'ozon'}),/001/);
+ await assert.rejects(client.replace({...row,initial:false}),/Позиция/);
+ await client.replace(row);
+ cards[0].photos=[{big:'https://existing'}];
+ await assert.rejects(client.replace(row),/изменилась/);
+ assert.deepEqual(sent,[[6,1,file],[6,2,file]]);
+});

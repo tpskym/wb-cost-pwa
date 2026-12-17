@@ -1,4 +1,4 @@
-import {marketRequest,readAllWBCards,uploadWBPhoto} from './marketplace-api.js?v=0.2.518';
+import {marketRequest,readAllWBCards,uploadWBPhoto} from './marketplace-api.js?v=0.2.519';
 
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const check=(condition,message)=>{if(!condition)throw Error(message);};
@@ -41,6 +41,7 @@ export function snapshot(market,sku,cards){
  check(matches.length===1,'Нет единственной карточки с точным артикулом '+sku);
  const [card]=matches,id=Number(market==='wb'?card.nmID:card.id);
  check(Number.isSafeInteger(id)&&id>0,'Неизвестен ID товара');
+ if(market==='wb')check(Array.isArray(card.photos)||card.photos===null,'WB не передал данные о фото');
  if(market==='wb')return {id,images:links((card.photos||[]).map(p=>p.big||p.c516x688||p.c246x328))};
  const first=links(card.primary_image),images=links(card.images),color=links(card.color_image);
  check(first.length<=1&&color.length<=1&&Array.isArray(card.images),'Неполные данные фото Ozon');
@@ -109,7 +110,9 @@ export function galleryClient(keys,disk,{request=marketRequest,upload=uploadWBPh
   const unchanged=async()=>{
    check(JSON.stringify(await read(row))===JSON.stringify(before),'Галерея изменилась. Проверьте заново.');
   };
-  check(new Set(changes.map(c=>c.number)).size===changes.length&&changes.every(x=>before.images[x.number-1]),'Позиция вне галереи');
+  if(row.initial){
+   check(market==='wb'&&!before.images.length&&changes.length>0&&changes.length<=30&&changes.every((x,i)=>x.number===i+1),'Для пустой галереи WB нужны номера от 001 подряд, до 30 фото');
+  }else check(new Set(changes.map(c=>c.number)).size===changes.length&&changes.every(x=>before.images[x.number-1]),'Позиция вне галереи');
   await unchanged();
   if(market==='wb'){
    for(const {number,file} of changes){
