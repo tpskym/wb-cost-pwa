@@ -1,4 +1,4 @@
-import {marketRequest,readAllWBCards,uploadWBPhoto} from './marketplace-api.js?v=0.2.519';
+import {marketRequest,readAllWBCards,uploadWBPhoto} from './marketplace-api.js?v=0.2.520';
 
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const check=(condition,message)=>{if(!condition)throw Error(message);};
@@ -101,7 +101,20 @@ export function galleryClient(keys,disk,{request=marketRequest,upload=uploadWBPh
  async function read({market,sku}){
   const call=(op,body)=>request(market,op,keys,body);
   await pause(650);
-  if(market==='wb')return snapshot(market,sku,await readAllWBCards(call,sku));
+  if(market==='wb'){
+   const cards=await readAllWBCards(call,sku);
+   const target=cards.filter(c=>c.vendorCode===sku);
+   if(target.length===1&&target[0].photos==null){
+    const empty=await readAllWBCards((op,body)=>{
+     body.settings.filter.withPhoto=2;
+     return call(op,body);
+    },sku);
+    const matches=empty.filter(c=>c.vendorCode===sku);
+    check(matches.length===1&&matches[0].nmID===target[0].nmID&&(matches[0].photos==null||Array.isArray(matches[0].photos)&&!matches[0].photos.length),'WB не подтвердил пустую галерею');
+    return snapshot(market,sku,[{...target[0],photos:[]}]);
+   }
+   return snapshot(market,sku,cards);
+  }
   const data=await call('info',{offer_id:[sku],product_id:[],sku:[]});
   return snapshot(market,sku,data.items||data.result?.items||[]);
  }

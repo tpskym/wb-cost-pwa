@@ -186,3 +186,13 @@ test('initial WB upload checks positions and empty gallery again before upload',
  await assert.rejects(client.replace(row),/изменилась/);
  assert.deepEqual(sent,[[6,1,file],[6,2,file]]);
 });
+test('WB omitted photos require exact confirmation with withPhoto 2',async()=>{
+ const item={nmID:6,vendorCode:'ABC'},row={market:'wb',sku:'ABC'};
+ let empty=[item];
+ const client=galleryClient({},null,{pause,request:async(m,op,k,b)=>({cards:b.settings.filter.withPhoto===2?empty:[item]})});
+ assert.deepEqual(await client.read(row),{id:6,images:[]});
+ empty=[];
+ await assert.rejects(client.read(row),/не подтвердил/);
+ empty=[{...item,nmID:9}];
+ await assert.rejects(client.read(row),/не подтвердил/);
+});

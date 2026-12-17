@@ -1,5 +1,5 @@
 import {actionIcon} from './listing-fields.js?v=0.2.392';
-import {mapPhotos,diskClient,galleryClient} from './photo-batch.js?v=0.2.519';
+import {mapPhotos,diskClient,galleryClient} from './photo-batch.js?v=0.2.520';
 
 const key='workshop-marketplace-keys-v1';
 const legacy='workshop-yandex-disk-photos';
@@ -101,6 +101,7 @@ function openPhotos(products,keys,document,onOpenSettings){
  </fieldset>
  <p role="status" id="pb-message"></p><div id="pb-preview"></div>
  <div id="pb-approval" hidden><p id="pb-summary"></p>
+ <p id="pb-docs" hidden>Если для товара не нужны разрешительные документы, отметьте в карточке WB «Документы, подтверждающие безопасность, не требуются».</p>
  <label><input type="checkbox" id="pb-agree"> Проверил артикулы, номера и фотографии</label>
  <button id="pb-send" disabled>Подтвердить замену</button></div>
  <button hidden id="pb-refresh">Проверить результат ещё раз</button>`;
@@ -249,6 +250,7 @@ function openPhotos(products,keys,document,onOpenSettings){
   message('Проверено карточек — '+rows.length+'. Проверьте каждую пару ниже.');
   $('send').textContent=rows.some(r=>r.initial)?'Подтвердить отправку':'Подтвердить замену';
   $('summary').textContent='Фотографий к отправке — '+rows.reduce((n,r)=>n+r.changes.length,0)+'. '+($('oz').checked?'Файлы сохранятся в /Мастерская/Ozon на вашем Диске. Ozon получит временные ссылки для скачивания. ':'')+'Не закрывайте вкладку во время отправки.';
+  $('docs').hidden=!rows.some(r=>r.initial);
   $('approval').hidden=false;
  });
  const messageText=row=>row.market.toUpperCase()+' · '+row.sku;
