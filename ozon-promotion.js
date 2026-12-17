@@ -196,38 +196,61 @@ export function parseOzonRecentPerformanceRows(report,options){
  return collectPerformanceRows(report,options,(row,key)=>row?.[key==='cart'?'toCart':key]);
 }
 
-function collectPerformanceRows(report,{ids,campaignId,from,to,targetsBySku},read){
- const wanted=new Set(ids),groups=new Map(),matches=new Map(),defaultTarget=[{id:'',from}];
+// A campaign export has no local SKU filter. Keep each SKU until the optional
+// Seller API lookup is available so that changing a campaign's product is safe.
+function collectPerformanceRows(report,{ids,campaignId,from,to},read){
+ const wanted=ids===null?null:new Set(ids),groups=new Map();
  let productRows=0,matchedRows=0;
  for(const row of report){
   const sku=skuId(read(row,'sku'));
   if(!sku)continue;
   productRows++;
-  if(!wanted.has(sku))continue;
+  if(wanted&&!wanted.has(sku))continue;
   matchedRows++;
   const date=read(row,'date');
   const day=date==null&&from===to?from:dayFromCell(date);
   if(!day||day<from||day>to)throw Error('Даты в отчёте Ozon не совпали с запрошенным периодом.');
-  const targets=targetsBySku?.get(sku)??defaultTarget;
   const metrics=Object.fromEntries(fieldKeys.map(key=>{
    const value=numberValue(read(row,key));
    return [key,countFields.has(key)&&!Number.isSafeInteger(value)?null:value];
   }));
-  const hasMetrics=Object.values(metrics).some(value=>value!==null);
-  for(const target of targets){
-   if(day<target.from)continue;
-   matches.set(target.id,(matches.get(target.id)??0)+1);
-   if(!hasMetrics)continue;
-   if(!groups.has(target.id))groups.set(target.id,new Map());
-   const days=groups.get(target.id);
-   if(!days.has(day))days.set(day,[]);
-   days.get(day).push(metrics);
-  }
+  if(!Object.values(metrics).some(value=>value!==null))continue;
+  const key=wanted?day:day+'/'+sku;
+  if(!groups.has(key))groups.set(key,{day,sku,entries:[]});
+  groups.get(key).entries.push(metrics);
  }
- const rows=[...groups].flatMap(([productId,days])=>[...days].map(([day,entries])=>({
-  ...(targetsBySku?{productId}:{}),campaignId,day,...sumMetrics(entries)
- })));
- return {productRows,matchedRows,rows,...(targetsBySku?{matches}:{})};
+ const rows=[...groups.values()].map(({day,sku,entries})=>({
+  ...(!wanted?{sku}:{}),campaignId,day,...sumMetrics(entries)
+ }));
+ return {productRows,matchedRows,rows};
+}
+
+export function groupCampaignProducts(report,targets){
+ const bySku=new Map(),groups=new Map();
+ for(const target of targets)for(const sku of target.skus){
+  // Duplicate articles in the local catalogue must not multiply ad spend.
+  if(!bySku.has(sku))bySku.set(sku,target);
+ }
+ for(const row of report.rows){
+  const {sku,day,campaignId}=row;
+  const {id,skus}=bySku.get(sku)??{id:'ozon-sku:'+sku,skus:[sku]};
+  if(!groups.has(id))groups.set(id,{skus,days:new Map(),campaignIds:new Set(),count:0});
+  const group=groups.get(id),key=campaignId+'/'+day;
+  group.campaignIds.add(campaignId);
+  group.count++;
+  if(!group.days.has(key))group.days.set(key,[]);
+  group.days.get(key).push(row);
+ }
+ const reports=new Map();
+ for(const [id,group] of groups){
+  const rows=[...group.days.values()].map(entries=>({
+   campaignId:entries[0].campaignId,day:entries[0].day,skus:entries.map(row=>row.sku),...sumMetrics(entries,true)
+  }));
+  reports.set(id,{from:report.from,to:report.to,client:report.client,archived:report.archived,rows,
+   campaigns:report.campaigns.filter(c=>group.campaignIds.has(c.id)),
+   lookup:{...report.lookup,skus:group.skus,matchedRows:group.count}});
+ }
+ return reports;
 }
 
 export function promotionDays(rows,from,to,campaign=''){
@@ -255,7 +278,7 @@ export function promotionSummaryDays(rows){
   const groups=[...campaigns.values()];
   return [day,{
    totals:sumMetrics(groups.flat(),true),
-   campaigns:new Map([...campaigns].map(([id,entries])=>[id,sumMetrics(entries)]))
+   campaigns:new Map([...campaigns].map(([id,entries])=>[id,sumMetrics(entries,true)]))
   }];
  }));
 }

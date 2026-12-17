@@ -1,5 +1,5 @@
 import {dateRange,validDay} from './ozon-analytics.js?v=0.2.392';
-import {parseOzonPerformanceRows,parseOzonRecentPerformanceRows,shiftDay} from './ozon-promotion.js?v=0.2.439';
+import {parseOzonPerformanceRows,parseOzonRecentPerformanceRows,shiftDay} from './ozon-promotion.js?v=0.2.508';
 
 const extensionId='fboekfplfoifkgjkninefbfiffngmfdl';
 const storageKey='workshop-ozon-performance-v1';
@@ -240,7 +240,7 @@ async function readRecent(call,job,ids){
  };
 }
 
-export async function loadOzonPerformance(ids,period,credentials,request,{signal,onProgress=()=>{},onCampaigns,wait=pause,today,targetsBySku,allowArchiveFallback=true}={}){
+export async function loadOzonPerformance(ids,period,credentials,request,{signal,onProgress=()=>{},onCampaigns,wait=pause,today,allowArchiveFallback=true}={}){
  const {from,to}=period;
  const days=dateRange(from,to);
  if(validDay(today)&&to>today)throw Error('Дата окончания не может быть позже сегодняшней.');
@@ -255,8 +255,7 @@ export async function loadOzonPerformance(ids,period,credentials,request,{signal
  const all=await listCampaigns(call);
  const clickCampaigns=all.filter(isClickCampaign);
  const summary=({id,title})=>({id,title:typeof title==='string'?title:''});
- const allCampaigns=targetsBySku?clickCampaigns.filter(c=>c.state!=='CAMPAIGN_STATE_ARCHIVED')
-  .map(c=>({...summary(c),state:c.state})):[];
+ const allCampaigns=clickCampaigns.map(c=>({...summary(c),state:c.state}));
  signal?.throwIfAborted();
  onCampaigns?.(allCampaigns);
  const candidates=clickCampaigns.filter(c=>{
@@ -264,27 +263,28 @@ export async function loadOzonPerformance(ids,period,credentials,request,{signal
   return (!validDay(created)||created<=to)&&
    (c.state!=='CAMPAIGN_STATE_FINISHED'||!validDay(c.toDate)||c.toDate>=from);
  });
- const available=candidates.filter(c=>c.state!=='CAMPAIGN_STATE_ARCHIVED');
+ const active=candidates.filter(c=>c.state!=='CAMPAIGN_STATE_ARCHIVED');
+ // Request archived campaigns separately so a rejected archive cannot block the rest.
+ const archived=ids===null?candidates.filter(c=>c.state==='CAMPAIGN_STATE_ARCHIVED'):[];
+ const available=[...active,...archived];
  const recentFrom=validDay(today)?shiftDay(today,-1):null;
  const recentDays=recentFrom?days.filter(day=>day>=recentFrom&&day<=today):[];
  const historicalDays=recentFrom?days.filter(day=>day<recentFrom):days;
  const jobs=[];
- if(recentDays.length){
-  for(let j=0;j<available.length;j+=10){
-   jobs.push({from:recentDays[0],to:recentDays.at(-1),recent:true,campaigns:available.slice(j,j+10).map(c=>c.id)});
+ for(const batch of [active,archived]){
+  for(let j=0;j<batch.length;j+=10){
+   const campaigns=batch.slice(j,j+10).map(c=>c.id);
+   if(recentDays.length)jobs.push({from:recentDays[0],to:recentDays.at(-1),recent:true,campaigns});
+   for(let i=0;i<historicalDays.length;i+=62){
+    jobs.push({from:historicalDays[i],to:historicalDays[Math.min(i+61,historicalDays.length-1)],campaigns});
+   }
   }
  }
- for(let i=0;i<historicalDays.length;i+=62){
-  for(let j=0;j<available.length;j+=10){
-   jobs.push({from:historicalDays[i],to:historicalDays[Math.min(i+61,historicalDays.length-1)],campaigns:available.slice(j,j+10).map(c=>c.id)});
-  }
- }
- const rows=[],unavailable=new Set(),matches=new Map();
+ const rows=[],unavailable=new Set();
  const lookup={skus:ids,listed:all.length,clickCampaigns:clickCampaigns.length,requested:available.length,productRows:0,matchedRows:0};
  let completed=0,firstError;
- for(const [index,part] of jobs.entries()){
-  const job={...part,targetsBySku};
-  onProgress(index+1,jobs.length,part);
+ for(const [index,job] of jobs.entries()){
+  onProgress(index+1,jobs.length,job);
   let result;
   try{
    if(job.recent){
@@ -317,7 +317,6 @@ export async function loadOzonPerformance(ids,period,credentials,request,{signal
   for(const report of result.reports){
    lookup.productRows+=report.productRows;
    lookup.matchedRows+=report.matchedRows;
-   if(report.matches)for(const [id,count] of report.matches)matches.set(id,(matches.get(id)??0)+count);
    rows.push(...report.rows);
   }
  }
@@ -326,28 +325,7 @@ export async function loadOzonPerformance(ids,period,credentials,request,{signal
  const used=new Set(rows.map(row=>row.campaignId));
  return {
   from,to,client:credentials.id,rows,lookup,
-  ...(targetsBySku?{matches,allCampaigns}:{}),
   campaigns:available.filter(c=>used.has(c.id)).map(summary),
   archived:candidates.length-available.length
  };
-}
-
-export async function loadOzonPerformanceByProduct(targets,to,credentials,request,options){
- const targetsBySku=new Map();
- for(const target of targets)for(const sku of target.skus){
-  if(!targetsBySku.has(sku))targetsBySku.set(sku,[]);
-  targetsBySku.get(sku).push(target);
- }
- const ids=[...targetsBySku.keys()];
- const from=targets.reduce((earliest,target)=>target.from<earliest?target.from:earliest,to);
- const report=await loadOzonPerformance(ids,{from,to},credentials,request,{...options,targetsBySku});
- const grouped=new Map(targets.map(({id})=>[id,[]]));
- for(const {productId,...row} of report.rows)grouped.get(productId).push(row);
- const reports=new Map(targets.map(({id,skus,from})=>{
-  const rows=grouped.get(id),campaignIds=new Set(rows.map(row=>row.campaignId));
-  return [id,{from,to,client:report.client,rows,archived:report.archived,
-   campaigns:report.campaigns.filter(campaign=>campaignIds.has(campaign.id)),
-   lookup:{...report.lookup,skus,matchedRows:report.matches.get(id)??0}}];
- }));
- return {reports,campaigns:report.allCampaigns};
 }

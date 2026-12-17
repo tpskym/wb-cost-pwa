@@ -342,18 +342,21 @@ test('promotion UI loads and refreshes campaigns from Performance API and preser
   [['2026-11-20',10,36]]);
  assert.doesNotMatch(JSON.stringify(database),/fake-secret/);
  assert.equal(root.querySelector('.promotion-daily-table tbody tr:nth-child(2) td:nth-child(3)').textContent,'10');
- const saved=database.ozonPromotion;
- values=[row('20.11.2026',555,10,36)];
+ // The same campaign and date now refer to another SKU. Replace the old
+ // allocation once while retaining the first product’s note.
+ values=[row('20.11.2026',555,13,39)];
  await root.querySelector('[data-load-performance]').onclick();
- assert.match(root.querySelector('[data-daily-results]').textContent,/SKU 444 · Запрошено кампаний 1/);
- assert.match(root.querySelector('[data-promotion-status]').textContent,/В отчётах кампаний есть данные по другим SKU.*статистика сохранена/);
- assert.equal(database.ozonPromotion,saved);
- assert.equal(root.querySelector('.promotion-daily-table tbody tr:nth-child(2) td:nth-child(3)').textContent,'10');
+ assert.match(root.querySelector('[data-daily-results]').textContent,/SKU Ozon 555/);
+ assert.equal(root.querySelector('[data-promotion-status]').textContent,'Статистика Ozon обновлена.');
+ const saved=database.ozonPromotion;
+ assert.equal(saved.products.find(item=>item.id===p.id).performance.rows.length,0);
+ assert.equal(saved.products.find(item=>item.id==='ozon-sku:555').performance.rows[0].clicks,13);
+ assert.equal(root.querySelector('.promotion-summary-table tbody tr:nth-child(2) td:last-child').textContent,'13');
  failReport=true;
  await root.querySelector('[data-load-performance]').onclick();
  assert.match(root.querySelector('[data-promotion-status]').textContent,/Ozon не смог сформировать отчёт/);
  assert.equal(database.ozonPromotion,saved);
- assert.equal(root.querySelector('.promotion-daily-table tbody tr:nth-child(2) td:nth-child(3)').textContent,'10');
+ assert.equal(root.querySelector('.promotion-summary-table tbody tr:nth-child(2) td:last-child').textContent,'13');
  dispose();
  dispose=mount();
  assert.equal(root.querySelector('[data-promotion-view="products"]').getAttribute('aria-selected'),'true');
@@ -664,7 +667,7 @@ test('daily refresh controls request only the chosen date and keep saved data on
  empty=true;
  await last.onclick();
  assert.equal(database.ozonPromotion.products[0],saved);
- assert.equal(results.querySelector('.promotion-breakdown-table'),null);
+ assert.match(results.querySelector('.promotion-breakdown-table').textContent,/Подставки/);
  assert.ok(results.querySelector('.promotion-summary-table'));
  assert.match(root.querySelector('[data-promotion-status]').textContent,/29\.11\.2026.*статистика сохранена/);
  dispose();window.close();
@@ -821,7 +824,8 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
  assert.deepEqual(stored('three').performance.rows.map(row=>row.clicks),[20,7]);
  requests.length=0;
  await root.querySelector('[data-load-performance]').onclick();
- assert.equal(root.querySelector('[data-promotion-status]').textContent,'Статистика Ozon обновлена. Некоторые карточки Ozon не найдены.');
+ assert.equal(root.querySelector('[data-promotion-status]').textContent,'Статистика Ozon обновлена.');
+ assert.match(root.querySelector('[data-catalogue-check]').textContent,/other · В сохранённой статистике нет связанных кампаний/);
  assert.deepEqual(requests,[['recent','2026-11-29',to],['submit',from,from]]);
  assert.deepEqual(sections(),['two','three']);
  assert.deepEqual(sectionLabels('strong'),['Двойка · two-white','Тройка · three-white']);
@@ -845,10 +849,10 @@ test('daily Ozon statistics total the displayed dates in all three tables',async
  assert.equal(summaryTotal('Клики'),'54');
  assert.equal(summaryTotal('CTR'),'5,46 %');
  assert.equal(summaryTotal('Общий ДРР'),'—');
- assert.equal(breakdown('Клики').querySelector('th[scope="rowgroup"]').rowSpan,3);
- assert.deepEqual(campaignTotals('Клики'),[['Только тройка','7'],['Новая кампания','—'],['Без названия','0']]);
- assert.deepEqual(campaignTotals('CTR'),[['Только тройка','3,5 %'],['Новая кампания','—'],['Без названия','0 %']]);
- assert.deepEqual([...breakdown('Клики').rows[0].querySelectorAll('td')].map(cell=>cell.textContent),['0','—','7','7']);
+ assert.equal(breakdown('Клики').querySelector('th[scope="rowgroup"]').rowSpan,4);
+ assert.deepEqual(campaignTotals('Клики'),[['Общая','47'],['Только тройка','7'],['Новая кампания','—'],['Без названия','0']]);
+ assert.deepEqual(campaignTotals('CTR'),[['Общая','7,56 %'],['Только тройка','3,5 %'],['Новая кампания','—'],['Без названия','0 %']]);
+ assert.deepEqual([...breakdown('Клики').rows[1].querySelectorAll('td')].map(cell=>cell.textContent),['0','—','7','7']);
  assert.equal(productPicker.parentElement.hidden,true);
  const campaigns=openCampaigns();
  assert.deepEqual([...campaigns.querySelectorAll('input[name="campaign"]')].map(input=>input.value),['1010','2020','3030','4040']);
@@ -1048,4 +1052,72 @@ test('search queries accept more than a hundred rows copied from Ozon and merge 
  dispose();window.close();
  assert.deepEqual(readPastedOzonQueries('1.\nподставка для часов\n160\n2. зарядка apple watch\n12'),
   {phrases:['подставка для часов','зарядка apple watch']});
+});
+
+test('CPC loads without a catalogue, keeps archived and replaced SKUs and survives Seller API failures',async()=>{
+ const {window}=new JSDOM('<main></main>',{url:'https://tpskym.github.io/wb-cost-pwa/'});
+ const root=window.document.querySelector('main');
+ const from='2026-12-15',to='2026-12-17';
+ let data={products:[]},products=[],lookup='offline';
+ const calls=[];
+ savePerformanceCredentials(window,access);
+ const mount=()=>mountOzonPromotion({
+  root,state:{tab:'daily',filters:{from}},getProducts:()=>products,getSelectedProductId:()=>products[0]?.id,
+  getCredentials:()=>({}),getPromotion:()=>data,savePromotion:next=>{
+   validateDB(structuredClone({schema:1,id:'db',products:[blankProduct()],ozonPromotion:next}));
+   data=next;
+  },now:()=>new Date('2026-12-17T10:00:00Z'),
+  request:async()=>{
+   calls.push('info');
+   if(lookup==='offline')throw Error('Seller unavailable');
+   if(lookup==='missing')return {items:[]};
+   return {items:[{offer_id:article,sku:222}]};
+  },
+  requestPerformance:async(_w,operation,body)=>{
+   if(operation==='ping')return {version:2};
+   if(operation==='token')return {access_token:'bearer'};
+   if(operation==='campaigns')return {list:[cpc('1010'),{...cpc('2020'),state:'CAMPAIGN_STATE_ARCHIVED',title:'Архив'},
+    {...cpc('3030'),paymentType:'CPO'}]};
+   if(operation==='status')return {state:'OK'};
+   if(operation==='submit'){
+    calls.push(body.campaigns.join());
+    return {UUID:uuid};
+   }
+   if(operation==='report'){
+    const past=calls.at(-1)==='1010'?row('15.12.2026',111,7,21):row('15.12.2026',333,5,15);
+    return Buffer.from(csv([past])).toString('base64');
+   }
+   assert.equal(operation,'recent');
+   return {rows:body.campaignIds.includes('1010')?[{campaignId:'1010',date:to,sku:222,clicks:6,toCart:3}]:[]};
+  }
+ });
+ const settle=()=>new Promise(resolve=>setImmediate(resolve));
+ const clicks=()=>root.querySelector('.promotion-summary-table tbody tr:nth-child(2) td:last-child')?.textContent;
+ let dispose=mount();
+ await settle();
+ assert.deepEqual(calls,['1010','2020']);
+ assert.equal(root.querySelector('[data-load-performance]').disabled,false);
+ assert.equal(root.querySelector('[data-promotion-view="products"]').closest('[role=tablist]').hidden,false);
+ assert.equal(clicks(),'18');
+ assert.match(root.querySelector('[data-campaign-skus]').textContent,/111 · 15.12.2026.*222 · 17.12.2026/s);
+ assert.match(root.querySelector('.promotion-breakdown-table').textContent,/Архив/);
+ assert.equal(root.querySelector('.promotion-chart-total strong').textContent,'3 шт.');
+ dispose();
+ products=[{id:'one',sku:article},{id:'two',sku:article}];
+ dispose=mount();
+ await settle();
+ assert.equal(clicks(),'18');
+ assert.match(root.querySelector('[data-daily-results]').textContent,/Не удалось сверить/);
+ lookup='missing';
+ await root.querySelector('[data-load-performance]').onclick();
+ assert.equal(clicks(),'18');
+ assert.match(root.querySelector('[data-catalogue-check]').textContent,/stand-white/);
+ lookup='ok';
+ await root.querySelector('[data-load-performance]').onclick();
+ assert.equal(clicks(),'18');
+ assert.equal(root.querySelectorAll('[data-promotion-rows]').length,3);
+ assert.equal(root.querySelector('[data-catalogue-check]'),null);
+ assert.equal(data.products.find(item=>item.id==='one').performance.rows[0].clicks,6);
+ assert.equal(data.products.find(item=>item.id==='ozon-sku:222').performance.rows.length,0);
+ dispose();window.close();
 });
