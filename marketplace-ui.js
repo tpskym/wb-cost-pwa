@@ -1,4 +1,7 @@
-import {attachPhotos,forgetDisk,mountDiskAccess,saveDisk,currentDisk,checkDiskToken} from "./photo-batch-ui.js?v=0.2.517";
+import {diskClient} from './photo-batch.js?v=0.2.518';
+import {listFiles} from './attachments.js?v=0.2.392';
+import {sourceMatches} from './listing-fields.js?v=0.2.392';
+import {attachPhotos,forgetDisk,mountDiskAccess,saveDisk,currentDisk,checkDiskToken} from "./photo-batch-ui.js?v=0.2.518";
 import {validGoogleClientId} from './google-drive-setup.js?v=0.2.392';
 import {performanceCredentials,savePerformanceCredentials} from './ozon-performance.js?v=0.2.430';
 import {skuCopyButton} from './sku-copy.js?v=0.2.392';
@@ -199,11 +202,47 @@ export function mountMarketplaceUI({container,product:p,owner,save,toast,lookupC
  $('#listing-submission-status').textContent=d.lastStatus||'';
  const editor=editorController=mountListingEditor({root:$('#normal-listing-editor'),showPhotos:false,richTextEditor:market==='ozon',market,draft:d,owner,save,request,lookupCost,openCost,onSharedEdit:(before,after)=>{const products=[...listingProducts(),...listingSources(market).map(source=>source.product)];syncLocalListingGroup(products,p,market,before,after,sharedEditSelections.get(selectionKey)||[]);},onSwitchListing:(sku,target)=>{if(!sku)return report('У карточки не указан артикул продавца');const match=lookupListing(sku,target);if(match){openListing(match);return;}selectedMarket=target;selectedTab='cards';mountMarketplaceUI({container,product:p,owner,save,toast,lookupCost,openCost,lookupListing,openListing,listingSources,onCardLoaded,onCardsListed,listingProducts,initialMarket:target,autoOpenSku:sku,listingTemplates,onCreateFromTemplate,settingsOnly,onOpenSettings,getGoogleClientId,saveGoogleClientId});},upload:(nmId,number,file)=>uploadWBPhoto(credentials,nmId,number,file),run,report,onResponse:showResponse,onReload:drawDraft,onOpenSettings:()=>activateTab('settings')});
  if(market==='ozon')mountOzonRichText({root:$('#ozon-rich-text-editor'),draft:d,save,request,sources:()=>listingSources('ozon'),confirm:message=>confirmAction(message,{title:'Отправить рич-контент Ozon?',accept:'Отправить только рич-контент',document:container.ownerDocument}),onApply:drawDraft});
- function checked(){const errors=editor.validate(),body=market==='wb'?prepareWBContent(JSON.parse(d.body),d.mode,d.attributeSchema||[]):JSON.parse(d.body);errors.push(...validateListing(market,d.mode,body));if(d.mode==='update'&&d.loadedId){const item=market==='wb'?body[0]:body.items[0];if(String(market==='wb'?item.nmID:item.offer_id)!==d.loadedId)errors.push('Идентификатор отличается от загруженной карточки. Загрузите карточку заново.');}$('#listing-validation').textContent=errors.length?[...new Set(errors)].join(' · '):'Поля заполнены. Требования категории дополнительно проверит площадка.';if(errors.length)throw Error('Проверьте обязательные поля редактора');return body;}
+ const firstGallery=market==='ozon'&&d.mode==='create'&&!JSON.parse(d.body).items?.[0]?.images?.length;
+ let firstPhotos=firstGallery?(d.photos||[]).filter(photo=>photo.kind==='local'):[];
+ if(firstGallery){
+  const box=container.ownerDocument.createElement('fieldset');
+  box.className='packaging-group';
+  box.innerHTML='<legend>Первые фото Ozon через Яндекс Диск</legend><p>Первый файл станет главным фото. Можно выбрать другую галерею в порядке номеров файлов. Загрузка начнётся после подтверждения создания карточки.</p><input type="file" multiple accept="image/jpeg,image/png,image/webp" aria-label="Выбрать первые фото Ozon"><p role="status"></p>';
+  const input=box.querySelector('input'),status=box.querySelector('[role=status]');
+  const names=()=>{status.textContent=firstPhotos.length?firstPhotos.length+' фото · '+firstPhotos.map(f=>f.name).join(' · '):'Выберите фотографии';};
+  input.onchange=()=>{firstPhotos=Array.from(input.files).sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true}));names();};
+  names();$('#listing-validate').parentElement.before(box);
+ }
+ function checked(){const errors=editor.validate(),body=market==='wb'?prepareWBContent(JSON.parse(d.body),d.mode,d.attributeSchema||[]):JSON.parse(d.body);const checks=validateListing(market,d.mode,body);
+ if(firstGallery&&firstPhotos.length){
+  if(!currentDisk())errors.push('Подключите Яндекс Диск в разделе API и доступы');
+  if(firstPhotos.length>30)errors.push('Выберите до 30 фото');
+  if(body.items[0].offer_id!==p.sku)errors.push('Артикул не совпадает с текущим товаром');
+  const i=checks.indexOf('Укажите изображения Ozon');if(i>=0)checks.splice(i,1);
+ }
+ errors.push(...checks);if(d.mode==='update'&&d.loadedId){const item=market==='wb'?body[0]:body.items[0];if(String(market==='wb'?item.nmID:item.offer_id)!==d.loadedId)errors.push('Идентификатор отличается от загруженной карточки. Загрузите карточку заново.');}$('#listing-validation').textContent=errors.length?[...new Set(errors)].join(' · '):'Поля заполнены. Требования категории дополнительно проверит площадка.';if(errors.length)throw Error('Проверьте обязательные поля редактора');return body;}
  if($('#listing-show-media-links'))$('#listing-show-media-links').onclick=run(async()=>{const source=addManualRichImages(await loadRemoteMedia(market,d,request),$('#listing-rich-image-urls')?.value||'');renderRemoteMediaLinks($('#listing-media-links'),source);$('#listing-media-status').textContent='Получено прямых ссылок: '+source.media.length;});
  if($('#listing-download-media'))$('#listing-download-media').onclick=run(async()=>{const progress=message=>{report(message);$('#listing-media-status').textContent=message;};const source=addManualRichImages(await loadRemoteMedia(market,d,request),$('#listing-rich-image-urls')?.value||'');renderRemoteMediaLinks($('#listing-media-links'),source);progress('Получено ссылок на материалы: '+source.media.length);const archive=await buildRemoteMediaArchive(source,{onProgress:progress});const url=URL.createObjectURL(archive.blob),link=container.ownerDocument.createElement('a');link.href=url;link.download=archive.filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);progress('ZIP подготовлен: скачано '+archive.downloaded+' из '+archive.total+' файлов. Для остальных сохранены ссылки и причины.'+(market==='wb'&&!source.media.some(file=>file.kind==='rich-content')?' Рич-контент WB не получен; при необходимости добавьте ссылки вручную.':''));});
  $('#listing-validate').onclick=run(async()=>{checked();});
- $('#listing-send').onclick=run(async()=>{const body=checked();if(!await confirmAction((d.mode==='update'?'Изменить существующую':'Создать новую')+' карточку на '+market.toUpperCase()+'? Будут отправлены заполненные сведения'+(market==='ozon'?' и ссылки на выбранные фотографии.':'. Фотографии добавляйте в кабинете WB.')))return;d.lastSubmittedBody=structuredClone(body);d.lastAttemptAt=new Date().toISOString();d.lastStatus='Отправляется';save();try{const result=await request(d.mode,body);d.lastResponse=result;d.lastSubmittedBody=structuredClone(body);d.taskId=result.result?.task_id||result.task_id||null;d.lastStatus='Запрос принят площадкой; применение ещё не подтверждено. Проверьте обработку'+(market==='wb'&&d.mode==='create'?'; затем найдите созданную карточку и загрузите фотографии.':'.');save();showResponse(result);report(d.lastStatus);$('#listing-submission-status').textContent=d.lastStatus;}catch(error){d.lastStatus='Отправка не подтверждена: '+redact(error.message,credentials);$('#listing-submission-status').textContent=d.lastStatus;save();throw error;}});
+ $('#listing-send').onclick=run(async()=>{const body=checked(),photos=firstGallery?[...firstPhotos]:[],snapshot=d.body,platform=market;if(!await confirmAction((d.mode==='update'?'Изменить существующую':'Создать новую')+' карточку на '+market.toUpperCase()+'? Будут отправлены заполненные сведения'+(photos.length?' и '+photos.length+' фото через Яндекс Диск для '+p.sku+' за '+body.items[0].price+' ₽. Главное фото — '+photos[0].name+'.':market==='ozon'?' и ссылки на выбранные фотографии.':'. Фотографии добавляйте в кабинете WB.')))return;
+ if(photos.length){
+  const active=()=>{if(!root.isConnected||market!==platform||p.listingDrafts.ozon!==d||snapshot!==d.body||d.mode!=='create')throw Error('Черновик изменился. Проверьте его заново');};
+  active();
+  const files=photos.some(f=>f.kind==='local')?await listFiles(owner):[];
+  const images=photos.map(f=>{
+   if(f.kind!=='local')return f;
+   const source=files.find(x=>sourceMatches(f,x));
+   if(!source?.blob)throw Error('Выберите галерею заново. Не найден файл '+f.name);
+   return new File([source.blob],f.name,{type:source.blob.type});
+  });
+  const disk=diskClient(currentDisk());
+  const sku=body.items[0].offer_id;
+  body.items[0].images=await initialOzonImages(sku,images,disk,request,n=>{active();$('#listing-submission-status').textContent='Яндекс Диск · '+n+' из '+images.length;});
+  active();
+  const problems=validateListing('ozon','create',body);if(problems.length)throw Error(problems.join(' · '));
+ }
+ const submitted=()=>photos.length?JSON.parse(snapshot):structuredClone(body);
+ d.lastSubmittedBody=submitted();d.lastAttemptAt=new Date().toISOString();d.lastStatus='Отправляется';save();try{const result=await request(d.mode,body);d.lastResponse=result;d.lastSubmittedBody=submitted();d.taskId=result.result?.task_id||result.task_id||null;d.lastStatus='Запрос принят площадкой; применение ещё не подтверждено. Проверьте обработку'+(market==='wb'&&d.mode==='create'?'; затем найдите созданную карточку и загрузите фотографии.':'.');save();showResponse(result);report(d.lastStatus);$('#listing-submission-status').textContent=d.lastStatus;}catch(error){d.lastStatus='Отправка не подтверждена: '+redact(error.message,credentials);$('#listing-submission-status').textContent=d.lastStatus;save();throw error;}});
  }
  $('#api-check-status').onclick=run(async()=>{const d=p.listingDrafts[market];if(market==='ozon'&&!d?.taskId)throw Error('Нет задачи загрузки Ozon. Сначала отправьте карточку');const result=await request(market==='wb'?'errors':'status',market==='wb'?{cursor:{limit:100},order:{ascending:false}}:{task_id:d.taskId});showResponse(result);report('Ответ площадки получен. Проверьте статусы и ошибки в ответе ниже.');});
  if(!settingsOnly){attachPhotos($("#api-cards-panel"),listingProducts,getMarketplaceCredentials,onOpenSettings);mountListingTemplates({root:$('#listing-template-controls'),market,getDraft:()=>p.listingDrafts[market],templates:listingTemplates,save,createProduct:onCreateFromTemplate,confirm:message=>confirmAction(message,{document:container.ownerDocument})});drawDraft();activateTab('cards');$('#api-settings-panel').hidden=true;$('#api-tab-settings').textContent='API и доступы ↗';}else{refreshDisk=mountDiskAccess($('#api-settings-panel'));activateTab('settings');$('#api-cards-panel').hidden=true;container.querySelector('.marketplace-tabs').hidden=true;container.querySelector('h2').textContent='API и доступы · общие настройки';container.querySelector('h2').nextElementSibling.textContent='Общие ключи WB и Ozon для карточек, заказов и остатков. Ключи не входят в резервную копию.';}if(autoOpenSku)queueMicrotask(()=>run(async()=>{$('#api-search').value=autoOpenSku;await list();const index=loaded.findIndex(card=>String(market==='wb'?card.vendorCode:card.offer_id)===autoOpenSku);if(index<0)throw Error('На '+market.toUpperCase()+' не найдена карточка с артикулом '+autoOpenSku);await editHandlers[index]();})());
@@ -247,3 +286,20 @@ function cardStatusHTML(market,card){const status=listingStatus(market,card);ret
 function cardMetricsHTML(market,card){return [card.stockSummary,card.qualitySummary,card.creationErrorSummary].filter(Boolean).map(text=>'<small class="card-metric">'+escape(text)+'</small>').join('');}
 
 export function listingBarcodes(card){return [...new Set([...(Array.isArray(card.barcodes)?card.barcodes:[]),...(card.barcode?[card.barcode]:[]),...(card.sizes||[]).flatMap(size=>size.skus||[])].filter(value=>typeof value==='string'&&value.trim()))];}
+
+export async function initialOzonImages(sku,images,disk,request,progress){
+ if(!sku||!images.length||images.length>30||images.some(f=>!f.size||!['image/jpeg','image/webp','image/png'].includes(f.type)))throw Error('Проверьте файлы галереи');
+ const checkSku=async()=>{
+  const result=await request('list',listBody('ozon',sku));
+  if(!Array.isArray(result?.result?.items)||result.result.items.length)throw Error('Не удалось подтвердить отсутствие товара на Ozon. Проверьте артикул');
+ };
+ await checkSku();
+ const urls=[];
+ for(const file of images){
+  const number=urls.length+1;
+  progress(number);
+  urls.push(await disk.publish(sku,{number,file}));
+ }
+ await checkSku();
+ return urls;
+}

@@ -35,7 +35,7 @@ test('opening a marketplace card hands it to the matching local product without 
 });
 test('Disk token transfers alongside WB and Ozon and old bundles preserve it',async t=>{
  const {mountMarketplaceUI,serializeSharedCredentials,parseSharedCredentials}=await import('../marketplace-ui.js');
- const {currentDisk,forgetDisk}=await import('../photo-batch-ui.js?v=0.2.517');
+ const {currentDisk,forgetDisk}=await import('../photo-batch-ui.js?v=0.2.518');
  const dom=new JSDOM('<main></main>',{url:'https://example.com'});
  const storage=globalThis.localStorage;
  globalThis.localStorage=dom.window.localStorage;
@@ -61,7 +61,7 @@ test('Disk shares persistence with Ozon across restarts, replacement and forget'
  const storage=globalThis.localStorage;
  globalThis.localStorage=dom.window.localStorage;
  const {mountMarketplaceUI,getMarketplaceCredentials}=await import('../marketplace-ui.js?restart');
- const {forgetDisk}=await import('../photo-batch-ui.js?v=0.2.517');
+ const {forgetDisk}=await import('../photo-batch-ui.js?v=0.2.518');
  t.after(()=>{forgetDisk();globalThis.localStorage=storage;});
  const container=dom.window.document.querySelector('main');
  const $=s=>container.querySelector(s);
@@ -88,4 +88,13 @@ test('Disk shares persistence with Ozon across restarts, replacement and forget'
  assert.equal(saved().yandexDiskToken,'old-disk');
  assert.equal(saved().ozonKey,'example-ozon');
  assert.equal(localStorage.getItem('workshop-yandex-disk-photos'),null);
+});
+test('initial Ozon gallery preserves file order and stops for an existing offer',async()=>{
+ const {initialOzonImages}=await import('../marketplace-ui.js');
+ const images=['001','002'].map(n=>new File(['jpg'],n+'.jpg',{type:'image/jpeg'}));
+ const disk={publish:async(s,{number,file})=>s+'/'+number+'/'+file.name};
+ let seen=0;
+ const read=async(op,b)=>{assert.equal(op,'list');assert.deepEqual(b.filter.offer_id,['vase']);return {result:{items:++seen>2?[{}]:[]}}};
+ assert.deepEqual(await initialOzonImages('vase',images,disk,read,()=>{}),['vase/1/001.jpg','vase/2/002.jpg']);
+ await assert.rejects(initialOzonImages('vase',images,disk,read,()=>{}),/артикул/);
 });
