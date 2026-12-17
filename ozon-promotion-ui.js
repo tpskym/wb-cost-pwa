@@ -3,7 +3,7 @@ import {dayKey,validDay} from './ozon-analytics.js?v=0.2.392';
 import {openFunnelProductPicker,resolveOzonProductSkus,resolveOzonSkus} from './sales-funnel.js?v=0.2.440';
 import {actionIcon,confirmAction} from './listing-fields.js?v=0.2.433';
 import {groupCampaignProducts,loadRecentOzonQueries,promotionDays,promotionNoteLimit,promotionSummaryDays,queryTextLimit,readPastedOzonQueries,recentQueryPeriod,sellerQueriesPerSku,shiftDay} from './ozon-promotion.js?v=0.2.508';
-import {loadOzonPerformance,performanceCredentials,performanceRequest,performanceStart,savePerformanceCredentials} from './ozon-performance.js?v=0.2.508';
+import {loadOzonPerformance,performanceCredentials,performanceRequest,performanceStart,savePerformanceCredentials} from './ozon-performance.js?v=0.2.509';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const formatNumber=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
@@ -273,24 +273,36 @@ function skuDetails(groups,catalogueCheck,campaignOptions,byId,inPeriod,selected
    <summary>Артикулы из «Себестоимости» без SKU Ozon · ${items.length}</summary>
    <p>Ozon не вернул SKU по этим артикулам. Это не ограничивает загрузку кампаний.</p><ul>${items.join('')}</ul></details>`;
  }
- const skuHistory=new Map();
+ const history=new Map();
  for(const {rows,entry} of groups)for(const row of rows){
   if(!inPeriod(row)||selectedCampaigns.size&&!selectedCampaigns.has(row.campaignId))continue;
-  if(!skuHistory.has(row.campaignId))skuHistory.set(row.campaignId,new Map());
-  const items=skuHistory.get(row.campaignId);
-  for(const sku of Array.isArray(row.skus)?row.skus:[]){
-   const span=items.get(sku)??{from:row.day,to:row.day,article:byId.get(entry.id)?.sku};
+  if(!history.has(row.campaignId))history.set(row.campaignId,new Map());
+  const items=history.get(row.campaignId);
+  // Older exports kept the product ID only. Never infer a historical SKU
+  // from today's catalogue or merge two SKUs just because titles match.
+  const skus=Array.isArray(row.skus)&&row.skus.length?row.skus:[null];
+  for(const sku of skus){
+   const key=sku?'sku:'+sku:'product:'+entry.id;
+   const span=items.get(key)??{sku,id:entry.id,from:row.day,to:row.day,article:byId.get(entry.id)?.sku};
    if(row.day<span.from)span.from=row.day;
    if(row.day>span.to)span.to=row.day;
-   items.set(sku,span);
+   items.set(key,span);
   }
  }
- const multiple=[...skuHistory].filter(([,items])=>items.size>1);
+ const multiple=[];
+ for(const [id,items] of history){
+  const spans=[...items.values()];
+  if(new Set(spans.map(span=>span.id)).size<2&&spans.filter(span=>span.sku).length<2)continue;
+  const lines=spans.sort((a,b)=>a.from.localeCompare(b.from)).map(span=>{
+   const source=span.sku?'SKU '+esc(span.sku):'сохранено без SKU';
+   return `<li>${esc(span.article||'Без привязки')} · ${source} · ${queryRange(span)}</li>`;
+  });
+  multiple.push(`<strong>${esc(campaignOptions.get(id))}</strong><ul>${lines.join('')}</ul>`);
+ }
  if(multiple.length)diagnostics+=`<details class="analytics-help promotion-import-help" data-campaign-skus>
-  <summary>Кампании с несколькими SKU · ${multiple.length}</summary>
-  <p>Первая и последняя даты с данными по каждому SKU за выбранный период.</p>
-  ${multiple.map(([id,items])=>`<strong>${esc(campaignOptions.get(id))}</strong><ul>${[...items].sort((a,b)=>a[1].from.localeCompare(b[1].from))
-   .map(([sku,span])=>`<li>${esc(span.article||'Без привязки')} · SKU ${esc(sku)} · ${queryRange(span)}</li>`).join('')}</ul>`).join('')}</details>`;
+  <summary>Кампании с несколькими товарами или SKU · ${multiple.length}</summary>
+  <p>Показаны первая и последняя даты с данными за выбранный период. В старых отчётах мог сохраниться только артикул.</p>
+  ${multiple.join('')}</details>`;
  return diagnostics;
 }
 
@@ -864,7 +876,8 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
    }
    if(updates.length&&(!await saveRecords(updates)||disposed))return;
    const unavailable=report.lookup.unavailable;
-   const problem=unavailable.length?`Часть статистики недоступна · кампании № ${unavailable.join(', ')}.`:'';
+   const problem=report.limited?'Достигнут лимит отчётов Ozon. Данные за пропущенные дни сохранены без изменений. Повторите загрузку позже.':
+    unavailable.length?`Часть статистики недоступна · кампании № ${unavailable.join(', ')}.`:'';
    const preserved=!updates.length&&[...saved.values()].some(entry=>dailyReport(entry)?.rows.length||entry.rows.length);
    const outcome=reports.size?`Статистика Ozon${scope} ${unavailable.length?'обновлена частично.':'обновлена.'}`:
     `За ${queryRange(period)} обновление не получено.`;

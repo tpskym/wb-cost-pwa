@@ -270,19 +270,21 @@ export async function loadOzonPerformance(ids,period,credentials,request,{signal
  const recentFrom=validDay(today)?shiftDay(today,-1):null;
  const recentDays=recentFrom?days.filter(day=>day>=recentFrom&&day<=today):[];
  const historicalDays=recentFrom?days.filter(day=>day<recentFrom):days;
- const jobs=[];
+ const jobs=[],history=[];
  for(const batch of [active,archived]){
   for(let j=0;j<batch.length;j+=10){
    const campaigns=batch.slice(j,j+10).map(c=>c.id);
    if(recentDays.length)jobs.push({from:recentDays[0],to:recentDays.at(-1),recent:true,campaigns});
    for(let i=0;i<historicalDays.length;i+=62){
-    jobs.push({from:historicalDays[i],to:historicalDays[Math.min(i+61,historicalDays.length-1)],campaigns});
+    history.push({from:historicalDays[i],to:historicalDays[Math.min(i+61,historicalDays.length-1)],campaigns});
    }
   }
  }
+ // Get all live batches before an archive quota can stop the export.
+ jobs.push(...history);
  const rows=[],unavailable=new Set();
  const lookup={skus:ids,listed:all.length,clickCampaigns:clickCampaigns.length,requested:available.length,productRows:0,matchedRows:0};
- let completed=0,firstError;
+ let completed=0,firstError,limited=false;
  for(const [index,job] of jobs.entries()){
   onProgress(index+1,jobs.length,job);
   let result;
@@ -301,6 +303,7 @@ export async function loadOzonPerformance(ids,period,credentials,request,{signal
    firstError??=error;
    for(const id of job.campaigns)unavailable.add(id);
    if([401,403,429].includes(error.status)){
+    limited=error.status===429;
     for(const pending of jobs.slice(index+1))for(const id of pending.campaigns)unavailable.add(id);
     break;
    }
@@ -311,7 +314,10 @@ export async function loadOzonPerformance(ids,period,credentials,request,{signal
    try{
     const retried=await readHistorical(call,{...job,campaigns:result.missing},ids,wait,signal);
     result={reports:[...result.reports,...retried.reports],missing:retried.missing};
-   }catch{signal?.throwIfAborted();}
+   }catch(error){
+    signal?.throwIfAborted();
+    limited=error.status===429;
+   }
   }
   for(const id of result.missing)unavailable.add(id);
   for(const report of result.reports){
@@ -319,12 +325,16 @@ export async function loadOzonPerformance(ids,period,credentials,request,{signal
    lookup.matchedRows+=report.matchedRows;
    rows.push(...report.rows);
   }
+  if(limited){
+   for(const pending of jobs.slice(index+1))for(const id of pending.campaigns)unavailable.add(id);
+   break;
+  }
  }
  if(!completed&&firstError)throw firstError;
  lookup.unavailable=[...unavailable];
  const used=new Set(rows.map(row=>row.campaignId));
  return {
-  from,to,client:credentials.id,rows,lookup,
+  from,to,client:credentials.id,rows,lookup,limited,
   campaigns:available.filter(c=>used.has(c.id)).map(summary),
   archived:candidates.length-available.length
  };

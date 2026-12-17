@@ -1121,3 +1121,41 @@ test('CPC loads without a catalogue, keeps archived and replaced SKUs and surviv
  assert.equal(data.products.find(item=>item.id==='ozon-sku:222').performance.rows.length,0);
  dispose();window.close();
 });
+
+test('a replaced product remains identifiable in pre-SKU history and archive quota preserves all live batches',async()=>{
+ const {window}=new JSDOM('<main></main>',{url:'https://tpskym.github.io/wb-cost-pwa/'});
+ const root=window.document.querySelector('main');
+ const products=[{id:'one',sku:'first-organizer'},{id:'two',sku:'second-organizer'}];
+ const from='2026-12-07',to='2026-12-17';
+ const {rows}=parseOzonPerformanceRows([headers,row('07.12.2026',111,1,1.71)],{
+  from,to,campaignId:'1010',ids:['111']
+ });
+ let data={products:[{id:'one',rows:[],notes:[],performance:{
+  from,to,client:access.id,archived:0,campaigns:[cpc('1010')],rows
+ }}]};
+ const calls=[];
+ savePerformanceCredentials(window,access);
+ const dispose=mountOzonPromotion({
+  root,state:{tab:'daily',filters:{from}},getProducts:()=>products,getSelectedProductId:()=>'two',
+  getCredentials:()=>({}),getPromotion:()=>data,savePromotion:next=>{data=next;},
+  now:()=>new Date('2026-12-17T10:00:00Z'),
+  request:async()=>({items:[{offer_id:'second-organizer',sku:222}]}),
+  requestPerformance:async(_w,operation,body)=>{
+   if(operation==='ping')return {version:2};
+   if(operation==='token')return {access_token:'bearer'};
+   if(operation==='campaigns')return {list:[cpc('1010'),{...cpc('2020'),state:'CAMPAIGN_STATE_ARCHIVED'}]};
+   calls.push(operation);
+   if(operation==='submit')throw Object.assign(Error('quota'),{status:429});
+   return {rows:[{campaignId:body.campaignIds[0],date:to,sku:222,clicks:6}]};
+  }
+ });
+ await new Promise(resolve=>setImmediate(resolve));
+ calls.length=0;
+ await root.querySelector('[data-load-performance]').onclick();
+ assert.deepEqual(calls,['recent','recent','submit']);
+ assert.match(root.querySelector('[data-promotion-status]').textContent,/частично.*лимит/);
+ assert.match(root.querySelector('[data-campaign-skus]').textContent,/first-organizer · сохранено без SKU · 07.12.2026.*second-organizer · SKU 222 · 17.12.2026/s);
+ assert.match(root.querySelector('[data-catalogue-check]').textContent,/first-organizer.*1010/);
+ assert.equal(root.querySelector('.promotion-summary-table tbody tr:nth-child(2) td:last-child').textContent,'13');
+ dispose();window.close();
+});
