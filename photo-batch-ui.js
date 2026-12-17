@@ -1,49 +1,73 @@
 import {mapPhotos,diskClient,galleryClient} from './photo-batch.js?v=0.2.510';
 
-const key='workshop-yandex-disk-photos';
+const key='workshop-marketplace-keys-v1';
+const legacy='workshop-yandex-disk-photos';
+const readKeys=()=>JSON.parse(localStorage.getItem(key)||'{}');
 let session='';
-try{session=localStorage.getItem(key)||'';}catch{}
+try{
+ const saved=readKeys();
+ session=saved.yandexDiskToken||localStorage.getItem(legacy)||'';
+ if(session&&localStorage.getItem(legacy)){
+  checkDiskToken(session);
+  localStorage.setItem(key,JSON.stringify({...saved,yandexDiskToken:session}));
+  localStorage.removeItem(legacy);
+ }
+}catch{}
 export function checkDiskToken(token){
  if(typeof token!=='string'||!token||token.length>8192||!/^[!-~]+$/.test(token))throw Error('Неверный формат токена Яндекс Диска');
  return token;
 }
 export const currentDisk=()=>session;
-export function saveDisk(token){
+export function saveDisk(token,persist=true){
  checkDiskToken(token);
- localStorage.setItem(key,token);
+ if(persist)localStorage.setItem(key,JSON.stringify({...readKeys(),yandexDiskToken:token}));
+ else if(session)removeSavedDisk();
  session=token;
 }
-export function forgetDisk(){session='';try{localStorage.removeItem(key);}catch{}}
+function removeSavedDisk(){
+ const saved=readKeys();
+ delete saved.yandexDiskToken;
+ if(Object.keys(saved).length)localStorage.setItem(key,JSON.stringify(saved));
+ else localStorage.removeItem(key);
+ localStorage.removeItem(legacy);
+}
+export function forgetDisk(){session='';try{removeSavedDisk();}catch{}}
 export function mountDiskAccess(panel){
  const box=panel.ownerDocument.createElement('fieldset');
  box.className='packaging-group';
  box.innerHTML=`<legend>Яндекс Диск для Ozon</legend>
  <p>Откройте <a target="_blank" rel="noopener noreferrer" href="https://yandex.ru/dev/disk/poligon/">Полигон Яндекса</a>, получите OAuth-токен Диска и вставьте его сюда. Нужны чтение, запись и публикация файлов.</p>
  <label>OAuth-токен Яндекс Диска<input id="pb-token" type="password" autocomplete="off" aria-label="Токен Яндекс Диска" placeholder="Вставьте токен Диска"></label>
- <label><input type="checkbox" id="pb-keep"> Сохранить в этом браузере без шифрования</label>
  <div class="file-actions"><button type="button" id="pb-connect">Проверить и подключить</button><button type="button" id="pb-clear">Забыть токен</button></div>
  <p role="status" id="pb-account"></p>
  <p>Токен переносится вместе с ключами WB и Ozon через «Поделиться токенами». В резервные копии он не входит.</p>`;
- panel.querySelector('.api-key-transfer').before(box);
+ const keep=panel.querySelector('#remember-api-keys');
+ (keep?.closest('label')||panel.querySelector('.api-key-transfer')).before(box);
  const $=id=>box.querySelector('#pb-'+id);
- try{$('keep').checked=!!localStorage.getItem(key);}catch{}
- const account=()=>$('account').textContent=session?'Токен введён':'Диск не подключён';
+ const saved=()=>{try{return !!session&&readKeys().yandexDiskToken===session;}catch{return false;}};
+ if(keep&&saved())keep.checked=true;
+ const account=()=>{
+  $('token').placeholder=session?'Токен скрыт · для замены введите новый':'Вставьте токен Диска';
+  $('account').textContent=session?(saved()?'Токен сохранён в браузере':'Токен действует до перезагрузки'):'Диск не подключён';
+ };
  account();
- $('clear').onclick=()=>{forgetDisk();$('token').value='';$('keep').checked=false;account();};
+ $('clear').onclick=()=>{forgetDisk();$('token').value='';account();};
  $('connect').onclick=async()=>{
   const token=$('token').value.trim().replace(/^OAuth\s+/i,'')||session;
   box.disabled=true;
+  const apply=panel.querySelector('#api-save-keys');
+  if(apply)apply.disabled=true;
   $('account').textContent='Проверяем доступ…';
   try{
    const data=await diskClient(token).test();
    if(!box.isConnected)return;
-   if($('keep').checked)localStorage.setItem(key,token);
-   else forgetDisk();
-   session=token;$('token').value='';
-   $('account').textContent='Подключено · '+(data.user?.display_name||'Яндекс Диск')+($('keep').checked?' · сохранено в браузере':' · до перезагрузки');
+   saveDisk(token,!!keep?.checked);
+   $('token').value='';account();
+   $('account').textContent='Подключено · '+(data.user?.display_name||'Яндекс Диск')+(saved()?' · сохранено в браузере':' · до перезагрузки');
   }catch(error){$('account').textContent=error.message+(session?' Действующий токен не изменён.':'');}
-  finally{box.disabled=false;}
+  finally{box.disabled=false;if(apply)apply.disabled=false;}
  };
+ return ()=>{$('token').value='';account();};
 }
 export function attachPhotos(panel,products,credentials,onOpenSettings=()=>{}){
  const launch=panel.ownerDocument.createElement('button');
