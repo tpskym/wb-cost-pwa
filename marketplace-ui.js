@@ -229,9 +229,10 @@ export function mountMarketplaceUI({container,product:p,owner,save,toast,lookupC
  if(firstGallery){
   const box=container.ownerDocument.createElement('fieldset');
   box.className='packaging-group';
-  box.innerHTML='<legend>Первые фото Ozon через Яндекс Диск</legend><p>Первый файл станет главным фото. Можно выбрать другую галерею в порядке номеров файлов. Загрузка начнётся после подтверждения создания карточки.</p><input type="file" multiple accept="image/jpeg,image/png,image/webp" aria-label="Выбрать первые фото Ozon"><p role="status"></p>';
+  box.innerHTML='<legend>Первые фото Ozon через Яндекс Диск</legend><p>Первый файл станет главным фото. Можно выбрать другую галерею в порядке номеров файлов. Загрузка начнётся после подтверждения создания карточки.</p><button type="button" class="ozon-gallery-picker">Выбрать фотографии</button><input type="file" multiple accept="image/jpeg,image/png,image/webp" aria-label="Выбрать первые фото Ozon"><p role="status"></p>';
   const input=box.querySelector('input'),status=box.querySelector('[role=status]');
-  const names=()=>{status.textContent=firstPhotos.length?firstPhotos.length+' фото · '+firstPhotos.map(f=>f.name).join(' · '):'Выберите фотографии';};
+  box.querySelector('.ozon-gallery-picker').onclick=()=>input.click();
+  const names=()=>{status.textContent=firstPhotos.length?firstPhotos.length+' фото · '+firstPhotos.map(f=>f.name).join(' · '):'Фотографии не выбраны';};
   input.onchange=()=>{firstPhotos=Array.from(input.files).sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true}));names();};
   names();$('#listing-validate').parentElement.before(box);
  }
