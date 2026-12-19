@@ -6,7 +6,7 @@ import {loadOzonPerformance,performanceRequest,savePerformanceCredentials} from 
 import {handleOzonPerformance} from '../ozon-performance-extension/worker.js';
 import {blankProduct,validateDB} from '../calc.js';
 import {marketRequest} from '../marketplace-api.js';
-import {loadOzonQueries,loadRecentOzonQueries,parseOzonPerformanceRows,promotionDays,readPastedOzonQueries} from '../ozon-promotion.js';
+import {campaignSnapshot,hiddenArchivedCampaigns,loadOzonQueries,loadRecentOzonQueries,parseOzonPerformanceRows,promotionDays,readPastedOzonQueries} from '../ozon-promotion.js';
 import {mountOzonPromotion} from '../ozon-promotion-ui.js';
 
 const article='stand-white';
@@ -1158,4 +1158,94 @@ test('a replaced product remains identifiable in pre-SKU history and archive quo
  assert.match(root.querySelector('[data-catalogue-check]').textContent,/first-organizer.*1010/);
  assert.equal(root.querySelector('.promotion-summary-table tbody tr:nth-child(2) td:last-child').textContent,'13');
  dispose();window.close();
+});
+
+test('observed non-archive status keeps a zero day visible only for the same account',()=>{
+ const first=campaignSnapshot(null,access.id,[cpc('1234')],dates.from);
+ const previous=campaignSnapshot(first,access.id,[cpc('1234')],'2026-11-20');
+ const list=[{...cpc('1234'),state:'CAMPAIGN_STATE_ARCHIVED'}];
+ const snapshot=campaignSnapshot(previous,access.id,list,dates.to);
+ const hidden=(history,from)=>hiddenArchivedCampaigns(history.campaigns,[],{from,to:dates.to}).has('1234');
+ assert.equal(hidden(snapshot,dates.from),false);
+ assert.equal(hiddenArchivedCampaigns(snapshot.campaigns,[],{from:dates.from,to:dates.from}).size,0);
+ assert.equal(hidden(snapshot,dates.to),true);
+ assert.equal(hidden(campaignSnapshot(previous,'other',list,dates.to),dates.from),true);
+ assert.equal(hidden(campaignSnapshot(snapshot,access.id,[cpc('1234')],dates.to),dates.to),false);
+});
+
+test('archived campaigns follow the selected Moscow days in both breakdowns and picker, including offline',async t=>{
+ const {window}=new JSDOM('<main></main>',{url:'https://tpskym.github.io/wb-cost-pwa/'});
+ const doc=window.document,root=doc.querySelector('main');
+ window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ window.HTMLDialogElement.prototype.close=function(){this.open=false;this.onclose();};
+ const from='2026-12-16',to='2026-12-17';
+ let data={products:[]},offline=false;
+ const archived=(id,title,archivedAt)=>({...cpc(id),title,state:'CAMPAIGN_STATE_ARCHIVED',archivedAt});
+ const mount=()=>mountOzonPromotion({
+  root,state:{tab:'daily',dailyView:'products',filters:{from}},getProducts:()=>[],getSelectedProductId:()=>null,
+  getCredentials:()=>({}),getPromotion:()=>data,savePromotion:next=>{
+   validateDB(structuredClone({schema:1,id:'db',products:[blankProduct()],ozonPromotion:next}));
+   data=structuredClone(next);
+  },now:()=>new Date('2026-12-17T10:00:00Z'),
+  requestPerformance:async(_window,op,body)=>{
+   if(offline)throw Error('offline');
+   if(op==='ping')return {version:2};
+   if(op==='token')return {access_token:'test'};
+   if(op==='campaigns')return {list:[
+    cpc('1000'),archived('2000','Старая','2026-12-15'),
+    archived('3000','Вчера','2026-12-15T22:00:00Z'),archived('4000','С показами'),
+    {...cpc('5000'),title:'Пауза',state:'CAMPAIGN_STATE_INACTIVE'}
+   ]};
+   assert.equal(op,'recent');
+   return {rows:body.campaignIds.flatMap(campaignId=>[from,to].map(date=>({
+    date,campaignId,sku:campaignId,views:campaignId==='4000'&&date===from?12:0
+   })))};
+  }
+ });
+ savePerformanceCredentials(window,access);
+ let dispose=mount();
+ t.after(()=>{dispose();window.close();});
+ const settle=()=>new Promise(resolve=>setImmediate(resolve));
+ await settle();
+ const picker=root.querySelector('[data-promotion-campaign]');
+ const changeFrom=value=>{
+  const input=root.querySelector('[name="from"]');
+  input.value=value;
+  input.dispatchEvent(new window.Event('input',{bubbles:true}));
+ };
+ const check=(ids)=>{
+  assert.deepEqual([...root.querySelectorAll('[data-promotion-rows]')].map(el=>el.dataset.promotionRows.split(':')[1]).sort(),ids);
+  const names=[...root.querySelectorAll('.promotion-breakdown-table tbody:first-of-type .promotion-breakdown-campaign')].map(el=>el.textContent);
+  picker.click();
+  const choices=[...doc.querySelectorAll('dialog input[name="campaign"]')];
+  assert.deepEqual(choices.map(el=>el.value),ids);
+  assert.deepEqual(names,choices.map(el=>el.parentElement.textContent.trim().split(' · №')[0]));
+  doc.querySelector('dialog').close();
+ };
+ assert.equal(data.products.length,5);
+ check(['1000','3000','4000','5000']);
+ picker.click();
+ doc.querySelector('dialog input[value="3000"]').checked=true;
+ doc.querySelector('dialog form').onsubmit({preventDefault(){}});
+ checkSelected('Вчера');
+ changeFrom(to);
+ assert.equal(picker.textContent.trim(),'Все кампании');
+ check(['1000','5000']);
+ changeFrom(from);
+ checkSelected('Вчера');
+ function checkSelected(title){
+  assert.match(picker.textContent,new RegExp(title));
+  assert.equal(root.querySelectorAll('[data-promotion-rows]').length,1);
+  assert.ok(root.querySelector('.promotion-breakdown-table').textContent.includes(title));
+ }
+ dispose();
+ offline=true;
+ dispose=mount();
+ await settle();
+ changeFrom(to);
+ assert.equal(root.querySelectorAll('[data-promotion-rows]').length,2);
+ assert.doesNotMatch(root.querySelector('[data-daily-results]').textContent,/Старая|Вчера|С показами/);
+ changeFrom(from);
+ assert.equal(root.querySelectorAll('[data-promotion-rows]').length,4);
+ assert.equal(data.products.length,5);
 });

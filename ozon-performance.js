@@ -1,5 +1,5 @@
 import {dateRange,validDay} from './ozon-analytics.js?v=0.2.392';
-import {parseOzonPerformanceRows,parseOzonRecentPerformanceRows,shiftDay} from './ozon-promotion.js?v=0.2.508';
+import {parseOzonPerformanceRows,parseOzonRecentPerformanceRows,shiftDay} from './ozon-promotion.js?v=0.2.524';
 
 const extensionId='fboekfplfoifkgjkninefbfiffngmfdl';
 const storageKey='workshop-ozon-performance-v1';
@@ -255,7 +255,8 @@ export async function loadOzonPerformance(ids,period,credentials,request,{signal
  const all=await listCampaigns(call);
  const clickCampaigns=all.filter(isClickCampaign);
  const summary=({id,title})=>({id,title:typeof title==='string'?title:''});
- const allCampaigns=clickCampaigns.map(c=>({...summary(c),state:c.state}));
+ const allCampaigns=clickCampaigns.map(c=>({...summary(c),state:c.state,
+  createdAt:c.createdAt,archivedAt:c.archivedAt??c.archived_at}));
  signal?.throwIfAborted();
  onCampaigns?.(allCampaigns);
  const candidates=clickCampaigns.filter(c=>{

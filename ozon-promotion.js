@@ -156,6 +156,42 @@ const fields={
  totalSales:/^(?:заказано на сумму|общие продажи)(?: |$)/
 };
 const fieldKeys=Object.keys(fields);
+const archivedState='CAMPAIGN_STATE_ARCHIVED';
+
+// The campaign list describes the day of the request, even for a historical export.
+export function campaignSnapshot(previous,client,campaigns,today){
+ const history=new Map(previous?.client===client?previous.campaigns.map(item=>[item.id,item]):[]);
+ const listed=new Set(campaigns.map(item=>item.id));
+ for(const [id,item] of history)if(!listed.has(id)&&item.state!==archivedState)history.delete(id);
+ for(const {id,title,state,createdAt,archivedAt} of campaigns){
+  const old=history.get(id);
+  if(!state&&old)continue;
+  const archived=state===archivedState;
+  const outside=typeof state==='string'&&state&&!archived;
+  history.set(id,{id,title:title||old?.title||'',state:typeof state==='string'?state:'',
+   created:analyticsDay(createdAt)??old?.created??null,
+   archived:archived?(analyticsDay(archivedAt)??old?.archived??null):null,
+   firstOutsideArchive:old?.firstOutsideArchive??(outside?today:null),
+   lastOutsideArchive:outside?today:old?.lastOutsideArchive??null});
+ }
+ return {client,campaigns:[...history.values()]};
+}
+
+export function hiddenArchivedCampaigns(campaigns,rows,{from,to}){
+ const activity=new Set();
+ for(const row of rows){
+  if(row.day>=from&&row.day<=to&&fieldKeys.some(key=>row[key]>0))activity.add(row.campaignId);
+ }
+ const hidden=new Set();
+ for(const {id,state,created,archived,firstOutsideArchive,lastOutsideArchive} of campaigns){
+  if(state!==archivedState)continue;
+  // An archive day can include hours before archival. Scheduled end dates
+  // and generic modification timestamps are not archive dates.
+  const outsideArchive=lastOutsideArchive>=from&&(created??firstOutsideArchive)<=to;
+  if(created>to||(archived?archived<from:!outsideArchive&&!activity.has(id)))hidden.add(id);
+ }
+ return hidden;
+}
 const countFields=new Set(['views','clicks','cart','orders','modelOrders']);
 const headerKey=value=>String(value??'').toLocaleLowerCase('ru-RU').replace(/ё/g,'е').replace(/[^а-яa-z0-9₽]+/g,' ').trim();
 const headerIndex=(headers,pattern)=>headers.findIndex(value=>pattern.test(value));
@@ -287,6 +323,11 @@ export function validateOzonPromotion(state){
  if(state===undefined)return;
  const invalid=()=>{throw Error('Повреждены данные отчёта «Поиск и продвижение Ozon».');};
  if(!state||!Array.isArray(state.products))invalid();
+ const history=state.campaignHistory;
+ if(history!==undefined&&(!history||typeof history.client!=='string'||!history.client||
+  !Array.isArray(history.campaigns)||history.campaigns.some(item=>!item||typeof item.id!=='string'||!skuId(item.id)||
+   typeof item.state!=='string'||typeof item.title!=='string'||
+   [item.created,item.archived,item.firstOutsideArchive,item.lastOutsideArchive].some(day=>day!==null&&!validDay(day)))))invalid();
  const ids=new Set();
  for(const product of state.products){
   if(!product||typeof product.id!=='string'||!product.id||ids.has(product.id)||
