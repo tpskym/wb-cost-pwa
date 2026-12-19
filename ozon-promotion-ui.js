@@ -340,7 +340,7 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
  let active=state.tab??'queries',pending,dialog,disposed=false,manualKey,pasted=false;
  let dailyView=Object.hasOwn(dailyViewLabels,state.dailyView)?state.dailyView:'summary';
  let performanceAccess=performanceCredentials(window);
- let campaignOptions=new Map();
+ let campaignOptions=new Map(),showArchived=null;
  let selectedCampaigns=new Set(state.dailyCampaignFilter?.client===performanceAccess.id?state.dailyCampaignFilter.ids:[]);
  root.innerHTML=`<section class="panel ozon-analytics promotion-report">
   <div class="analytics-heading"><h1>Поиск и продвижение Ozon</h1>
@@ -391,6 +391,7 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
      <button type="button" class="ui-select" aria-haspopup="dialog" aria-labelledby="promotion-campaign-label promotion-campaign-name"
       data-promotion-campaign><span id="promotion-campaign-name">Все кампании</span></button>
     </div>
+    <button type="button" data-toggle-archived hidden></button>
    </div>
    <details class="analytics-help promotion-import-help" data-performance-setup ${performanceAccess.id?'':'open'}><summary>Доступ к Ozon Performance API</summary>
     <p>Установите <a href="./workshop-ozon-performance.zip" download>расширение «Мастерская — Ozon Performance API»</a> для Chrome или Edge.</p>
@@ -428,6 +429,9 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
  performanceSecret.required=!performanceAccess.secret;
  if(performanceAccess.secret)performanceSecret.placeholder='Сохранён на этом устройстве';
  const campaignButton=$('[data-promotion-campaign]');
+ const archiveButton=$('[data-toggle-archived]');
+ const includesArchive=()=>showArchived??(filters.to<dailyToday);
+ archiveButton.onclick=()=>{showArchived=!includesArchive();draw();};
  const status=$('[data-promotion-status]'),accessNote=$('[data-query-access-note]');
  const queryResults=$('[data-query-results]'),dailyResults=$('[data-daily-results]');
  const cartChart=$('[data-promotion-cart-chart]');
@@ -502,6 +506,7 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
  function remember(event){
   filters.from=from.value;
   filters.to=to.value;
+  showArchived=null;
   if(event.target===from&&validFrom(filters.from)){
    try{window.localStorage.setItem(dailyFromKey,filters.from);}catch{}
   }
@@ -558,9 +563,19 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
    const inPeriod=({day})=>day>=filters.from&&day<=filters.to;
    const periodRows=groups.flatMap(group=>group.rows.filter(inPeriod));
    const hidden=hiddenArchivedCampaigns(available,periodRows,filters);
+   // For a report ending today, the current status takes priority over
+   // historical clicks and late orders. Keep the unfiltered period totals.
+   const archived=new Set(available.filter(c=>c.state==='CAMPAIGN_STATE_ARCHIVED').map(c=>c.id));
+   const included=includesArchive();
+   const archiveCount=[...archived].filter(id=>!hidden.has(id)).length;
+   archiveButton.hidden=!archiveCount;
+   archiveButton.disabled=Boolean(pending);
+   archiveButton.textContent=(included?'Скрыть архивные':'Показать архивные')+' · '+archiveCount;
+   archiveButton.title='Влияет на детализацию по кампаниям и товарам. Общие итоги включают все кампании.';
+   if(!included)for(const id of archived)hidden.add(id);
    for(const id of hidden)campaignIds.delete(id);
    const effectiveSelection=new Set([...selectedCampaigns].filter(id=>!hidden.has(id)));
-   const campaignName=id=>names.get(id)?.trim()||'Без названия';
+   const campaignName=id=>(names.get(id)?.trim()||'Без названия')+(archived.has(id)?' · Архив':'');
    campaignOptions=new Map([...campaignIds].sort().map(id=>[id,campaignName(id)+' · № '+id]));
    const selection=[...effectiveSelection].map(id=>campaignOptions.get(id));
    campaignButton.querySelector('span').textContent=selection.length>1?'Выбрано '+selection.length:selection[0]??'Все кампании';
@@ -925,6 +940,7 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
   try{savePerformanceCredentials(window,{id,secret});}
   catch{message('Браузер не разрешил сохранить доступ к Performance API.');return;}
   if(id!==performanceAccess.id){
+   showArchived=null;
    selectedCampaigns.clear();
    delete state.dailyCampaignFilter;
    catalogueCheck=undefined;
@@ -944,6 +960,7 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
   try{savePerformanceCredentials(window,{});}
   catch{message('Браузер не разрешил удалить сохранённый доступ.');return;}
   performanceAccess={id:'',secret:''};
+  showArchived=null;
   selectedCampaigns.clear();
   delete state.dailyCampaignFilter;
   catalogueCheck=undefined;

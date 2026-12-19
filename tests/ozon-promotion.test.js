@@ -1100,7 +1100,10 @@ test('CPC loads without a catalogue, keeps archived and replaced SKUs and surviv
  assert.equal(root.querySelector('[data-promotion-view="products"]').closest('[role=tablist]').hidden,false);
  assert.equal(clicks(),'18');
  assert.match(root.querySelector('[data-campaign-skus]').textContent,/111 · 15.12.2026.*222 · 17.12.2026/s);
+ assert.doesNotMatch(root.querySelector('.promotion-breakdown-table').textContent,/Архив/);
+ root.querySelector('[data-toggle-archived]').click();
  assert.match(root.querySelector('.promotion-breakdown-table').textContent,/Архив/);
+ assert.equal(clicks(),'18');
  assert.equal(root.querySelector('.promotion-chart-total strong').textContent,'3 шт.');
  dispose();
  products=[{id:'one',sku:article},{id:'two',sku:article}];
@@ -1115,6 +1118,8 @@ test('CPC loads without a catalogue, keeps archived and replaced SKUs and surviv
  lookup='ok';
  await root.querySelector('[data-load-performance]').onclick();
  assert.equal(clicks(),'18');
+ assert.equal(root.querySelectorAll('[data-promotion-rows]').length,2);
+ root.querySelector('[data-toggle-archived]').click();
  assert.equal(root.querySelectorAll('[data-promotion-rows]').length,3);
  assert.equal(root.querySelector('[data-catalogue-check]'),null);
  assert.equal(data.products.find(item=>item.id==='one').performance.rows[0].clicks,6);
@@ -1208,6 +1213,12 @@ test('archived campaigns follow the selected Moscow days in both breakdowns and 
  const settle=()=>new Promise(resolve=>setImmediate(resolve));
  await settle();
  const picker=root.querySelector('[data-promotion-campaign]');
+ const toggle=()=>root.querySelector('[data-toggle-archived]');
+ const changeTo=value=>{
+  const input=root.querySelector('[name="to"]');
+  input.value=value;
+  input.dispatchEvent(new window.Event('input',{bubbles:true}));
+ };
  const changeFrom=value=>{
   const input=root.querySelector('[name="from"]');
   input.value=value;
@@ -1223,15 +1234,26 @@ test('archived campaigns follow the selected Moscow days in both breakdowns and 
   doc.querySelector('dialog').close();
  };
  assert.equal(data.products.length,5);
+ check(['1000','5000']);
+ assert.equal(toggle().textContent,'Показать архивные · 2');
+ toggle().click();
+ check(['1000','3000','4000','5000']);
+ assert.equal(toggle().textContent,'Скрыть архивные · 2');
+ toggle().click();
+ check(['1000','5000']);
+ changeTo(from);
  check(['1000','3000','4000','5000']);
  picker.click();
  doc.querySelector('dialog input[value="3000"]').checked=true;
  doc.querySelector('dialog form').onsubmit({preventDefault(){}});
  checkSelected('Вчера');
+ changeTo(to);
  changeFrom(to);
  assert.equal(picker.textContent.trim(),'Все кампании');
  check(['1000','5000']);
  changeFrom(from);
+ check(['1000','5000']);
+ changeTo(from);
  checkSelected('Вчера');
  function checkSelected(title){
   assert.match(picker.textContent,new RegExp(title));
@@ -1246,6 +1268,8 @@ test('archived campaigns follow the selected Moscow days in both breakdowns and 
  assert.equal(root.querySelectorAll('[data-promotion-rows]').length,2);
  assert.doesNotMatch(root.querySelector('[data-daily-results]').textContent,/Старая|Вчера|С показами/);
  changeFrom(from);
+ assert.equal(root.querySelectorAll('[data-promotion-rows]').length,2);
+ changeTo(from);
  assert.equal(root.querySelectorAll('[data-promotion-rows]').length,4);
  assert.equal(data.products.length,5);
 });
