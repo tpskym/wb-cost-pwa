@@ -248,7 +248,7 @@ test('cost presets set only the corresponding marketplace sale-price draft',()=>
  assert.equal(field(ozonCell,'price'),'300');
  assert.equal(field(ozonCell,'minimum'),'220');
  assert.equal(field(wbCell,'price'),'235.8');
- const reserveButton=cell=>[...cell.querySelectorAll('[data-price-preset]')].find(button=>button.getAttribute('aria-label').startsWith('ROI 80% + 10 ₽'));
+ const reserveButton=cell=>[...cell.querySelectorAll('[data-price-preset]')].find(button=>button.getAttribute('aria-label').startsWith('ROI 80% + ДРР 15%'));
  reserveButton(wbCell).click();
  assert.equal(field(wbCell,'price'),'320.4');
  assert.equal(field(ozonCell,'price'),'300');

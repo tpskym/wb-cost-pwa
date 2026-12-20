@@ -218,8 +218,10 @@ export function filterPriceArticles(database,{market='all',query='',groups=null,
  for(const snapshot of database.stockSnapshots||[])for(const row of snapshot.rows){skus.add(row.sku);const key=snapshot.source.split('-')[0]+':'+row.sku;if(!stockRows.has(key))stockRows.set(key,[]);stockRows.get(key).push(row);}
  return [...skus].filter(Boolean).filter(sku=>{const product=products.get(sku);if(groups&&!groups.has(product?.productGroup||'__ungrouped__'))return false;if(![sku,product?.name,product?.productGroup,names.get(sku)].filter(Boolean).join(' ').toLocaleLowerCase('ru').includes(q))return false;return markets.some(m=>{const row=priceRows.get(m+':'+sku),effective=row?.market==='wb'?(calculatedWBPrice(row.base,row.discount)??row.price):row?.price,hasPrice=row||snapshots.has(m)?Number.isFinite(effective)&&effective>0:null,hasStock=stockPresence(stockRows.get(m+':'+sku)||[]);return presenceMatches(hasPrice,price)&&presenceMatches(hasStock,stock);});}).sort((a,b)=>a.localeCompare(b,'ru',{numeric:true}));
 }
+export const roiDrrPercent=15;
+export const roiDrrLabel=`ROI 80% + ДРР ${roiDrrPercent}%`;
 const costPriceKinds=[
- ['breakEven','Без убытка'],['minimumWorking','Минимальная'],['suggested','Предлагаемая'],['roiWithReserve','ROI 80% + 10 ₽']
+ ['breakEven','Без убытка'],['minimumWorking','Минимальная'],['suggested','Предлагаемая'],['roiWithReserve',roiDrrLabel]
 ];
 
 function costPriceMarkup(prices,market,{disabled,editable,missing,values}){

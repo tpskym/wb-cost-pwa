@@ -24,8 +24,8 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {openCostReport} from './cost-report.js?v=0.2.430';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.392';
-import {mountReleaseHistory} from './release-history.js?v=0.2.525';
-import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.522';
+import {mountReleaseHistory} from './release-history.js?v=0.2.526';
+import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,roiDrrLabel,roiDrrPercent,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.526';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
 import {printProductLabel,groupLabelDesignPrompt,labelDesignPrompt,openStockLabelDialog,readLabelPdf} from './product-labels.js?v=0.2.429';
@@ -40,7 +40,7 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.525';
+const APP_VERSION='0.2.526';
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.433';
 import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.523';
@@ -1570,10 +1570,9 @@ function fbsPriceTargets(p,r,market){
  const {key,atZero,limit,threshold}=plan;
  const workingProfit=atZero.cost*0.4;
  const suggestedProfit=atZero.cost*0.8;
- const roiWithReserveProfit=suggestedProfit+10;
  const minimumWorking=threshold(workingProfit);
  const suggested=threshold(suggestedProfit);
- const roiWithReserve=threshold(roiWithReserveProfit);
+ const roiWithReserve=threshold(suggestedProfit,roiDrrPercent);
  const atLimit=market==='ozon'&&(minimumWorking===null||suggested===null||roiWithReserve===null)
   ? marketplaceProfitAmount(p,r,key,limit) : null;
  return {
@@ -1583,7 +1582,6 @@ function fbsPriceTargets(p,r,market){
   roiWithReserve,
   workingProfit,
   suggestedProfit,
-  roiWithReserveProfit,
   atLimit,
   partial:atZero.partial
  };
@@ -1621,6 +1619,9 @@ function fbsPriceTargetContent(p,r,market){
    const reference=market==='wb'?salePrice/0.8:salePrice*2;
    referencePrice=`<small class="fbs-reference-price">${label}<b data-fbs-reference-price>${capped?rub(reference):amount(reference)}</b></small>`;
   }
+  if(kind==='roi-with-reserve'&&salePrice!==null){
+   referencePrice=`<small class="fbs-reference-price">Реклама · ${roiDrrPercent}% цены<b data-fbs-roi-with-reserve-ads>${amount(salePrice*roiDrrPercent/100)}</b></small>`;
+  }
   return `<dd>
    <strong data-fbs-${kind}>${capped?rub(salePrice):value(price)}</strong>
    <small>${capped?'Прибыль при лимите · % от себестоимости':description}</small>
@@ -1644,8 +1645,8 @@ function fbsPriceTargetContent(p,r,market){
    ${renderTarget('suggested',prices.suggested,prices.suggestedProfit,'Целевая прибыль · 80% от себестоимости')}
   </div>
   <div class="fbs-roi-with-reserve-price">
-   <dt>ROI 80% + 10 ₽</dt>
-   ${renderTarget('roi-with-reserve',prices.roiWithReserve,prices.roiWithReserveProfit,'Целевая чистая прибыль до вычета 10 ₽')}
+   <dt>${roiDrrLabel}</dt>
+   ${renderTarget('roi-with-reserve',prices.roiWithReserve,prices.suggestedProfit,'Целевая прибыль после вычета рекламы')}
   </div>
  </dl>`;
  return `<h4>${title} · цены от</h4>${content}${marketplaceCardPriceContent(p,market)}`;
