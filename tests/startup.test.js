@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,readFile,readdir,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {gunzipSync} from 'node:zlib';
+import {fileURLToPath} from 'node:url';
+import {releases} from '../release-history.js';
+
+test('Pages ships a small independent loader and a complete recoverable release',async t=>{
+ const cwd=fileURLToPath(new URL('../',import.meta.url));
+ const out=await mkdtemp(join(tmpdir(),'workshop-boot-'));
+ t.after(()=>rm(out,{recursive:true,force:true}));
+ execFileSync(process.execPath,['scripts/build-startup.mjs',out],{cwd});
+ const html=await readFile(join(out,'index.html'),'utf8');
+ const worker=await readFile(join(out,'sw.js'),'utf8');
+ const dir=(await readdir(out)).find(name=>name.startsWith('boot-'));
+ assert.ok(dir.startsWith('boot-'+releases[0][0]+'-'));
+ assert.ok(Buffer.byteLength(html)<6000);
+ assert.ok(html.includes(dir)&&worker.includes(dir));
+ assert.doesNotMatch(html,/<link rel="stylesheet"|<script[^>]+ src=/);
+ const file=part=>readFile(join(out,dir,part+'.bin'));
+ const whole=await file('all');
+ const chunks=(await readdir(join(out,dir))).length-1;
+ const parts=await Promise.all(Array.from({length:chunks},(_,i)=>file(i)));
+ assert.ok(parts.every(b=>b.length<=4096));
+ assert.deepEqual(Buffer.concat(parts),whole);
+ assert.ok(html.includes(createHash('sha256').update(whole).digest('hex')));
+ const [css,code]=JSON.parse(gunzipSync(whole));
+ assert.equal(css,await readFile(join(cwd,'style.css'),'utf8'));
+ assert.ok(code.includes('costs-android-copy')&&code.includes(releases[0][0]));
+ assert.doesNotMatch(code,/import\(["']\./);
+ assert.ok(code.includes('pdf.worker.min.mjs')&&code.includes('model-preview-runtime.js'));
+});

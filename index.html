@@ -1,1 +1,38 @@
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#172c29"><title>Себестоимость · Мастерская</title><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css?v=0.2.530"></head><body><div id="app"></div><div id="toast" role="status"></div><script type="module" src="app.js?v=0.2.530"></script></body></html>
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#172c29">
+<title>Себестоимость · Мастерская</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+#boot{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:#f5f6f2;color:#243732;font:16px/1.5 system-ui,sans-serif}
+#boot section{width:min(380px,85vw)}
+#boot strong{font-size:24px}
+#boot p{color:#486152;margin:10px 0 20px}
+#boot button{border:0;border-radius:10px;background:#385d49;color:white;font:600 16px system-ui;padding:12px 18px;min-height:44px;cursor:pointer}
+</style>
+</head>
+<body>
+<div id="boot"><section><strong>Мастерская</strong><p id="boot-status" role="status">Загружаем приложение…</p><button hidden id="boot-retry" type="button">Повторить загрузку</button></section></div>
+<div id="app"></div><div id="toast" role="status"></div>
+<script>
+document.getElementById('boot-retry').onclick=()=>location.reload();
+</script>
+<script type="module">
+const link=document.createElement('link');
+link.rel='stylesheet';link.href='style.css?v=0.2.531';
+document.head.append(link);
+try{
+ await import('./app.js?v=0.2.531');
+ document.getElementById('boot').remove();
+}catch(error){
+ console.error(error);
+ document.getElementById('boot-status').textContent='Не удалось открыть приложение.';
+ document.getElementById('boot-retry').hidden=false;
+}
+</script>
+</body>
+</html>
