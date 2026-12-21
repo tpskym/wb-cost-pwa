@@ -1,4 +1,53 @@
-import {calculateManual} from './calc.js?v=0.2.430';
+import {calculateManual} from './calc.js?v=0.2.495';
+import {configuredCostPrices} from './expenses.js?v=0.2.392';
+
+// The seller article and the numeric Ozon SKU are different identifiers.
+// Prefer an exact offer match on a downloaded card to historical mappings.
+function cardSkus(products){
+ const result=new Map();
+ for(const product of products){
+  const draft=product.listingDrafts?.ozon;
+  if(draft?.mode!=='update')continue;
+  const article=String(draft.loadedId??'').trim();
+  const sku=/^https:\/\/www\.ozon\.ru\/product\/(\d{1,20})\/?$/.exec(draft.productURL)?.[1];
+  if(!article||!sku)continue;
+  if(!result.has(article))result.set(article,new Set());
+  result.get(article).add(sku);
+ }
+ return result;
+}
+
+export function androidCosts(database){
+ const cards=cardSkus(database.products);
+ const history=new Map((database.ozonPromotion?.products??[]).map(row=>[row.id,row.performance?.lookup?.skus]));
+ const counts=new Map(),owners=new Map();
+ const rows=database.products.map(product=>{
+  const article=product.sku.trim();
+  counts.set(article,(counts.get(article)??0)+1);
+  const skus=new Set(cards.get(article)??history.get(product.id)??[]);
+  for(const sku of skus){
+   if(!owners.has(sku))owners.set(sku,article);
+   else if(owners.get(sku)!==article)owners.set(sku,null);
+  }
+  return {product,article,skus};
+ });
+ const items=[];
+ let partial=0;
+ for(const {product,article,skus} of rows){
+  if(!article||article.length>512||/[\u0000-\u001f\u007f-\u009f]/.test(article)||counts.get(article)>1)continue;
+  const result=calculateManual({...product,values:{...product.values,...configuredCostPrices(database,product)}});
+  const costKop=Math.round(result.cost*100);
+  if(result.invalid.length||!Number.isSafeInteger(costKop)||costKop<=0)continue;
+  if(result.missing.length)partial++;
+  const ozonSkus=[...skus].filter(sku=>/^[1-9]\d{0,19}$/.test(sku)&&owners.get(sku)===article);
+  items.push({article,costKop,ozonSkus});
+ }
+ if(!items.length)throw Error('Для копирования нужен хотя бы один товар с уникальным артикулом и положительной себестоимостью.');
+ const text=JSON.stringify({format:'workshop-costs-v1',items});
+ if(new TextEncoder().encode(text).length>900000)throw Error('Данные не помещаются в буфер Android. Максимум 900 КБ.');
+ return {text,count:items.length,skipped:rows.length-items.length,partial};
+}
+
 const money=n=>Number.isFinite(n)?n.toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₽':'—';
 export function costReportData(products){return products.map(p=>({product:structuredClone(p),result:calculateManual(structuredClone(p))}));}
 // Embed rendered pages to preserve Cyrillic fonts without external font downloads.
