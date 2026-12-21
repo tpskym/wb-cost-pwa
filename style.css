@@ -556,7 +556,7 @@ main[data-workspace="prices"]{max-width:none}
 .price-product>[data-price-photo-sku]{display:block;min-width:0;min-height:0}
 .price-product .table-product-image{width:min(54px,100%);height:72px;border-radius:10px}
 .price-product .table-product-image:has(.table-product-photo:not([hidden])){width:100%;height:100%}
-:is(.price-product,.stock-cluster-table,.product-orders-table,.analytics-cluster-table,.funnel-product-picker) .table-photo-placeholder:has(+ .table-product-photo:not([hidden])){display:none}
+:is(.price-product,.stock-cluster-table,.product-orders-table,.analytics-cluster-table,.cluster-shipment,.funnel-product-picker) .table-photo-placeholder:has(+ .table-product-photo:not([hidden])){display:none}
 .price-product .table-product-photo{object-position:left top}
 .ozon-auto-actions:not([hidden]){display:grid;gap:10px;margin-top:18px;padding-top:16px;border-top:1px solid #dfe6d8;min-width:0}
 .ozon-auto-actions strong{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;font-size:14px}
@@ -1717,26 +1717,37 @@ dialog.photo-batch{width:min(92vw,780px);max-height:90dvh;overflow:auto;padding:
 .cluster-planning .cluster-supply{color:#295a39;font-weight:750;background-color:#f0f6e8}
 .cluster-planning .analytics-cluster-group .cluster-supply{background-color:#dbe9d1}
 .cluster-plan{display:grid;gap:16px;margin-top:24px;padding-top:24px;border-top:1px solid #dfe5d8}
-.cluster-plan-heading,.cluster-shipment li{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.cluster-plan :is(h2,h3,p,ul){margin:0}
+.cluster-plan-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.cluster-plan :is(h2,h3,p){margin:0}
 .cluster-plan h2{font-size:21px}
 .cluster-plan p{color:#526453;font-size:14px;line-height:1.55}
 .cluster-plan .cluster-plan-warning{padding:12px 16px;background:#fff3d9;color:#644813;border-radius:10px}
-.cluster-plan-heading>strong,.cluster-shipment li>strong{flex:none;color:#315b33;font-size:16px;font-variant-numeric:tabular-nums}
+.cluster-plan-heading>strong,.cluster-shipment td strong{flex:none;color:#315b33;font-size:16px;font-variant-numeric:tabular-nums}
 .cluster-plan>.cluster-plan-heading>strong{padding:8px 14px;background:#e5efda;border-radius:10px}
 .cluster-shipment{border-radius:12px;overflow:hidden;border:1px solid #dfe5d8}
 .cluster-shipment .cluster-plan-heading{padding:16px 20px;background:#edf3e6}
 .cluster-shipment h3{font-size:16px;overflow-wrap:anywhere;min-width:0}
-.cluster-shipment ul{padding:0;list-style:none}
-.cluster-shipment li{padding:14px 20px;border-top:1px solid #e5eade;font-size:14px;font-weight:600}
-.cluster-shipment li>div,.cluster-shipment small{min-width:0;overflow-wrap:anywhere}
+.cluster-shipment table{border-collapse:collapse;table-layout:fixed;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
+.cluster-shipment :is(th,td){padding:14px 20px;text-align:left;overflow-wrap:anywhere;border-top:1px solid #e5eade}
+.cluster-shipment thead th{padding-block:11px;background:#f8faf6;color:#4b6151;font-size:13px;font-weight:600}
+.cluster-shipment tr>:nth-child(2){width:20%;text-align:center}
+.cluster-shipment tr>:last-child{width:19%;text-align:right}
+.cluster-shipment tbody td:nth-child(2){font-size:17px;font-weight:650}
+.cluster-shipment tbody th{font-weight:600}
+.cluster-shipment .table-product-copy,.cluster-shipment small{min-width:0;overflow-wrap:anywhere}
 .cluster-shipment .sku-with-copy{align-items:center;margin-top:4px}
 .cluster-shipment small{font-size:13px;font-weight:400;color:#536558}
 .cluster-shipment .sku-copy-button,.cluster-planning .sku-copy-button{min-width:44px;min-height:44px;border-radius:9px}
 @media(max-width:750px){
  .cluster-planning .table-product-with-photo{align-items:flex-start;flex-wrap:wrap}
  .cluster-planning .table-product-copy{flex:1 1 124px}
- .cluster-shipment li,.cluster-shipment .cluster-plan-heading{padding:12px 14px}
+ .cluster-shipment .cluster-plan-heading{padding:12px 14px}
+ .cluster-shipment :is(th,td){padding:10px 6px}
+ .cluster-shipment thead th{font-size:12px;padding-inline:3px}
+ .cluster-shipment tr>:nth-child(2){width:22%}
+ .cluster-shipment tr>:last-child{width:29%}
+ .cluster-shipment .table-product-with-photo{align-items:flex-start;flex-wrap:wrap;gap:8px}
+ .cluster-shipment .table-product-copy{flex:1 1 124px}
  .cluster-shipment .sku-with-copy{flex-wrap:wrap}
  .cluster-planning thead th:not(:first-child){width:19%;overflow-wrap:anywhere;font-size:12px;padding-inline:3px}
  .cluster-planning thead th:last-child{width:24%}

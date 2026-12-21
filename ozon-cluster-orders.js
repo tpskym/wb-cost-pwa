@@ -146,7 +146,15 @@ export function summarizeOzonClusters(postings,stockRows,{sku='',scheme='all',pr
   ...clusterAvailableStock(stockRows?.filter(row=>!sku||row.sku===sku)??[])};
 }
 
-function renderSupplyPlan(sections){
+function renderClusterProduct(product,productsBySku){
+ return `<div class="table-product-with-photo">
+      ${tableProductPhoto(product,productsBySku.get(product.sku),'ozon')}
+      <span class="table-product-copy"><strong>${escape(product.name)}</strong>${product.sku?`
+       <span class="sku-with-copy analytics-cluster-sku">${product.name!==product.sku?`<small>${escape(product.sku)}</small>`:''}${skuCopyButton(product.sku)}</span>`:''}</span>
+     </div>`;
+}
+
+function renderSupplyPlan(sections,productsBySku,period,monthly){
  const groups=sections.map(({name,products})=>{
   const items=products.filter(p=>p.orders>=2&&p.supply>0);
   return {name,items,units:items.reduce((sum,p)=>sum+p.supply,0)};
@@ -155,12 +163,18 @@ function renderSupplyPlan(sections){
  const skipped=sections.some(s=>s.products.some(p=>p.orders>=2&&p.supply===null));
  return `<section class="cluster-plan" aria-labelledby="cluster-plan-title">
   <div class="cluster-plan-heading"><h2 id="cluster-plan-title">План поставок</h2><strong>${integers.format(units)} шт.</strong></div>
-  <p>Только товары с нехваткой и минимум двумя заказами в одном кластере за выбранный период.</p>
+  <p>${period} · Только товары с нехваткой и минимум двумя заказами в одном кластере.</p>
   ${skipped?'<p class="cluster-plan-warning">Некоторые позиции пропущены. Для них не удалось определить кластер, артикул или полный остаток.</p>':''}
   ${groups.length?groups.map(group=>`<section class="cluster-shipment">
    <div class="cluster-plan-heading"><h3>${escape(group.name)}</h3><strong>${integers.format(group.units)} шт.</strong></div>
-   <ul>${group.items.map(p=>`<li><div>${escape(p.name)}<span class="sku-with-copy"><small>${escape(p.sku)}</small>${skuCopyButton(p.sku)}</span></div>
-    <strong>${integers.format(p.supply)} шт.</strong></li>`).join('')}</ul>
+   <table aria-label="Поставка · ${escape(group.name)}">
+    <thead><tr><th scope="col">Товар</th><th scope="col">Заказы за ${monthly?'месяц':'период'}</th><th scope="col">Поставить</th></tr></thead>
+    <tbody>${group.items.map(p=>`<tr>
+     <th scope="row">${renderClusterProduct(p,productsBySku)}</th>
+     <td>${integers.format(p.orders)}</td>
+     <td><strong>${integers.format(p.supply)} шт.</strong></td>
+    </tr>`).join('')}</tbody>
+   </table>
   </section>`).join(''):`<p>${skipped?'Нет позиций с подтверждённой нехваткой.':'Поставки не требуются.'}</p>`}
  </section>`;
 }
@@ -174,11 +188,7 @@ function renderResults({sections,orders,available,partial,supply},productsBySku,
     <thead><tr><th scope="col">Кластер / товар</th><th scope="col">Заказы за период</th><th scope="col">Остаток FBO, шт.</th>${planning?'<th scope="col">Поставить, шт.</th>':''}</tr></thead>
     ${sections.map(section=>`<tbody>
      <tr class="analytics-cluster-group${section.unnamed?' analytics-cluster-unknown':''}"><th scope="rowgroup">${escape(section.name)}</th>${counts(section)}</tr>
-     ${section.products.map(product=>`<tr><th scope="row"><div class="table-product-with-photo">
-      ${tableProductPhoto(product,productsBySku.get(product.sku),'ozon')}
-      <span class="table-product-copy"><strong>${escape(product.name)}</strong>${product.sku?`
-       <span class="sku-with-copy analytics-cluster-sku">${product.name!==product.sku?`<small>${escape(product.sku)}</small>`:''}${skuCopyButton(product.sku)}</span>`:''}</span>
-     </div></th>${counts(product)}</tr>`).join('')}
+     ${section.products.map(product=>`<tr><th scope="row">${renderClusterProduct(product,productsBySku)}</th>${counts(product)}</tr>`).join('')}
     </tbody>`).join('')}
     <tfoot><tr><th scope="row">Всего</th>${counts({orders,available,partial,supply})}</tr></tfoot>
    </table>
@@ -249,6 +259,9 @@ export function mountOzonClusterOrders({root,state={},database,getCredentials,ge
    (report.scheme==='all'||report.scheme===filters.scheme);
   const stocks=snapshot(),productsBySku=new Map(getProducts().map(product=>[text(product.sku),product]));
   const data=summarizeOzonClusters(available?report.postings:null,stocks?.rows,{...filters,productsBySku,queriedSkus:stocks?.queriedSkus});
+  // The FBO lookup already returned Ozon photos, including for SKUs outside the catalogue.
+  const photos=stocks?.photos;
+  if(photos?.size)for(const section of data.sections)for(const product of section.products)product.imageUrl=photos.get(product.sku);
   const period=validDay(filters.from)&&validDay(filters.to)?`${dateLabel(filters.from)} — ${dateLabel(filters.to)}`:'';
   const stockTime=stocks?.updatedAt.toLocaleString('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'});
   const details=[
@@ -260,8 +273,11 @@ export function mountOzonClusterOrders({root,state={},database,getCredentials,ge
     `<p class="analytics-empty">${available||stocks?'По выбранным условиям строк нет.':'Выберите период и загрузите заказы.'}</p>`)+
    '<p class="analytics-coverage">Заказы считаются по уникальным номерам, включая отмены. Остаток FBO — товары, доступные к продаже на складах кластера. «—» означает, что данных нет, «+ ?» — что остаток известен частично.</p>'+
    (planning&&available&&stocks?
-    '<p class="analytics-coverage">Поставить = заказы за период минус доступный остаток FBO. Нехватка считается отдельно по каждому артикулу и кластеру.</p>'+renderSupplyPlan(data.sections):'');
-  bindTablePhotos(result,database);
+    '<p class="analytics-coverage">Поставить = заказы за период минус доступный остаток FBO. Нехватка считается отдельно по каждому артикулу и кластеру.</p>'+
+    renderSupplyPlan(data.sections,productsBySku,period,filters.from===monthBefore(filters.to)):'');
+  const photoDatabase=photos?.size&&database?.products?{...database,products:database.products.map(p=>
+   !p.marketplaceImageUrl&&photos.has(p.sku)?{...p,marketplaceImageUrl:photos.get(p.sku)}:p)}:database;
+  bindTablePhotos(result,photoDatabase);
  }
  function change(){
   remember();
@@ -329,10 +345,10 @@ export function mountOzonClusterOrders({root,state={},database,getCredentials,ge
    if(withOrders)operations.push(load(orderStatus,'заказы Ozon',
     onProgress=>requestOzonClusterOrders(period,selection.scheme,credentials,{request,signal,onProgress}),
     postings=>{state.report={clientId:account,from:selection.from,to:selection.to,scheme:selection.scheme,postings};}));
-   const queriedSkus=new Set();
+   const queriedSkus=new Set(),photos=new Map();
    if(withStocks)operations.push(load(stockStatus,'остатки Ozon FBO',
-    onProgress=>loadStocks(credentials,{signal,onProgress,queriedSkus}),
-    rows=>{state.stocks={clientId:account,updatedAt:now(),rows,queriedSkus};}));
+    onProgress=>loadStocks(credentials,{signal,onProgress,queriedSkus,photos}),
+    rows=>{state.stocks={clientId:account,updatedAt:now(),rows,queriedSkus,photos};}));
    await Promise.all(operations);
   }finally{
    controller=null;

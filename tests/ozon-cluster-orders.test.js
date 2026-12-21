@@ -170,14 +170,15 @@ test('desktop clusters refresh on every entry, sum individual shortages and filt
  const calls=[];
  let stockCalls=0,amount=5,now='2026-11-15T21:15:00Z',offline=false;
  const orders=(sku,count,cluster='Казань')=>Array.from({length:count},(_,i)=>posting(sku+i,sku+i,cluster,3,sku));
- const dispose=mountOzonClusterOrders({root,now:()=>new Date(now),getCredentials:()=>({ozonClient:'123',ozonKey:'key'}),
+ const dispose=mountOzonClusterOrders({root,getProducts:()=>[{id:'tray-id',sku:'tray',name:'Лоток'}],now:()=>new Date(now),getCredentials:()=>({ozonClient:'123',ozonKey:'key'}),
   request:async(op,credentials,body)=>{
    calls.push({op,body});
    return {postings:op==='ozonFbs'?[...orders('tray',10),posting('another','tray0','Казань',1,'tray'),
     ...orders('single',1),...orders('excess',2),...orders('low',2),...orders('partial',3)]:[]};
   },
-  loadStocks:async()=>{
+  loadStocks:async(_credentials,{photos})=>{
    stockCalls++;
+   photos.set('low','https://cdn1.ozone.ru/low.jpg');
    if(offline)throw Error('Нет сети');
    return [stock('1','Казань','tray',3,'Лоток'),stock('1','Казань','tray',amount),stock('1','Казань','single',0),
     stock('1','Казань','excess',20),stock('1','Казань','low',0),stock('1','Казань','partial',1),stock('1','Казань','partial',null)];
@@ -201,18 +202,27 @@ test('desktop clusters refresh on every entry, sum individual shortages and filt
  assert.equal(plan().querySelector('h3').textContent,'Казань');
  assert.deepEqual([...plan().querySelectorAll('[data-copy-sku]')].map(el=>el.dataset.copySku).sort(),['low','tray']);
  assert.equal(plan().querySelector('strong').textContent,'4 шт.');
+ const shipmentRow=sku=>plan().querySelector('[data-copy-sku="'+sku+'"]').closest('tr');
+ assert.deepEqual([...plan().querySelectorAll('thead th')].map(th=>th.textContent),['Товар','Заказы за месяц','Поставить']);
+ assert.deepEqual([...shipmentRow('tray').querySelectorAll('td')].map(td=>td.textContent),['10','2 шт.']);
+ assert.equal(shipmentRow('tray').querySelector('.table-product-image').dataset.storedPhotoProduct,'tray-id');
+ assert.equal(shipmentRow('low').cells[1].textContent,'2');
+ assert.equal(shipmentRow('low').querySelector('.table-product-image').dataset.marketplacePhotoUrl,'https://cdn1.ozone.ru/low.jpg');
  fields.from.value='2026-11-01';
+ await root.querySelector('form').onsubmit(new dom.window.Event('submit'));
+ assert.equal(plan().querySelector('thead th:nth-child(2)').textContent,'Заказы за период');
+ assert.match(plan().textContent,/01.11.2026 — 16.11.2026/);
  now='2026-11-16T21:00:00Z';
  amount=7;
  reopen();
  assert.equal(plan(),null);
  await settle();
  assert.deepEqual([fields.from.value,fields.to.value],['2026-10-17','2026-11-17']);
- assert.deepEqual([stockCalls,calls.length],[2,4]);
+ assert.deepEqual([stockCalls,calls.length],[3,6]);
  assert.deepEqual(row('tray'),['10','10','0']);
  assert.equal(plan().querySelector('strong').textContent,'2 шт.');
  fields.sku.value='single';fields.sku.dispatchEvent(new dom.window.Event('input'));
- assert.equal(plan().querySelector('li'),null);
+ assert.equal(plan().querySelector('tbody tr'),null);
  assert.equal(root.querySelector('tfoot .cluster-supply').textContent,'1');
  offline=true;
  reopen();await settle();

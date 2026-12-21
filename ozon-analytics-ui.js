@@ -1,6 +1,7 @@
 import {marketRequest} from './marketplace-api.js?v=0.2.392';
+import {mainPhoto} from './marketplace-metrics.js?v=0.2.392';
 import {accrualBreakdownVersion,analyticsGroups,dayKey,dateRange,parseAccrualTypes,fetchAccrualDay,analyticsPeriods,aggregateDays} from './ozon-analytics.js?v=0.2.392';
-import {mountOzonClusterOrders} from './ozon-cluster-orders.js?v=0.2.528';
+import {mountOzonClusterOrders} from './ozon-cluster-orders.js?v=0.2.529';
 import {loadWarehouseStocks} from './warehouse-stocks.js?v=0.2.474';
 import {mountSalesFunnel} from './sales-funnel.js?v=0.2.485';
 import {mountOzonPromotion} from './ozon-promotion-ui.js?v=0.2.525';
@@ -27,7 +28,7 @@ const standardRows={
 };
 const reports=[['accruals','Начисления WB и Ozon'],['product-orders','Заказы по товарам'],['price-profit','Цены и прибыль'],['clusters','Заказы и остатки по кластерам Ozon'],['funnel','Воронка'],['promotion','Поиск и продвижение Ozon']];
 
-function requestClusterStocks(credentials,{signal,onProgress,queriedSkus}){
+function requestClusterStocks(credentials,{signal,onProgress,queriedSkus,photos}){
  const request=async(operation,body)=>{
   signal.throwIfAborted();
   const data=await marketRequest('ozon',operation,credentials,body,(url,options)=>fetch(url,{
@@ -36,6 +37,8 @@ function requestClusterStocks(credentials,{signal,onProgress,queriedSkus}){
   if(operation==='info'){
    for(const item of data.items??data.result?.items??[]){
     if(/^\d+$/.test(item.sku)&&Number(item.sku)>0)queriedSkus.add(item.offer_id);
+    const url=mainPhoto(item.primary_image)||mainPhoto(item.images);
+    if(url&&item.offer_id)photos.set(item.offer_id,url);
    }
   }
   return data;
