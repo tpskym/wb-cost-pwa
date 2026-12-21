@@ -14,7 +14,7 @@ import {loadWBCreationErrors,loadWBStocks,loadOzonStocks,loadOzonQuality} from '
 import {actionIcon,confirmAction,categoryOf,fillOzonTypeAttribute,normalizeCategories,normalizeAttributes} from './listing-fields.js?v=0.2.392';
 import {readCatalog,downloadCatalog} from './category-catalog.js?v=0.2.491';
 import {mountListingEditor,disposeListingEditor} from './listing-editor.js?v=0.2.433';
-import {confirmWBNoDocuments,differenceFieldEditor,editDifferenceField,listingGroupDifferences,syncLocalListingGroup,readAllWBCards,wbMergeBody,copyListingForProduct,prepareWBContent,marketRequest,uploadWBPhoto,listBody,blankListing,wbUpdateDraft,ozonUpdateDraft,validateListing,redact,describeOzonRoles,ozonAccessSummary} from './marketplace-api.js?v=0.2.521';
+import {confirmWBNoDocuments,differenceFieldEditor,editDifferenceField,listingGroupDifferences,syncLocalListingGroup,readAllWBCards,wbMergeBody,copyListingForProduct,prepareWBContent,marketRequest,uploadWBPhoto,listBody,blankListing,wbUpdateDraft,ozonUpdateDraft,prepareOzonUpdate,validateListing,redact,describeOzonRoles,ozonAccessSummary} from './marketplace-api.js?v=0.2.527';
 const sharedEditSelections=new Map();
 const CREDENTIALS='workshop-marketplace-keys-v1';
 const marketplaceKeyNames=['wbToken','ozonKey','ozonClient'];
@@ -236,7 +236,19 @@ export function mountMarketplaceUI({container,product:p,owner,save,toast,lookupC
   input.onchange=()=>{firstPhotos=Array.from(input.files).sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true}));names();};
   names();$('#listing-validate').parentElement.before(box);
  }
- function checked(){const errors=editor.validate(),body=market==='wb'?prepareWBContent(JSON.parse(d.body),d.mode,d.attributeSchema||[]):JSON.parse(d.body);const checks=validateListing(market,d.mode,body);
+ const coverList=market==='ozon'&&d.mode==='update'?JSON.parse(d.body).items?.[0]?.images:null;
+ let omitCover;
+ if(Array.isArray(coverList)&&coverList.length>1){
+  const label=root.ownerDocument.createElement('label');
+  omitCover=root.ownerDocument.createElement('input');omitCover.type='checkbox';
+  label.append(omitCover,' Убрать прежнюю обложку Ozon и сделать второе фото главным при отправке');
+  for(const [index,url] of coverList.slice(0,2).entries()){
+   if(typeof url!=='string'||!url.startsWith('https://'))continue;
+   const img=root.ownerDocument.createElement('img');img.width=84;img.height=112;img.style.objectFit='contain';img.alt=index?'Второе фото':'Прежняя обложка';img.referrerPolicy='no-referrer';img.src=url;label.append(img);
+  }
+  $('#listing-send').parentElement.before(label);
+ }
+ function checked(){const errors=editor.validate(),body=market==='wb'?prepareWBContent(JSON.parse(d.body),d.mode,d.attributeSchema||[]):d.mode==='update'?prepareOzonUpdate(JSON.parse(d.body),omitCover?.checked):JSON.parse(d.body);const checks=validateListing(market,d.mode,body);
  if(firstGallery&&firstPhotos.length){
   if(!currentDisk())errors.push('Подключите Яндекс Диск в разделе API и доступы');
   if(firstPhotos.length>30)errors.push('Выберите до 30 фото');
@@ -247,7 +259,7 @@ export function mountMarketplaceUI({container,product:p,owner,save,toast,lookupC
  if($('#listing-show-media-links'))$('#listing-show-media-links').onclick=run(async()=>{const source=addManualRichImages(await loadRemoteMedia(market,d,request),$('#listing-rich-image-urls')?.value||'');renderRemoteMediaLinks($('#listing-media-links'),source);$('#listing-media-status').textContent='Получено прямых ссылок: '+source.media.length;});
  if($('#listing-download-media'))$('#listing-download-media').onclick=run(async()=>{const progress=message=>{report(message);$('#listing-media-status').textContent=message;};const source=addManualRichImages(await loadRemoteMedia(market,d,request),$('#listing-rich-image-urls')?.value||'');renderRemoteMediaLinks($('#listing-media-links'),source);progress('Получено ссылок на материалы: '+source.media.length);const archive=await buildRemoteMediaArchive(source,{onProgress:progress});const url=URL.createObjectURL(archive.blob),link=container.ownerDocument.createElement('a');link.href=url;link.download=archive.filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);progress('ZIP подготовлен: скачано '+archive.downloaded+' из '+archive.total+' файлов. Для остальных сохранены ссылки и причины.'+(market==='wb'&&!source.media.some(file=>file.kind==='rich-content')?' Рич-контент WB не получен; при необходимости добавьте ссылки вручную.':''));});
  $('#listing-validate').onclick=run(async()=>{checked();});
- $('#listing-send').onclick=run(async()=>{const body=checked(),photos=firstGallery?[...firstPhotos]:[],snapshot=d.body,platform=market;if(!await confirmAction((d.mode==='update'?'Изменить существующую':'Создать новую')+' карточку на '+market.toUpperCase()+'? Будут отправлены заполненные сведения'+(photos.length?' и '+photos.length+' фото через Яндекс Диск для '+p.sku+' за '+body.items[0].price+' ₽. Главное фото — '+photos[0].name+'.':market==='ozon'?' и ссылки на выбранные фотографии.':'. Фотографии добавляйте в кабинете WB.')))return;
+ $('#listing-send').onclick=run(async()=>{const body=checked(),photos=firstGallery?[...firstPhotos]:[],snapshot=d.body,platform=market;if(!await confirmAction((d.mode==='update'?'Изменить существующую':'Создать новую')+' карточку на '+market.toUpperCase()+'? Будут отправлены заполненные сведения'+(photos.length?' и '+photos.length+' фото через Яндекс Диск для '+p.sku+' за '+body.items[0].price+' ₽. Главное фото — '+photos[0].name+'.':omitCover?.checked?' без прежней обложки. Второе фото станет главным.':market==='ozon'?' и ссылки на выбранные фотографии.':'. Фотографии добавляйте в кабинете WB.')))return;
  if(photos.length){
   const active=()=>{if(!root.isConnected||market!==platform||p.listingDrafts.ozon!==d||snapshot!==d.body||d.mode!=='create')throw Error('Черновик изменился. Проверьте его заново');};
   active();

@@ -93,6 +93,22 @@ export function wbUpdateDraft(card){
  result.sizes=card.sizes.map(size=>Object.fromEntries(['chrtID','techSize','wbSize','skus'].filter(key=>key in size).map(key=>[key,structuredClone(size[key])])));
  return prepareWBContent([result]);
 }
+export function prepareOzonUpdate(body,omitCover=false){
+ const result=structuredClone(body);
+ for(const item of result.items){
+  const color=item.color_image;
+  if(Array.isArray(color)&&color.length>1)throw Error('Проверьте образец цвета Ozon');
+  const first=Array.isArray(color)?color[0]:color;
+  const url=typeof first==='string'?first:first?.url||first?.file_name;
+  if(first&&!url)throw Error('Не удалось прочитать образец цвета Ozon');
+  if(url)item.color_image=url;else delete item.color_image;
+  if(omitCover){
+   if(result.items.length!==1||!Array.isArray(item.images)||item.images.length<2)throw Error('Проверьте фотографии Ozon');
+   item.images.shift();
+  }
+ }
+ return result;
+}
 export function ozonUpdateDraft(info,details){
  if(!info?.offer_id||!details)throw Error('Не удалось получить все сведения товара Ozon');
  const product={...details,...info};const keys=['offer_id','name','description_category_id','type_id','price','old_price','vat','barcode','height','width','depth','dimension_unit','weight','weight_unit','attributes','complex_attributes','pdf_list','color_image','images','currency_code'];

@@ -35,3 +35,12 @@ test('WB document exemption uses fresh listing, protects documents and verifies 
  const {photos,...expected}=card;
  assert.deepEqual(writes,[[{...expected,documents:{excludeDocuments:true}}]]);
 });
+test('Ozon updates preserve swatch and only omit cover when selected',async()=>{
+ const {prepareOzonUpdate}=await import('../marketplace-api.js');
+ const draft={items:[{color_image:['https://example.com/sw.jpg'],images:['a','b','c']}]};
+ assert.deepEqual(prepareOzonUpdate(draft).items[0],{color_image:'https://example.com/sw.jpg',images:['a','b','c']});
+ assert.deepEqual(prepareOzonUpdate(draft,true).items[0].images,['b','c']);
+ assert.equal(draft.items[0].images.length,3);
+ assert.throws(()=>prepareOzonUpdate({items:[{images:['a']}]},true));
+ assert.deepEqual(prepareOzonUpdate({items:[{color_image:[]}]}).items,[{}]);
+});
