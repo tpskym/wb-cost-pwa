@@ -1,6 +1,6 @@
 import {marketRequest} from './marketplace-api.js?v=0.2.392';
 import {accrualBreakdownVersion,analyticsGroups,dayKey,dateRange,parseAccrualTypes,fetchAccrualDay,analyticsPeriods,aggregateDays} from './ozon-analytics.js?v=0.2.392';
-import {mountOzonClusterOrders} from './ozon-cluster-orders.js?v=0.2.478';
+import {mountOzonClusterOrders} from './ozon-cluster-orders.js?v=0.2.528';
 import {loadWarehouseStocks} from './warehouse-stocks.js?v=0.2.474';
 import {mountSalesFunnel} from './sales-funnel.js?v=0.2.485';
 import {mountOzonPromotion} from './ozon-promotion-ui.js?v=0.2.525';
@@ -27,17 +27,23 @@ const standardRows={
 };
 const reports=[['accruals','Начисления WB и Ozon'],['product-orders','Заказы по товарам'],['price-profit','Цены и прибыль'],['clusters','Заказы и остатки по кластерам Ozon'],['funnel','Воронка'],['promotion','Поиск и продвижение Ozon']];
 
-function requestClusterStocks(credentials,{signal,onProgress}){
- const request=(operation,body)=>{
+function requestClusterStocks(credentials,{signal,onProgress,queriedSkus}){
+ const request=async(operation,body)=>{
   signal.throwIfAborted();
-  return marketRequest('ozon',operation,credentials,body,(url,options)=>fetch(url,{
+  const data=await marketRequest('ozon',operation,credentials,body,(url,options)=>fetch(url,{
    ...options,signal:AbortSignal.any([signal,options.signal].filter(Boolean))
   }));
+  if(operation==='info'){
+   for(const item of data.items??data.result?.items??[]){
+    if(/^\d+$/.test(item.sku)&&Number(item.sku)>0)queriedSkus.add(item.offer_id);
+   }
+  }
+  return data;
  };
  return loadWarehouseStocks('ozon-fbo',request,{onProgress,wait:ms=>pause(ms,signal)});
 }
 
-export function mountAnalyticsWorkspace({root,state,database,profitForRow,calculatePriceProfit,saveOrders,savePrices,getState,commitDay,getWbState,commitWbDays,getCredentials,getProducts,getSelectedProductId,hydrateProductImages,getPromotion,savePromotion,onOpenApi}){
+export function mountAnalyticsWorkspace({root,state,database,clusterPlanning=false,profitForRow,calculatePriceProfit,saveOrders,savePrices,getState,commitDay,getWbState,commitWbDays,getCredentials,getProducts,getSelectedProductId,hydrateProductImages,getPromotion,savePromotion,onOpenApi}){
  root.innerHTML=`
   <nav class="analytics-report-list" aria-labelledby="analytics-reports-label">
    <h2 id="analytics-reports-label">Отчёты</h2>
@@ -55,7 +61,7 @@ export function mountAnalyticsWorkspace({root,state,database,profitForRow,calcul
   accruals:root=>mountAccrualAnalytics({root,getState,commitDay,getWbState,commitWbDays,getCredentials,onOpenApi}),
   'product-orders':root=>mountProductOrdersReport({root,database,state:state.productOrders??={},profitForRow,save:saveOrders,getCredentials}),
   'price-profit':root=>mountPriceProfitReport({root,database,state:state.priceProfit??={},calculateProfit:calculatePriceProfit,save:savePrices,getCredentials,onOpenApi}),
-  clusters:root=>mountOzonClusterOrders({root,state:state.clusters??={},database,getCredentials,getProducts,onOpenApi,loadStocks:requestClusterStocks}),
+  clusters:root=>mountOzonClusterOrders({root,planning:clusterPlanning,state:state.clusters??={},database,getCredentials,getProducts,onOpenApi,loadStocks:requestClusterStocks}),
   funnel:root=>mountSalesFunnel({root,state:state.funnel??={},database,getCredentials,getProducts,hydrateProductImages,onOpenApi}),
   promotion:root=>mountOzonPromotion({root,state:state.promotion??={},getCredentials,getProducts,getSelectedProductId,
    hydrateProductImages,getPromotion,savePromotion,onOpenApi})

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
-import {clusterOrdersPeriod,loadOzonClusterOrders,mountOzonClusterOrders,summarizeOzonClusters} from '../ozon-cluster-orders.js';
+import {monthBefore,clusterOrdersPeriod,loadOzonClusterOrders,mountOzonClusterOrders,summarizeOzonClusters} from '../ozon-cluster-orders.js';
 import {installSkuCopy} from '../sku-copy.js';
 
 const today='2026-11-16';
@@ -63,7 +63,7 @@ test('cluster report refreshes current stock on date changes and retains each so
  const state={};
  let client='123',calls=0,stockCalls=0,orderFailed=false,stockFailed=false,stockQuantity=5;
  const options={
-  root,state,getCredentials:()=>({ozonClient:client,ozonKey:'demo-key'}),getProducts:()=>[{sku:'stand-white',id:'local-stand'}],
+  planning:false,root,state,getCredentials:()=>({ozonClient:client,ozonKey:'demo-key'}),getProducts:()=>[{sku:'stand-white',id:'local-stand'}],
   now:()=>new Date('2026-11-16T12:00:00Z'),
   request:async operation=>{
    calls++;
@@ -155,4 +155,103 @@ test('stopping a cluster report aborts before publishing a partial result',async
   controller.abort();
   return {postings:[posting('1-1-1','1-1','Тверь',1)],has_next:false};
  },{signal:controller.signal}),{name:'AbortError'});
+});
+
+test('calendar month clamps at month end, including leap years and year changes',()=>{
+ assert.equal(monthBefore('2026-12-21'),'2026-11-21');
+ assert.equal(monthBefore('2027-01-01'),'2026-12-01');
+ assert.equal(monthBefore('2027-03-31'),'2027-02-28');
+ assert.equal(monthBefore('2028-03-31'),'2028-02-29');
+ assert.equal(monthBefore('2028-05-31'),'2028-04-30');
+});
+
+test('desktop clusters refresh on every entry, sum individual shortages and filter only the shipping plan',async t=>{
+ const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.getElementById('root');
+ const calls=[];
+ let stockCalls=0,amount=5,now='2026-11-15T21:15:00Z',offline=false;
+ const orders=(sku,count,cluster='Казань')=>Array.from({length:count},(_,i)=>posting(sku+i,sku+i,cluster,3,sku));
+ const dispose=mountOzonClusterOrders({root,now:()=>new Date(now),getCredentials:()=>({ozonClient:'123',ozonKey:'key'}),
+  request:async(op,credentials,body)=>{
+   calls.push({op,body});
+   return {postings:op==='ozonFbs'?[...orders('tray',10),posting('another','tray0','Казань',1,'tray'),
+    ...orders('single',1),...orders('excess',2),...orders('low',2),...orders('partial',3)]:[]};
+  },
+  loadStocks:async()=>{
+   stockCalls++;
+   if(offline)throw Error('Нет сети');
+   return [stock('1','Казань','tray',3,'Лоток'),stock('1','Казань','tray',amount),stock('1','Казань','single',0),
+    stock('1','Казань','excess',20),stock('1','Казань','low',0),stock('1','Казань','partial',1),stock('1','Казань','partial',null)];
+  }});
+ t.after(()=>{dispose();dom.window.close();});
+ const settle=async()=>{await new Promise(r=>setImmediate(r));assert.equal(root.querySelector('[data-clusters-stop]').hidden,true);};
+ const reopen=()=>root.dispatchEvent(new dom.window.Event('workshop:report-shown'));
+ const fields=root.querySelector('form').elements;
+ const row=sku=>[...root.querySelector('[data-copy-sku="'+sku+'"]').closest('tr').querySelectorAll('td')].map(e=>e.textContent);
+ const plan=()=>root.querySelector('.cluster-plan');
+ await settle();
+ assert.deepEqual([fields.from.value,fields.to.value],['2026-10-16','2026-11-16']);
+ assert.deepEqual(calls.map(c=>c.op),['ozonFbs','ozonFbo']);
+ assert.equal(stockCalls,1);
+ assert.deepEqual(calls[0].body.filter,{since:'2026-10-15T21:00:00.000Z',to:'2026-11-16T20:59:59.999Z'});
+ assert.deepEqual(row('tray'),['10','8','2']);
+ assert.deepEqual(row('excess'),['2','20','0']);
+ assert.deepEqual(row('single'),['1','0','1']);
+ assert.deepEqual(row('low'),['2','0','2']);
+ assert.deepEqual(row('partial'),['3','1 + ?','—']);
+ assert.equal(plan().querySelector('h3').textContent,'Казань');
+ assert.deepEqual([...plan().querySelectorAll('[data-copy-sku]')].map(el=>el.dataset.copySku).sort(),['low','tray']);
+ assert.equal(plan().querySelector('strong').textContent,'4 шт.');
+ fields.from.value='2026-11-01';
+ now='2026-11-16T21:00:00Z';
+ amount=7;
+ reopen();
+ assert.equal(plan(),null);
+ await settle();
+ assert.deepEqual([fields.from.value,fields.to.value],['2026-10-17','2026-11-17']);
+ assert.deepEqual([stockCalls,calls.length],[2,4]);
+ assert.deepEqual(row('tray'),['10','10','0']);
+ assert.equal(plan().querySelector('strong').textContent,'2 шт.');
+ fields.sku.value='single';fields.sku.dispatchEvent(new dom.window.Event('input'));
+ assert.equal(plan().querySelector('li'),null);
+ assert.equal(root.querySelector('tfoot .cluster-supply').textContent,'1');
+ offline=true;
+ reopen();await settle();
+ assert.equal(plan(),null);
+ assert.equal(root.querySelector('tfoot .cluster-supply').textContent,'—');
+ assert.match(root.querySelector('[data-clusters-stocks-status]').textContent,/Нет сети/);
+});
+
+test('supplies are not offset by excess stock in another cluster or guessed for unknown products',()=>{
+ const rows=[stock('1','Тверь','item',99),stock('2','Москва','item',0),stock('3','Казань','alt',10)];
+ const entries=['Москва','Казань','Москва','Казань',''].map((cluster,i)=>({source:'ozon-fbs',orderNumber:String(i),cluster,products:[{sku:'item'},{sku:'unknown'}]}));
+ const data=summarizeOzonClusters(entries,rows,{queriedSkus:new Set(['item','alt'])});
+ for(const section of data.sections){
+  const supply=sku=>section.products.find(p=>p.sku===sku)?.supply;
+  if(section.name==='Тверь'){assert.equal(supply('item'),0);continue;}
+  assert.equal(supply('unknown'),null);
+  assert.equal(supply('item'),section.unnamed?null:2);
+ }
+ const complete=summarizeOzonClusters(entries.slice(0,4),rows,{sku:'item',queriedSkus:new Set(['item'])});
+ assert.equal(complete.supply,4);
+});
+
+test('reopening a busy report replaces the old request and never mixes results across dates',async t=>{
+ const dom=new JSDOM('<div></div>'),root=dom.window.document.querySelector('div');
+ let now='2026-11-16T12:00:00Z',runs=0;
+ const dispose=mountOzonClusterOrders({
+  root,now:()=>new Date(now),getCredentials:()=>({ozonClient:'123',ozonKey:'demo'}),
+  request:async()=>({postings:[posting('p','n','Тверь',1)]}),
+  loadStocks:async(_credentials,{signal})=>{
+   if(++runs===1)await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
+   return [stock('1','Тверь','stand-white',signal.aborted?50:0)];
+  }
+ });
+ t.after(()=>{dispose();dom.window.close();});
+ now='2026-11-17T12:00:00Z';
+ root.dispatchEvent(new dom.window.Event('workshop:report-shown'));
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(runs,2);
+ assert.equal(root.querySelector('[name=from]').value,'2026-10-17');
+ assert.equal(root.querySelector('[name=to]').value,'2026-11-17');
+ assert.deepEqual([...root.querySelectorAll('tfoot td')].map(e=>e.textContent),['1','0','1']);
 });
