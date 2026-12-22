@@ -28,6 +28,13 @@ function cents(money,optional=false) {
  if(!Number.isSafeInteger(result))throw Error('Сумма Ozon выходит за допустимые границы.');
  return result;
 }
+function sellerPrice(money) {
+ // A missing or malformed optional price must not block the financial report.
+ try {
+  const amount=cents(money,true);
+  return amount>0?amount:null;
+ }catch{return null;}
+}
 export function parseAccrualTypes(response) {
  if(!Array.isArray(response?.accrual_types))throw Error('Ozon не вернул справочник начислений.');
  return new Map(response.accrual_types.map(type=>[String(type.id),{name:String(type.name||''),description:String(type.description||'')} ]));
@@ -107,9 +114,14 @@ export function summarizeAccruals(date,accruals,types,updatedAt=new Date().toISO
    if(price>0){
     buyoutRevenue+=revenue;
     const single=accrual.posting.products.length===1;
-    // The paid amount covers the whole product line, including multiple units.
+    // Both amounts cover the whole line. A reported seller price already
+    // includes the compensation. Reconstruct only reconciled points sales.
+    const sellerAmount=sellerPrice(product.commission.seller_price);
+    const reconciled=priceIncludesLoyalty||(loyaltyTotal!==0&&reportedTotal===totalBeforeAddingLoyalty+loyaltyTotal);
+    const calculated=sellerAmount==null&&bonus>0&&partner>=0&&reconciled;
     buyouts.push({sku:String(product.sku??(single?accrual.sku:'')??''),
       article:String(product.offer_id??'').trim(),paid:revenue,
+      sellerAmount:calculated?revenue+bonus+partner:sellerAmount,calculated,points:bonus,
       quantity:Number(product.quantity??(single?accrual.quantity:null))});
    }
    const group=revenue+bonus+partner<0?'returns':'sales';

@@ -13,7 +13,7 @@ const sale={
  posting:{products:[{
   quantity:2,
   commission:{
-   sale_amount:amount(0),sale_price:amount(80),seller_price:amount(50),
+   sale_amount:amount(0),sale_price:amount(80),seller_price:amount(100),
    bonus:amount(15),coinvestment:amount(5),sale_commission:amount(-20),commission:amount(-5)
   },
   delivery:{total_accrued:amount(-20),services:[{type_id:1,accrued:amount(-20)}]}
@@ -22,10 +22,52 @@ const sale={
 test('Ozon keeps buyer revenue when sale_amount is zero and uses the tariff commission with separate points',()=>{
  const day=summarizeAccruals(sale.date,[sale,sale],types);
  assert.deepEqual(day.buyouts.map(({quantity,paid})=>[quantity,paid]),[[2,8000]]);
+ assert.equal(day.buyouts[0].sellerAmount,10000);
+ assert.equal(day.buyouts[0].calculated,false);
  assert.equal(day.total,6000);assert.equal(day.count,1);assert.equal(day.rows.filter(r=>r.group==='sales').reduce((n,r)=>n+r.amount,0),10000);
  assert.equal(day.rows.find(r=>r.label==='Выручка').amount,8000);
  assert.equal(day.rows.find(r=>r.group==='commission').amount,-2000);assert.equal(day.rows.find(r=>r.group==='delivery').amount,-2000);assert.ok(!day.rows.some(r=>r.group==='unclassified'));
  validateAnalytics({schema:1,accounts:[{clientId:'123',days:[day]}]});
+});
+test('Предельная цена Ozon учитывает баллы ровно один раз независимо от формы начисления',()=>{
+ for(const price of [80,100]){
+  for(const direct of [true,false]){
+   const data=structuredClone(sale);
+   const c=data.posting.products[0].commission;
+   c.sale_price=amount(price);
+   if(direct)c.seller_price=amount(100);
+   else delete c.seller_price;
+   const day=summarizeAccruals(data.date,[data],types);
+   const [item]=day.buyouts;
+   assert.equal(item.sellerAmount,10000);
+   assert.equal(item.calculated,!direct);
+   assert.equal(item.points,1500);
+   assert.equal(item.paid,8000);
+   assert.equal(day.buyoutRevenue,8000);
+   assert.equal(day.total,6000);
+  }
+ }
+});
+test('Ozon без подтверждённых баллов и цены продавца оставляет цену пустой',()=>{
+ const data=structuredClone(sale);
+ const c=data.posting.products[0].commission;
+ c.seller_price=amount(0);
+ data.total_amount=amount(61);
+ assert.equal(summarizeAccruals(data.date,[data],types).buyouts[0].sellerAmount,null);
+ c.seller_price={amount:'100',currency:'USD'};
+ delete c.bonus;
+ data.total_amount=amount(45);
+ const day=summarizeAccruals(data.date,[data],types);
+ assert.equal(day.buyouts[0].sellerAmount,null);
+ assert.equal(day.buyoutRevenue,8000);
+});
+test('Баллы за продажу и возврат взаимно погасились — цену нельзя восстанавливать по итогу',()=>{
+ const data={date:sale.date,accrual_id:27,total_amount:amount(0),posting:{products:[1,-1].map(sign=>({
+  quantity:1,commission:{sale_price:amount(100),sale_amount:amount(100*sign),bonus:amount(20*sign)}
+ }))}};
+ const day=summarizeAccruals(data.date,[data],types);
+ assert.equal(day.buyouts.length,1);
+ assert.equal(day.buyouts[0].sellerAmount,null);
 });
 test('loyalty already included in the sale or refund amount is split out once per accrual',()=>{
  const saleWithLoyalty=structuredClone(sale);
@@ -60,6 +102,8 @@ test('effective commission without points, older revenue fallback and item compe
  const compensationTypes=parseAccrualTypes({accrual_types:[{id:3,name:'Товарная компенсация'}]});
  const compensation={accrual_id:4,date:posting.date,total_amount:amount(7),non_item_fee:{type_id:3,accrued:amount(7)}};
  const day=summarizeAccruals(posting.date,[posting,compensation],compensationTypes);
+ assert.equal(day.buyouts[0].sellerAmount,10000);
+ assert.equal(day.buyouts[0].points,0);
  assert.equal(day.rows.find(row=>row.label==='Выручка').amount,8000);
  assert.equal(day.rows.find(row=>row.group==='commission').amount,-500);
  assert.equal(day.rows.find(row=>row.group==='delivery').amount,-2000);

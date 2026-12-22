@@ -1,9 +1,9 @@
-import {profitReport,financeCoverage,financeUpdates,collectBuyouts,pendingReason} from './daily-finance.js?v=0.2.540';
-import {accrualLoaders} from './ozon-analytics-ui.js?v=0.2.540';
+import {profitReport,financeCoverage,financeUpdates,collectBuyouts,pendingReason,ozonPaid} from './daily-finance.js?v=0.2.541';
+import {accrualLoaders} from './ozon-analytics-ui.js?v=0.2.541';
 import {costItems} from './cost-report.js?v=0.2.535';
 import {orderRequest} from './marketplace-orders.js?v=0.2.537';
 import {wbSellerId,wbAccrualDays,wbReportWait} from './wb-analytics.js?v=0.2.535';
-import {dayKey,dateRange} from './ozon-analytics.js?v=0.2.540';
+import {dayKey,dateRange} from './ozon-analytics.js?v=0.2.541';
 
 const fields=[
  ['wbCredit','Начисления WB'],['wbHeld','Удержания WB'],
@@ -37,16 +37,18 @@ function cells(row){
  }).join('');
 }
 
-function groupBuyouts(buyouts,byPayment){
+function groupBuyouts(buyouts,bySale){
  const groups=new Map();
- for(const {market,article,sku,quantity,price,paid} of buyouts){
-  const unit=byPayment?(paid!=null&&quantity?paid/quantity:null):price;
+ for(const {market,article,sku,quantity,price,sellerAmount,calculated,points} of buyouts){
+  const unit=bySale?(sellerAmount!=null&&quantity?sellerAmount/quantity:null):price;
   // An unidentified line must not get merged with another unknown product.
   const key=article||sku?JSON.stringify([article||null,article?null:sku,unit]):Symbol();
-  const item=groups.get(key)??{article,sku,price:unit,count:0,amount:0,markets:new Map()};
+  const item=groups.get(key)??{article,sku,price:unit,count:0,amount:0,points:0,markets:new Map()};
   item.count=addQuantity(item.count,quantity);
-  // Keep the paid line amount intact when the average unit price needs rounding.
-  const amount=byPayment?paid:price!=null&&quantity!=null?price*quantity:null;
+  item.points+=points;
+  item.calculated||=calculated;
+  // Keep the original line amount intact when the unit price needs rounding.
+  const amount=bySale?sellerAmount:price!=null&&quantity!=null?price*quantity:null;
   item.amount=item.amount!=null&&Number.isSafeInteger(amount)&&Number.isSafeInteger(item.amount+amount)?item.amount+amount:null;
   const previous=item.markets.has(market)?item.markets.get(market):0;
   item.markets.set(market,addQuantity(previous,quantity));
@@ -56,10 +58,23 @@ function groupBuyouts(buyouts,byPayment){
 }
 
 function samePurchases(before,after){
- const signature=items=>items.map(item=>JSON.stringify([item.article||'',item.sku||'',item.quantity])).sort();
  if(before.length!==after.length)return false;
- const next=signature(after);
- return signature(before).every((key,index)=>key===next[index]);
+ // An import may fill gaps, but must preserve each known price even for
+ // duplicate items and for days with only some prices already present.
+ const counts=new Map();
+ function record({article,sku,quantity,paid,sellerAmount},delta){
+  const line=[article||'',sku||'',quantity];
+  const add=parts=>{
+   const key=JSON.stringify(parts);
+   counts.set(key,(counts.get(key)??0)+delta);
+  };
+  add(line);
+  if(paid!=null)add([...line,'paid',paid]);
+  if(sellerAmount>0)add([...line,'seller',sellerAmount]);
+ }
+ for(const item of after)record(item,1);
+ for(const item of before)record(item,-1);
+ return [...counts.values()].every(count=>count>=0);
 }
 
 function showBuyouts(dialog,row,products,period,credit){
@@ -71,34 +86,39 @@ function showBuyouts(dialog,row,products,period,credit){
  const items=groupBuyouts(credit?credit.buyouts:row.buyouts,!!credit);
  const count=items.reduce((sum,item)=>addQuantity(sum,item.count),0);
  const title=credit?'Начисления '+markets[credit.market]:'Себестоимость выкупов';
- const lines=items.map(({article,sku,markets:counts,count,price,amount})=>{
+ const ozon=credit?.market==='ozon';
+ const priceLabel=credit?(ozon?'Предельная цена':'Цена продавца'):'За штуку';
+ const lines=items.map(({article,sku,markets:counts,count,price,amount,points,calculated})=>{
   const name=names.get(article);
   const title=name||article||(sku?'SKU Ozon '+sku:'Товар без артикула');
   const split=[...counts].map(([market,n])=>markets[market]+' · '+quantity(n)).join('  /  ');
   const unit=price==null?'<span>'+(credit?'—':'Не задана')+'</span>':(Number.isInteger(price)?'':'≈ ')+money(price);
   return `<tr><th scope="row">${escapeText(title)}
     ${name&&name!==article?`<small>Арт. ${escapeText(article)}</small>`:''}
-    ${credit?'':`<small>${split}</small>`}</th>
+    ${credit?'':`<small>${split}</small>`}
+    ${ozon&&points?`<small>Баллы за скидки · ${money(points)}</small>`:''}
+    ${ozon&&calculated?'<small>Цена рассчитана с учётом баллов</small>':''}</th>
    <td data-label="Количество">${quantity(count)}</td>
-   <td data-label="За штуку">${unit}</td>
+   <td data-label="${priceLabel}">${unit}</td>
    <td data-label="Сумма">${money(amount)}</td></tr>`;
  }).join('');
  const incomplete=credit?.missing.length>0;
  const total=credit?(incomplete?null:items.reduce((sum,item)=>sum+item.amount,0)):row.cost;
- const note=credit?.market==='ozon'?'Цена за штуку рассчитана по сумме строки без баллов и выплат партнёров. Начисления могут включать эти выплаты и другие операции.':
-  'Покупки показаны по дате продажи. Начисления WB взяты из финансового отчёта и могут отличаться по сумме и дате.';
+ const note=ozon?'Предельная цена за штуку на дату продажи, до скидок Ozon. '+(items.some(item=>item.points)?'Баллы за скидки уже учтены в цене. ':'')+'Начисления могут включать другие операции.':
+  'Цена за штуку на дату продажи после скидки продавца, до скидки WB. Финансовые начисления WB могут отличаться по сумме и дате.';
  dialog.setAttribute('aria-label',title);
  dialog.innerHTML=`<div class="buyout-heading"><div><h2>${title}</h2><p>${period}</p></div>
    <button type="button" autofocus>Закрыть</button></div>
    ${credit?`<div class="buyout-credit"><span>Начислено ${markets[credit.market]}</span><strong>${money(row[credit.market+'Credit'])}</strong></div>`:''}
    ${lines?`<div class="buyout-list" tabindex="0" role="region" aria-label="Выкупленные товары">
-    <table><thead><tr><th scope="col">Товар</th><th scope="col">Количество</th><th scope="col">${credit?'Цена за штуку':'За штуку'}</th><th scope="col">${credit?'Оплачено':'Сумма'}</th></tr></thead>
+    <table><thead><tr><th scope="col">Товар</th><th scope="col">Количество</th><th scope="col">${priceLabel}</th><th scope="col">Сумма</th></tr></thead>
     <tbody>${lines}</tbody></table></div>`:incomplete?'':'<p>За этот период выкупов не было.</p>'}
    ${!credit&&row.cost==null?`<p class="buyout-warning">${escapeText(row.costLabel)}</p>`:''}
-   ${incomplete?`<div class="buyout-reload"><p class="buyout-warning">Не хватает данных о покупках за ${credit.missing.length} дн.</p>
+   ${incomplete?`<div class="buyout-reload"><p class="buyout-warning">Нет цен продавца за ${credit.missing.length} дн.</p>
     <button type="button" data-reload-prices ${credit.reload?'':'disabled'}>Загрузить цены ${markets[credit.market]}</button></div>`:''}
-   <div class="buyout-total">${credit?'Оплачено за товары':'Итого'} <span>${quantity(credit?.missingItems?null:count)}</span><strong>${money(total)}</strong></div>
-   ${credit?`<p>${note}</p>`:''}`;
+   <div class="buyout-total">${credit?(ozon?'По предельной цене':'По цене продавца'):'Итого'} <span>${quantity(credit?.missingItems?null:count)}</span><strong>${money(total)}</strong></div>
+   ${credit?`<div class="buyout-credit buyout-base"><span>Оплачено покупателями · база для 4%</span><strong>${money(credit.taxBase)}</strong></div>
+     <p>${note}</p>`:''}`;
  dialog.querySelector('button').onclick=()=>dialog.close();
  if(incomplete)dialog.querySelector('[data-reload-prices]').onclick=credit.reload;
  dialog.showModal();
@@ -120,7 +140,8 @@ export function mountDailyProfit(options){
   <p role="status"></p><div data-profit></div>
   <dialog class="buyout-costs" aria-label="Себестоимость выкупов"></dialog>
   <details><summary>Как считается прибыль</summary>
-   <p>Из начислений вычитаем удержания обеих подключённых площадок, себестоимость выкупленных товаров по текущим расчётам и 4% от оплаченной цены выкупов. Пополнения баланса WB в штрафах и прочих удержаниях исключены.</p>
+   <p>Из начислений вычитаем удержания обеих подключённых площадок, себестоимость выкупленных товаров по текущим расчётам и расчётный налог. Пополнения баланса WB в штрафах и прочих удержаниях исключены.</p>
+   <p>Для оценки НПД берём 4% от оплаты покупателей после скидок, до вычета комиссий. Баллы за скидки Ozon к оплате не прибавляем. Округляем налог за день по обеим площадкам вместе. В расшифровке начислений можно сравнить сумму по ценам продавца с базой для 4%. Возвраты и выкупы самим WB сверяйте по документам в разделе «Налоги».</p>
    <p>Дни сохраняются на устройстве. «Обновить вчера» запрашивает вчерашнюю дату заново. «С последнего обновления» загружает недостающие дни по каждому источнику, включая выкупы за дни с уже загруженными начислениями WB. Выкупы WB доступны за последние 90 дней, включая сегодня. Для первого заполнения выберите месяц.</p>
    <p>Учитываем завершённые дни по Москве. Прочерк означает, что данных нет. Для WB нужны доступы «Финансы» и «Статистика». Если себестоимость неизвестна, проверьте артикулы и расчёты в «Себестоимости».</p>
   </details></section>`;
@@ -172,7 +193,7 @@ export function mountDailyProfit(options){
    <tbody>${rows.map(row=>`<tr><th scope="row">${shortDate(row.day)}</th>${cells(row)}</tr>`+
      (row.net==null?`<tr class="profit-missing"><td colspan="${fields.length+1}">${pendingReason(row)}</td></tr>`:'')).join('')}</tbody>
    <tfoot><tr><th scope="row">Итого</th>${cells(totals)}</tr></tfoot></table></div>
-   <p>Нажмите на начисления WB или Ozon, чтобы увидеть товары и цены покупки. Нажмите на себестоимость выкупов, чтобы посмотреть затраты по товарам.</p>
+   <p>Нажмите на начисления, чтобы увидеть товары, цену продавца WB или предельную цену Ozon. Нажмите на себестоимость выкупов, чтобы посмотреть затраты по товарам.</p>
    <p>Итог каждой площадки включает её рассчитанные дни. Общий итог — только дни с полными данными всех подключённых площадок. Данные по вчерашний день включительно, по Москве.</p>`;
   view.querySelector('.profit-scroll').onclick=event=>{
    const button=event.target.closest('[data-buyouts],[data-credit]');
@@ -185,7 +206,8 @@ export function mountDailyProfit(options){
    const selected=row.day?[row]:rows.filter(item=>item.net!=null);
    const items=item=>item.purchases[market];
    const buyouts=selected.flatMap(item=>items(item)??[]);
-   const missing=selected.filter(item=>!items(item)||items(item).some(sale=>sale.paid==null)).map(item=>item.day).sort();
+   const taxBase=selected.every(item=>item.taxBases[market]!=null)?selected.reduce((sum,item)=>sum+item.taxBases[market],0):null;
+   const missing=selected.filter(item=>!items(item)||items(item).some(sale=>sale.sellerAmount==null)).map(item=>item.day).sort();
    const reload=async()=>{
     dialog.close();
     const sameAccount=()=>market==='wb'?wbSellerId(getCredentials().wbToken)===seller:String(getCredentials().ozonClient)===keys.ozonClient;
@@ -199,14 +221,15 @@ export function mountDailyProfit(options){
      view.querySelector(`[data-credit="${market}"][data-period="${day}"]`)?.click();
     }
    };
-   showBuyouts(dialog,row,database.products,period,{market,buyouts,missing,missingItems:selected.some(item=>!items(item)),reload:controller?null:reload});
+   showBuyouts(dialog,row,database.products,period,{market,buyouts,taxBase,missing,missingItems:selected.some(item=>!items(item)),reload:controller?null:reload});
   };
  }
  const {loadWb,loadOzon}=accrualLoaders({...options,draw});
  const {loadOzon:loadOzonPrices}=accrualLoaders({...options,draw,commitDay:(clientId,fresh)=>{
   const saved=getState()?.accounts?.find(account=>account.clientId===clientId)?.days.find(day=>day.date===fresh.date);
+  const paid=saved?.buyoutRevenue??(saved?.buyouts&&ozonPaid(saved));
   if(!saved||saved.count&&!fresh.count||saved.buyouts&&!samePurchases(saved.buyouts,fresh.buyouts)||
-     saved.buyoutRevenue!=null&&saved.buyoutRevenue!==fresh.buyoutRevenue){
+     paid!=null&&paid!==fresh.buyoutRevenue){
    throw Error(`Выкупы Ozon за ${shortDate(fresh.date)} изменились. Старые данные сохранены. Обновите день в «Начислениях WB и Ozon».`);
   }
   // Price-only imports must not replace the rest of the saved financial report.

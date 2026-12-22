@@ -1866,6 +1866,7 @@ dialog.buyout-costs{width:min(760px,94vw);max-height:88dvh;overflow:hidden;paddi
  .buyout-list tbody tr+tr{border-top:1px solid #e6ebdf}
  .buyout-list tbody :is(th,td){border:0;padding:0;white-space:normal;overflow-wrap:anywhere}
  .buyout-list tbody th{grid-column:1/-1}
+ .buyout-list tbody td{display:grid;grid-template-rows:1fr auto}
  .buyout-list tbody td:first-of-type{text-align:left}
  .buyout-list td::before{content:attr(data-label);display:block;font-size:12px;font-weight:500;color:#57695c;margin-bottom:4px}
  .buyout-total{padding:12px;gap:8px}

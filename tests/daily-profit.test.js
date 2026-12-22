@@ -312,45 +312,56 @@ function purchaseReport({wbDays=[],buyouts,days,options={}}){
  }
  const lines=()=>[...dialog.querySelectorAll('tbody tr')].map(row=>[...row.cells].slice(1).map(cell=>cell.textContent.replace(/\s/g,'')))
  const total=()=>dialog.querySelector('.buyout-total strong').textContent.replace(/\s/g,'')
- return {root,dialog,open,lines,total,close:()=>{close();window.close()}}
+ const base=()=>dialog.querySelector('.buyout-base strong').textContent.replace(/\s/g,'')
+ return {root,dialog,open,lines,total,base,close:()=>{close();window.close()}}
 }
 
-test('Начисления · цена покупки WB, разные цены артикула, точная сумма Ozon и неполный месяц',()=>{
- const buyouts=collectBuyouts([sale,sale,{...sale,saleID:'S2'},{...sale,saleID:'S3',finishedPrice:129.99},
-  {...sale,saleID:'R1'},{...sale,saleID:'S4',date:next+'T08:00:00'}],next,[date,next])
- const days=[{...ozon,buyoutRevenue:10000,buyouts:[{article:'A',quantity:3,paid:10000}]}]
- const {dialog,open,lines,total,close}=purchaseReport({wbDays:[date,next],days,buyouts})
+test('Начисления · цены продавца WB, предельная цена Ozon, точная сумма строки и неполный месяц',()=>{
+ const first={...sale,priceWithDisc:120,totalPrice:180,forPay:70}
+ const buyouts=collectBuyouts([first,first,{...first,saleID:'S2',finishedPrice:97},{...first,saleID:'S3',priceWithDisc:'129.99'},
+  {...first,saleID:'R1'},{...first,saleID:'S4',date:next+'T08:00:00'}],next,[date,next])
+ const days=[{...ozon,buyoutRevenue:10000,buyouts:[{article:'A',quantity:3,paid:10000,sellerAmount:11000,points:1000}]}]
+ const {dialog,open,lines,total,base,close}=purchaseReport({wbDays:[date,next],days,buyouts})
  open('wb',date)
  assert.match(dialog.textContent,/Крепление/)
- assert.deepEqual(lines(),[['2шт.','100,00₽','200,00₽'],['1шт.','129,99₽','129,99₽']])
- assert.equal(total(),'329,99₽')
+ assert.match(dialog.textContent,/Цена продавца/)
+ assert.deepEqual(lines(),[['2шт.','120,00₽','240,00₽'],['1шт.','129,99₽','129,99₽']])
+ assert.equal(total(),'369,99₽')
+ assert.equal(base(),'297,00₽')
  open('wb',next)
- assert.equal(total(),'100,00₽')
+ assert.equal(total(),'120,00₽')
+ assert.equal(base(),'100,00₽')
  open('wb','month')
- assert.equal(total(),'329,99₽')
+ assert.equal(total(),'369,99₽')
+ assert.equal(base(),'297,00₽')
  assert.match(dialog.textContent,/учтено 1 из 2/)
  open('ozon',date)
- assert.deepEqual(lines(),[['3шт.','≈33,33₽','100,00₽']])
- assert.equal(total(),'100,00₽')
+ assert.match(dialog.textContent,/Предельная цена/)
+ assert.match(dialog.textContent,/Баллы за скидки · 10,00/)
+ assert.deepEqual(lines(),[['3шт.','≈36,67₽','110,00₽']])
+ assert.equal(total(),'110,00₽')
+ assert.equal(base(),'100,00₽')
  close()
 })
 
 test('Начисления · старые цены Ozon догружаются только за дни без разбивки и только по нажатию',async()=>{
- const days=[{...ozon,buyouts:[{article:'A',quantity:1},{article:'A',quantity:2}]},{...ozon,date:next}]
+ const days=[{...ozon,buyouts:[{article:'A',quantity:1,paid:2000},{article:'A',quantity:2,paid:3000}]},
+  {...ozon,date:next,buyouts:[{article:'A',quantity:2,paid:5000,sellerAmount:6000}]}]
  const calls=[]
  const options={getCredentials:()=>({...keys,wbToken:''}),request:async(market,op,creds,body)=>{
   if(op==='accrualTypes')return {accrual_types:[]}
   calls.push(body.date)
   const value=amount=>({currency:'RUB',amount:String(amount)})
-  const product=(n,price)=>({offer_id:'A',quantity:n,commission:{sale_price:value(price)}})
-  return {last_id:'',accruals:[{date,accrual_id:'1',posting:{products:[product(1,20),product(2,30)]},total_amount:value(50)}]}
+  const product=(n,price)=>({offer_id:'A',quantity:n,commission:{sale_price:value(price),seller_price:value(price+5*n),bonus:value(5*n)}})
+  return {last_id:'',accruals:[{date,accrual_id:'1',posting:{products:[product(1,20),product(2,30)]},total_amount:value(65)}]}
  },commitDay:async(_,day)=>{days[0]={...day,updatedAt};return true}}
- const {dialog,open,lines,total,close}=purchaseReport({days,options})
+ const {dialog,open,lines,total,base,close}=purchaseReport({days,options})
  open('ozon',next)
- assert.deepEqual(lines(),[['2шт.','25,00₽','50,00₽']])
- assert.equal(days[1].buyouts[0].paid,undefined)
+ assert.deepEqual(lines(),[['2шт.','30,00₽','60,00₽']])
+ assert.equal(days[1].buyouts[0].paid,5000)
  open('ozon','month')
  assert.equal(total(),'—')
+ assert.equal(base(),'100,00₽')
  assert.deepEqual(calls,[])
  await dialog.querySelector('[data-reload-prices]').onclick()
  assert.deepEqual(calls,[date])
@@ -358,20 +369,77 @@ test('Начисления · старые цены Ozon догружаются 
  assert.equal(days[0].held,ozon.held)
  assert.ok(dialog.open)
  assert.equal(dialog.querySelector('[data-reload-prices]'),null)
- assert.deepEqual(lines(),[['2шт.','25,00₽','50,00₽'],['2шт.','15,00₽','30,00₽'],['1шт.','20,00₽','20,00₽']])
- assert.equal(total(),'100,00₽')
+ assert.deepEqual(lines(),[['2шт.','30,00₽','60,00₽'],['2шт.','20,00₽','40,00₽'],['1шт.','25,00₽','25,00₽']])
+ assert.equal(total(),'125,00₽')
+ assert.equal(base(),'100,00₽')
  close()
 })
 
 test('Начисления · отдельные площадки показывают выкупы и пропуски независимо друг от друга',()=>{
- const {dialog,open,lines,total,close}=purchaseReport({wbDays:[date],days:[ozon]})
+ const days=[{...ozon,buyouts:[{article:'A',quantity:2,paid:5000,sellerAmount:6200}]}]
+ const {dialog,open,lines,total,close}=purchaseReport({wbDays:[date],days})
  open('wb',date)
  assert.equal(total(),'—')
  assert.match(dialog.textContent,/Загрузить цены WB/)
  assert.doesNotMatch(dialog.textContent,/выкупов не было/)
  open('ozon',date)
- assert.deepEqual(lines(),[['2шт.','25,00₽','50,00₽']])
+ assert.deepEqual(lines(),[['2шт.','31,00₽','62,00₽']])
  close()
+})
+
+test('Начисления · без цены продавца нет подстановки из оплаты или из выручки дня',async()=>{
+ const buyouts=collectBuyouts([{...sale,priceWithDisc:0,totalPrice:200}],date,[date])
+ const days=[{...ozon,buyouts:[{article:'A',quantity:2,paid:5000}]}]
+ const options={readSales:async()=>[{...sale,priceWithDisc:155}],commitBuyouts:(_,data)=>Object.assign(buyouts,data)}
+ const {dialog,open,lines,total,close}=purchaseReport({days,buyouts,wbDays:[date],options})
+ for(const market of ['ozon','wb']){
+  open(market,date)
+  assert.equal(total(),'—')
+  assert.equal(lines()[0][1],'—')
+  assert.ok(dialog.querySelector('[data-reload-prices]'))
+ }
+ await dialog.querySelector('[data-reload-prices]').onclick()
+ assert.equal(total(),'155,00₽')
+ assert.equal(buyouts.days[0].items[0].paid,10000)
+ close()
+})
+
+test('Начисления · догрузка цены WB не подменяет ранее сохранённую оплату для налога',async()=>{
+ const buyouts=collectBuyouts([sale],date,[date])
+ let saves=0
+ const options={readSales:async()=>[{...sale,priceWithDisc:155,finishedPrice:90}],commitBuyouts:()=>++saves}
+ const {root,dialog,open,close}=purchaseReport({days:[ozon],buyouts,wbDays:[date],options})
+ open('wb',date)
+ await dialog.querySelector('[data-reload-prices]').onclick()
+ assert.equal(saves,0)
+ assert.match(root.querySelector('[role=status]').textContent,/Старые данные сохранены/)
+ close()
+})
+
+test('Начисления · цена второго товара не должна загружаться за счёт потери цены первого',async()=>{
+ const other={...sale,saleID:'S2',supplierArticle:'B'}
+ const buyouts=collectBuyouts([{...sale,priceWithDisc:155},other],date,[date])
+ let saves=0
+ const options={readSales:async()=>[sale,{...other,priceWithDisc:165}],commitBuyouts:()=>++saves}
+ const {root,dialog,open,close}=purchaseReport({days:[ozon],buyouts,wbDays:[date],options})
+ open('wb',date)
+ await dialog.querySelector('[data-reload-prices]').onclick()
+ assert.equal(saves,0)
+ assert.match(root.querySelector('[role=status]').textContent,/Старые данные сохранены/)
+ close()
+})
+
+test('Прибыль · 4% от оплаты покупателя, цены продавца WB и Ozon идут только в расшифровку',()=>{
+ const wb={date,credited:10000,held:1000,total:9000,rows:[]}
+ const db={wbAnalytics:{accounts:{[sid]:[wb]}},wbBuyouts:collectBuyouts([{...sale,priceWithDisc:130}],date,[date]),
+  ozonAnalytics:{accounts:[{clientId:'007',days:[{...ozon,buyoutRevenue:80000,
+   buyouts:[{article:'A',quantity:1,paid:80000,sellerAmount:100000,points:20000}]}]}]},
+  unitCosts:{items:[{article:'A',costKop:1000}]}}
+ const {rows:[row]}=profitReport(db,keys,[date],{includeBuyouts:true})
+ assert.equal(row.tax,3600)
+ assert.equal(row.purchases.wb[0].sellerAmount,13000)
+ assert.equal(row.purchases.ozon[0].sellerAmount,100000)
+ assert.equal(profitReport(db,{...keys,wbToken:''},[date]).totals.tax,3200)
 })
 
 test('Начисления · пустой ответ при догрузке цен не удаляет ранее сохранённые покупки',async()=>{

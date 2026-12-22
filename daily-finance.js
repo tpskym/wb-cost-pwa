@@ -1,5 +1,11 @@
 import {wbSellerId,wbEarningsDay} from './wb-analytics.js?v=0.2.535'
 
+function wbKopecks(value){
+  const text=String(value??'').trim()
+  const amount=/^\d+(?:\.\d+)?$/.test(text)?Math.round(Number(text)*100):null
+  return Number.isSafeInteger(amount)?amount:null
+}
+
 // One WB sales response covers both schemes. Group by the Moscow sale date,
 // never by the order or change timestamp. A shorter refresh keeps older days.
 export function collectBuyouts(rows,day,days,saved){
@@ -15,10 +21,9 @@ export function collectBuyouts(rows,day,days,saved){
     const entry=byDay.get(new Date(stamp+10800000).toISOString().slice(0,10))
     if(!entry)continue
     seen.add(id)
-    const price=String(sale.finishedPrice??'').trim()
-    const paid=/^\d+(?:\.\d+)?$/.test(price)?Math.round(Number(price)*100):null
+    // WB may send zero while the seller price is still being processed.
     entry.items.push({article:String(sale.supplierArticle??'').trim(),quantity:1,
-      paid:Number.isSafeInteger(paid)?paid:null})
+      paid:wbKopecks(sale.finishedPrice),sellerAmount:wbKopecks(sale.priceWithDisc)||null})
   }
   for(const old of saved?.days??(saved?.day?[saved]:[])){
     if(!byDay.has(old.day))byDay.set(old.day,old)
@@ -43,13 +48,14 @@ function priceList(db){
 function costs({prices,lookup},wb,ozon,buyouts){
   let missing=0,cost=0,unknownQuantity=false
   for(const [market,items] of [['wb',wb],['ozon',ozon]]){
-    for(const {article,sku,quantity,paid} of items){
+    for(const {article,sku,quantity,sellerAmount,calculated,points} of items){
       const resolved=article||lookup.get(sku)
       const price=prices.get(resolved)
       const valid=Number.isSafeInteger(quantity)&&quantity>0
       // Detail and calculation share the same SKU resolution and unit cost in kopecks.
       buyouts?.push({market,article:resolved,sku,quantity:valid?quantity:null,price:price??null,
-        paid:Number.isSafeInteger(paid)&&paid>=0?paid:null})
+        sellerAmount:Number.isSafeInteger(sellerAmount)&&sellerAmount>0?sellerAmount:null,
+        calculated:calculated===true,points:Number.isSafeInteger(points)&&points>0?points:0})
       if(!valid)unknownQuantity=true
       else if(price==null)missing+=quantity
       else cost+=price*quantity
@@ -68,7 +74,7 @@ export function ozonPaid(day){
   return day.buyoutRevenue??day.rows?.find(row=>row.group==='sales'&&row.label==='Выручка')?.amount
 }
 export const taxRate=4
-function buyoutTax(sales,ozon){
+function buyoutBase(sales,ozon){
   let base=0
   for(const item of sales?.items??[]){
     if(!Number.isSafeInteger(item.paid)||item.paid<0)return null
@@ -77,7 +83,7 @@ function buyoutTax(sales,ozon){
   const revenue=ozonPaid(ozon)
   if(!Number.isSafeInteger(revenue)||revenue<0)return null
   base+=revenue
-  return Number.isSafeInteger(base*taxRate)?Math.round(base*taxRate/100):null
+  return Number.isSafeInteger(base*taxRate)?base:null
 }
 
 function totals(day){
@@ -115,8 +121,12 @@ function daily(data,prices,keys,day,status,buyouts){
   const connected=keys.wbToken||keys.ozonKey
   const value=connected&&!missing.length?costs(prices,sales?.items??[],ozon?.buyouts??[],buyouts):
     {cost:null,costLabel:connected?'Ждём выкупы · '+missing.join(' + '):'Себестоимость выкупов'}
-  if(buyouts&&connected&&!missing.length)value.buyouts=buyouts
-  const tax=connected&&!missing.length?buyoutTax(sales,ozon):null
+  const base=connected&&!missing.length?buyoutBase(sales,ozon):null
+  if(buyouts&&connected&&!missing.length){
+    value.buyouts=buyouts
+    value.taxBase=base
+  }
+  const tax=base==null?null:Math.round(base*taxRate/100)
   const noPrice=!!connected&&!missing.length&&tax==null
   const reason=status.reason||(pending.length?'Ждём отчёт '+pending.join(' + '):noPrice?'Нет цены выкупа':'')
   const stamp=Math.max(0,...[wb,ozon,sales].map(d=>Date.parse(d?.updatedAt)||0))
@@ -144,13 +154,9 @@ export function profitReport(db,keys,dates,{includeBuyouts=false}={}){
     const wb=keys.wbToken?daily(data,prices,{wbToken:keys.wbToken},day,{},includeBuyouts?[]:undefined):null
     const ozon=keys.ozonKey?daily(data,prices,{ozonKey:keys.ozonKey},day,{},includeBuyouts?[]:undefined):null
     if(includeBuyouts){
-      // Older Ozon days retained only the sum of purchases. It identifies
-      // a line's payment unambiguously only if there was exactly one line.
-      const revenue=data.ozon.get(day)?.buyoutRevenue
-      if(ozon?.buyouts?.length===1&&ozon.buyouts[0].paid==null&&Number.isSafeInteger(revenue)&&revenue>=0){
-        ozon.buyouts[0].paid=revenue
-      }
+      // Older days only have buyer payments, never substitute them for seller prices.
       row.purchases={wb:wb?.buyouts,ozon:ozon?.buyouts}
+      row.taxBases={wb:wb?.taxBase,ozon:ozon?.taxBase}
       if((wb||ozon)&&(!wb||wb.buyouts)&&(!ozon||ozon.buyouts)){
         row.buyouts=[...(wb?.buyouts??[]),...(ozon?.buyouts??[])]
       }
