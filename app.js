@@ -25,8 +25,8 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {androidCosts,openCostReport} from './cost-report.js?v=0.2.535';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.392';
-import {mountReleaseHistory} from './release-history.js?v=0.2.542';
-import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,roiDrrLabel,roiDrrPercent,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.526';
+import {mountReleaseHistory} from './release-history.js?v=0.2.543';
+import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,roiDrrLabel,roiDrrPercent,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.543';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
 import {printProductLabel,groupLabelDesignPrompt,labelDesignPrompt,openStockLabelDialog,readLabelPdf} from './product-labels.js?v=0.2.429';
@@ -41,13 +41,13 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.542';
+const APP_VERSION='0.2.543';
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.433';
 import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.527';
-import {createFullBackup,parseFullBackup,commitFullRestore} from './full-backup.js?v=0.2.430';
+import {createFullBackup,parseFullBackup,commitFullRestore} from './full-backup.js?v=0.2.543';
 import {migrateProductModels,normalizeZipNames,replacePrintModel,assignPrintModel,selectedPrintModel,groupPrintModels,rehomePrintModels,listFiles,getFile,putFile,putFiles,deleteFile,makeZip,safeFilename,createCardDesignArchive} from './attachments.js?v=0.2.392';
-import {catalogueProductBatches,productLabelPrompt,variantColors,variantSkuPrefix,variantSkuForColor,loadedListingForSku,savedListingDescription,normalizeDescriptionBreaks,productCostsBySku,groups,fields,blankProduct,calculateManual,ensureMarketplaces,validateDB,createTemplate,applyTemplate} from './calc.js?v=0.2.495';
+import {catalogueProductBatches,productLabelPrompt,variantColors,variantSkuPrefix,variantSkuForColor,loadedListingForSku,savedListingDescription,normalizeDescriptionBreaks,productCostsBySku,groups,fields,blankProduct,calculateManual,ensureMarketplaces,validateDB,createTemplate,applyTemplate} from './calc.js?v=0.2.543';
 const KEY='workshop-db-v1',CONFIG='workshop-config-v1', $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),rub=n=>n===null?'—':new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',maximumFractionDigits:2}).format(n),pct=n=>n===null?'—':n.toFixed(2).replace('.',',')+'%';
 let cardsMarket=null,catalogueRefreshBusy=false;
 let db,config={},selected,tab='important',space=globalThis.location?.hash==='#analytics'?'analytics':globalThis.location?.hash==='#finance'?'finance':globalThis.location?.hash==='#taxes'?'taxes':globalThis.location?.hash==='#expenses'?'expenses':globalThis.location?.hash==='#prices'?'prices':globalThis.location?.hash==='#print-queue'?'print-queue':globalThis.location?.hash==='#backup'?'backup':globalThis.location?.hash==='#api'?'api':globalThis.location?.hash==='#stocks'?'stocks':globalThis.location?.hash==='#filament'?'filament':globalThis.location?.hash==='#sales'?'sales':globalThis.location?.hash==='#cards'?'cards':'cost',saveError=false,savePending=false,installPrompt,recoveryRaw=null;
@@ -935,7 +935,7 @@ function mountPrices(){
   root:$('#prices-workspace'),database:db,save,getCredentials:getMarketplaceCredentials,
   getCostPrices:product=>{
    const result=calculate(product);
-   return {wb:fbsPriceTargets(product,result,'wb'),ozon:fbsPriceTargets(product,result,'ozon')};
+   return Object.fromEntries(priceSchemes.map(({id,key})=>[id,priceTargets(product,result,key)]));
   },
   onOpenApi:()=>{space='api';history.replaceState(null,'','#api');render();}
  });
@@ -1152,7 +1152,7 @@ function groupedCalculation(p,r){
 function profitLogistics(product,market){
  const settings=product.marketplaceLogistics?.[market];
  return market==='wb'?{acquiring:1.5,...settings,dispatchHours:wbFbsDispatchHours(settings?.dispatchHours)}:
-  {commissionFbo:settings?.commission,commissionFbs:settings?.commission,...settings};
+  {commissionFbo:settings?.commission,commissionFbs:settings?.commission,...settings,fbsToSortingCenter:ozonSortingCenterFee(product)};
 }
 function wbFbsAppliedLogistics(settings){
  return {
@@ -1161,6 +1161,16 @@ function wbFbsAppliedLogistics(settings){
  };
 }
 const wbFbsAcceptanceFee=10;
+// Planning only. Actual fees are imported from the marketplace in daily finance.
+const defaultSortingCenterFee=5;
+function ozonSortingCenterFee(product){
+ return product.marketplaceLogistics?.ozon?.fbsToSortingCenter??defaultSortingCenterFee;
+}
+const priceSchemes=[
+ {id:'wb',key:'wbFbs',market:'wb',title:'WB FBS'},
+ {id:'ozon',key:'ozonFbs',market:'ozon',title:'Ozon FBS'},
+ {id:'ozonFbo',key:'ozonFbo',market:'ozon',title:'Ozon FBO'}
+];
 function marketplacePayoutTerms(product,key){
  const settings=profitLogistics(product,key.startsWith('ozon')?'ozon':'wb');
  const {acquiring,delivery,fbo,fbs}=settings;
@@ -1324,7 +1334,11 @@ function marketplaceLogisticsFields(source,market){
    ['commissionFbo','Вознаграждение FBO, %',100],['commissionFbs','Вознаграждение FBS, %',100],
    ['acquiring','Эквайринг, %',100],['fbo','FBO, ₽'],['fbs','FBS, ₽'],['buyout','Выкуп, %',100]
   ];
-  return `<div class="marketplace-logistics-fields">${fields.map(([key,label,max])=>field(key,label,max)).join('')}</div>`;
+  return `<div class="marketplace-logistics-fields">${fields.map(([key,label,max])=>field(key,label,max)).join('')}</div>
+  <div class="marketplace-logistics-fields ozon-sorting">
+   ${field('fbsToSortingCenter','Доставка до сортировочного центра Ozon FBS, ₽/шт.')}
+  </div>
+  <small>Ozon берёт плату за отправление FBS. Укажите расход на одно изделие. Если отправление стоит 5 ₽ и в нём две штуки, введите 2,50 ₽. Для FBO учитывается доля общей коробки из раздела «Упаковка».</small>`;
  }
  return `<div class="marketplace-logistics-fields wb-fbs-inputs">
   ${field('commission','Базовая комиссия FBS, %',100,true)}
@@ -1359,7 +1373,7 @@ function marketplaceProfitEditor(source){
   <small>${market==='Ozon'?'Москва, МО и Дальние регионы → тот же кластер · FBS: ППЗ или ПВЗ, приёмка сотрудником, 10 отправлений':'FBS · Свой склад РФ · малогабаритные товары'}</small>
   <small role="status" data-delivery-status></small>
  </div>
- ${market==='Ozon'?'<small>При невыкупе возврат и повторная доставка считаются по FBO.</small>':'<small>Срок отгрузки учитывается для обычных товаров FBS.</small>'}<small data-logistics-result="${market==='Ozon'?'ozon':'wb'}"></small></fieldset><div class="marketplace-profit-fields">${(market==='Ozon'?[[warehouse,scheme],[fbs,'FBS']]:[[fbs,'']]).map(([key,label])=>`<div>${label?`<strong>${label}</strong>`:''}<div>К выплате · <output data-calculated-payout="${key}"></output></div><div class="marketplace-profit-result" data-profit-result="${key}"></div></div>`).join('')}</div><div class="fbs-price-targets" data-fbs-prices="${market==='Ozon'?'ozon':'wb'}"></div></div>`).join('')}</div>
+ ${market==='Ozon'?'<small>При невыкупе возврат и повторная доставка считаются по FBO.</small>':'<small>Срок отгрузки учитывается для обычных товаров FBS.</small>'}<small data-logistics-result="${market==='Ozon'?'ozon':'wb'}"></small></fieldset><div class="marketplace-profit-fields">${(market==='Ozon'?[[warehouse,scheme],[fbs,'FBS']]:[[fbs,'']]).map(([key,label])=>`<div>${label?`<strong>${label}</strong>`:''}<div>К выплате · <output data-calculated-payout="${key}"></output></div><div class="marketplace-profit-result" data-profit-result="${key}"></div></div>`).join('')}</div>${priceTargetContainers(market==='Ozon'?'ozon':'wb')}</div>`).join('')}</div>
  <button type="button" id="spread-marketplace-profit">Применить ко всем товарам группы</button></fieldset>`;
 }
 function addCostFieldSpread(anchor,apply,{input,inline=false,label=anchor.childNodes[0]?.textContent.trim(),read}={}){
@@ -1535,8 +1549,9 @@ async function spreadMarketplaceProfitToGroup(button,source){
   if(!fullBackupBusy)button.disabled=false;
  }
 }
-function marketplaceUnitCost(calculation,scheme){
- return scheme.startsWith('ozon')?calculation.costWithoutOuterBox:calculation.cost;
+function marketplaceUnitCost(product,calculation,scheme){
+ // The full unit cost already includes the shared box divided by its capacity.
+ return scheme==='ozonFbs'?calculation.costWithoutOuterBox+ozonSortingCenterFee(product):calculation.cost;
 }
 function marketplaceProfitAmount(p,r,key,price=p.marketplaces?.[key.startsWith('ozon')?'ozon':'wb']?.price){
  const market=key.startsWith('ozon')?'ozon':'wb';
@@ -1549,26 +1564,27 @@ function marketplaceProfitAmount(p,r,key,price=p.marketplaces?.[key.startsWith('
   Number.isFinite(logistics.buyout)&&(uplift===0||Number.isFinite(delivery))
    ? uplift===0?0:delivery*uplift/100 : null;
  const tax=rate===0?0:price*rate/100;
- const cost=marketplaceUnitCost(r,key);
+ const cost=marketplaceUnitCost(p,r,key);
  return {amount:payout-tax-cost-(surcharge??0),cost,tax,surcharge,partial:!!r.missing.length||surcharge===null};
 }
 function calculatePriceProfit(product,inputs){
  const calculation=calculate(product);
  const costPartial=calculation.missing.length>0;
  return inputs.map(({scheme,price})=>{
-  const cost=marketplaceUnitCost(calculation,scheme);
-  if(calculation.invalid.length||!Number.isFinite(cost)||costPartial&&cost===0)return {};
+  const cost=marketplaceUnitCost(product,calculation,scheme);
+  // A default delivery fee alone is not a product cost.
+  const baseCost=scheme==='ozonFbs'?calculation.costWithoutOuterBox:calculation.cost;
+  if(calculation.invalid.length||!Number.isFinite(cost)||costPartial&&baseCost===0)return {};
   const profit=price===null?null:marketplaceProfitAmount(product,calculation,scheme,price);
   return {cost,costPartial,amount:profit?.amount,partial:profit?.partial};
  });
 }
-function fbsPricePlan(p,r,market){
- const key=market==='ozon'?'ozonFbs':'wbFbs';
+function pricePlan(p,r,key){
  const atZero=marketplaceProfitAmount(p,r,key,0);
  if(!atZero)return null;
  const {commission,delivery,acceptance}=marketplacePayoutTerms(p,key);
  const fixed=delivery+acceptance+atZero.cost+(atZero.surcharge??0);
- const limit=market==='ozon'?ozonSalePriceLimit:Infinity;
+ const limit=key.startsWith('ozon')?ozonSalePriceLimit:Infinity;
  const threshold=(target,drr=0)=>{
   if(atZero.amount>=target)return 0;
   const retained=1-(commission+p.tax+drr)/100;
@@ -1583,16 +1599,16 @@ function fbsPricePlan(p,r,market){
  };
  return {key,atZero,limit,threshold};
 }
-function fbsPriceTargets(p,r,market){
- const plan=fbsPricePlan(p,r,market);
+function priceTargets(p,r,key){
+ const plan=pricePlan(p,r,key);
  if(!plan)return null;
- const {key,atZero,limit,threshold}=plan;
+ const {atZero,limit,threshold}=plan;
  const workingProfit=atZero.cost*0.4;
  const suggestedProfit=atZero.cost*0.8;
  const minimumWorking=threshold(workingProfit);
  const suggested=threshold(suggestedProfit);
  const roiWithReserve=threshold(suggestedProfit,roiDrrPercent);
- const atLimit=market==='ozon'&&(minimumWorking===null||suggested===null||roiWithReserve===null)
+ const atLimit=Number.isFinite(limit)&&(minimumWorking===null||suggested===null||roiWithReserve===null)
   ? marketplaceProfitAmount(p,r,key,limit) : null;
  return {
   breakEven:threshold(0),
@@ -1620,9 +1636,8 @@ function marketplaceCardPriceContent(product,market){
  return `<div class="fbs-card-prices"><p>Цены из карточки</p><ul>${rows.map(([label,value])=>
   `<li><span>${label}</span><b>${value}</b></li>`).join('')}</ul></div>`;
 }
-function fbsPriceTargetContent(p,r,market){
- const prices=fbsPriceTargets(p,r,market);
- const title=market==='ozon'?'Ozon FBS':'WB FBS';
+function priceTargetContent(p,r,{key,market,title}){
+ const prices=priceTargets(p,r,key);
  const unavailable=market==='ozon'?'Недостижимо до 300 ₽':'Недостижимо при этих тарифах';
  const amount=number=>(prices.partial?'≈ ':'')+rub(number);
  const value=price=>price===null?unavailable:amount(price);
@@ -1652,7 +1667,7 @@ function fbsPriceTargetContent(p,r,market){
   </dd>`;
  };
  const missing=market==='wb'&&profitLogistics(p,market).buyout===0?'При нулевом выкупе продажи не прогнозируются.':
-  'Заполните налог, комиссию, эквайринг и расходы FBS.';
+  `Заполните налог, комиссию, эквайринг и расходы ${title}.`;
  const content=!prices?`<small>${missing}</small>`:`<dl>
   <div class="fbs-break-even-price"><dt>Без убытка</dt><dd data-fbs-break-even>${value(prices.breakEven)}</dd></div>
   <div class="fbs-working-price">
@@ -1668,11 +1683,17 @@ function fbsPriceTargetContent(p,r,market){
    ${renderTarget('roi-with-reserve',prices.roiWithReserve,prices.suggestedProfit,'Целевая прибыль после вычета рекламы')}
   </div>
  </dl>`;
- return `<h4>${title} · цены от</h4>${content}${marketplaceCardPriceContent(p,market)}`;
+ return `<h4>${title} · цены от</h4>${content}${key==='ozonFbo'?'':marketplaceCardPriceContent(p,market)}`;
 }
-function renderFbsPriceTargets(p,r,market){
- const content=fbsPriceTargetContent(p,r,market);
- for(const host of document.querySelectorAll(`[data-fbs-prices="${market}"]`))host.innerHTML=content;
+function priceTargetContainers(market){
+ return priceSchemes.filter(s=>!market||s.market===market)
+  .map(s=>`<div class="fbs-price-targets" data-fbs-prices="${s.id}"></div>`).join('');
+}
+function renderPriceTargets(p,r){
+ for(const scheme of priceSchemes){
+  const content=priceTargetContent(p,r,scheme);
+  for(const host of document.querySelectorAll(`[data-fbs-prices="${scheme.id}"]`))host.innerHTML=content;
+ }
 }
 const fbsDrrStorage='workshop-fbs-drr-v1';
 const fbsDrr={rate:15,profitPercent:40};
@@ -1690,12 +1711,12 @@ function renderFbsDrrPrices(p,r){
   host.innerHTML='<p>Укажите целевую прибыль от себестоимости, от 0%.</p>';
   return;
  }
- host.innerHTML=[['wb','WB FBS'],['ozon','Ozon FBS']].map(([market,title])=>{
-  const plan=fbsPricePlan(p,r,market);
+ host.innerHTML=priceSchemes.map(({id,key,market,title})=>{
+  const plan=pricePlan(p,r,key);
   let plannedPrice=null;
-  let content='<p>Заполните себестоимость, налог, комиссию, эквайринг и расходы FBS.</p>';
+  let content=`<p>Заполните себестоимость, налог, комиссию, эквайринг и расходы ${title}.</p>`;
   if(plan){
-   const {key,atZero,limit,threshold}=plan;
+   const {atZero,limit,threshold}=plan;
    const target=atZero.cost*profitPercent/100;
    const minimum=threshold(target,rate);
    const capped=minimum===null&&Number.isFinite(limit);
@@ -1715,7 +1736,7 @@ function renderFbsDrrPrices(p,r){
     </dl>${capped?`<p>Цель недостижима при лимите ${rub(limit)}.</p>`:''}`;
    }
   }
-  return `<div class="fbs-drr-market" data-drr-market="${market}"><h5>${title}</h5>${content}
+  return `<div class="fbs-drr-market" data-drr-market="${id}"><h5>${title}</h5>${content}
    <div class="price-cell-buttons fbs-drr-actions"><button type="button" aria-haspopup="dialog"
     data-drr-edit-market="${market}" data-drr-planned-price="${plannedPrice??''}" ${p.sku?.trim()?'':'disabled'}>Изменить цену ${market==='wb'?'WB':'Ozon'}</button></div>
   </div>`;
@@ -1784,7 +1805,7 @@ function mountFbsPriceReportButton(){
    products:database.products,
    renderPrices:row=>{
     const result=calculate(row);
-    return ['wb','ozon'].map(market=>`<div class="fbs-price-targets" data-report-market="${market}">${fbsPriceTargetContent(row,result,market)}</div>`).join('');
+    return priceSchemes.map(s=>`<div class="fbs-price-targets" data-report-market="${s.id}">${priceTargetContent(row,result,s)}</div>`).join('');
    },
    getPhoto:async row=>{
     const saved=await ensureProductImage(database,row,{download:false}).catch(()=>null);
@@ -1814,10 +1835,11 @@ function orderProfitLookup(){
   const calculation=costs.get(product);
   const price=row.source.startsWith('wb-')?row.sellerPrice:row.price;
   const result=Number.isFinite(price)&&row.currency==='RUB'?marketplaceProfitAmount(product,calculation,key,price):null;
-  const cost=marketplaceUnitCost(calculation,key);
+  const cost=marketplaceUnitCost(product,calculation,key);
   const details=Object.fromEntries(calculation.detailRows.map(([,value,field])=>[field,value]));
   return {profit:result&&!result.partial?result.amount:null,cost:calculation.missing.length||calculation.invalid.length?null:cost,
-   materials:details.grams,printing:details.printerPrice,electricity:details.watts,labor:details.labor,packaging:calculation.packaging-(key.startsWith('ozon')?calculation.outerBoxCost:0)};
+   materials:details.grams,printing:details.printerPrice,electricity:details.watts,labor:details.labor,
+   packaging:calculation.packaging-(key==='ozonFbs'?calculation.outerBoxCost:0)};
  };
 }
 function profitSummary(p,r){
@@ -1833,13 +1855,16 @@ function profitSummary(p,r){
  }).join('');
 }
 function renderMarketplaceProfit(p,r){
+ const fbsCost=$('#results .ozon-fbs-cost');
+ fbsCost.querySelector('strong').textContent=r.invalid.length?'—':rub(marketplaceUnitCost(p,r,'ozonFbs'));
+ fbsCost.querySelector('span').textContent='В том числе до СЦ · '+rub(ozonSortingCenterFee(p));
  const summary=$('.image-profit-summary [data-product-profit-summary]');
  if(summary)summary.innerHTML=profitSummary(p,r);
  const rate=p.tax;
  renderFbsDrrPrices(p,r);
+ renderPriceTargets(p,r);
  for(const [,fbs,warehouse] of profitMarkets){
   const market=fbs==='ozonFbs'?'ozon':'wb';
-  renderFbsPriceTargets(p,r,market);
   const price=p.marketplaces[market].price;
   const settings=profitLogistics(p,market);
   const {acquiring,buyout,fbs:fbsCost,fbo:fboCost}=settings;
@@ -1901,8 +1926,11 @@ function renderResults(){
  const costLabel=cost=>r.invalid.length?'—':rub(cost);
  $('#results').innerHTML=`
   <div class="big-number"><small>Себестоимость изделия</small><strong>${costLabel(r.cost)}</strong><span>с учётом общего короба</span></div>
-  <div class="big-number ozon-fbs-cost"><small>Ozon FBS без общего короба</small><strong>${costLabel(marketplaceUnitCost(r,'ozonFbs'))}</strong></div>
-  <div class="fbs-price-summary"><div class="fbs-price-targets" data-fbs-prices="wb"></div><div class="fbs-price-targets" data-fbs-prices="ozon"></div></div>
+  <div class="ozon-unit-costs">
+   <div class="big-number ozon-fbs-cost"><small>Ozon FBS</small><strong></strong><span></span></div>
+   <div class="big-number ozon-fbo-cost"><small>Ozon FBO</small><strong>${costLabel(marketplaceUnitCost(p,r,'ozonFbo'))}</strong><span>В том числе коробка · ${costLabel(r.outerBoxCost)}</span></div>
+  </div>
+  <div class="fbs-price-summary">${priceTargetContainers()}</div>
   <section class="fbs-drr-panel" aria-labelledby="fbs-drr-title">
    <h4 id="fbs-drr-title">Цена продажи с учётом ДРР</h4>
    <div class="fbs-drr-controls">
@@ -1933,7 +1961,7 @@ function renderMarketplaceProfitTable(p,r){
   const payout=marketplacePayout(p,key);
   const result=marketplaceProfitAmount(p,r,key);
   const profit=result?.amount??null;
-  return {price,payout,tax:result?.tax??null,cost:r.invalid.length?null:marketplaceUnitCost(r,key),
+  return {price,payout,tax:result?.tax??null,cost:r.invalid.length?null:marketplaceUnitCost(p,r,key),
    surcharge:result?.surcharge??null,profit,margin:profit!==null&&price>0?profit/price*100:null};
  });
  const rows=[['Цена продажи','price'],['К переводу за товар','payout'],['Налог','tax'],['Себестоимость','cost'],['Доплата за невыкуп','surcharge'],['Прибыль / шт.','profit'],['Маржа','margin']];
@@ -2224,6 +2252,9 @@ function bind(){
    (settings[market]??={})[key]=key==='dispatchHours'?wbFbsDispatchHours(value):value;
    if(['delivery','fbo','fbs'].includes(key))input.closest('.marketplace-logistics').querySelector('[data-delivery-status]').textContent='';
   });
+  if(key==='fbsToSortingCenter')input.onblur=()=>{
+   input.value=ozonSortingCenterFee(profitProduct);
+  };
   if(key==='dispatchHours')input.onchange=()=>{
    if(input.validity.valid)input.value=wbFbsDispatchHours(input.valueAsNumber);
   };

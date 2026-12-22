@@ -116,7 +116,7 @@ export function validateDB(x){
   for(const [market,settings] of Object.entries(logistics)){
    if(!['wb','ozon'].includes(market)||!settings||typeof settings!=='object'||Array.isArray(settings))throw Error('Некорректные параметры логистики');
    for(const [key,value] of Object.entries(settings)){
-    if(!(market==='ozon'?['handling','delivery','buyout','fbs','fbo','commission','commissionFbo','commissionFbs','acquiring']:['handling','delivery','buyout','commission','acquiring','dispatchHours','commissionOverride','deliveryOverride']).includes(key)||(value!==null&&(!Number.isFinite(value)||value<0||(['buyout','commission','commissionFbo','commissionFbs','acquiring','commissionOverride'].includes(key)&&value>100))))throw Error('Некорректное значение логистики');
+    if(!(market==='ozon'?['handling','delivery','buyout','fbs','fbo','fbsToSortingCenter','commission','commissionFbo','commissionFbs','acquiring']:['handling','delivery','buyout','commission','acquiring','dispatchHours','commissionOverride','deliveryOverride']).includes(key)||(value!==null&&(!Number.isFinite(value)||value<0||(['buyout','commission','commissionFbo','commissionFbs','acquiring','commissionOverride'].includes(key)&&value>100))))throw Error('Некорректное значение логистики');
    }
   }
  }

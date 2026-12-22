@@ -1,6 +1,16 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {blankProduct,calculate,fields,validateDB,createTemplate,applyTemplate,calculateManual,ensureMarketplaces} from '../calc.js';
+test('Ozon FBS sorting fee survives validation without changing production cost or the shared box',()=>{
+ const product=sample(),base=calculateManual(product);
+ const load=fee=>validateDB({schema:1,id:'fee-test',products:[{...product,marketplaceLogistics:{ozon:{fbsToSortingCenter:fee}}}]});
+ for(const fee of [null,0,5,7.25]){
+  const [restored]=load(fee).products;
+  assert.equal(restored.marketplaceLogistics.ozon.fbsToSortingCenter,fee);
+  assert.equal(calculateManual(restored).cost,base.cost);
+ }
+ for(const fee of [-1,NaN,Infinity,'5'])assert.throws(()=>load(fee),/логистики/);
+});
 function sample(){const p=blankProduct();for(const [k]of fields)p.values[k]=0;Object.assign(p.values,{grams:40,kgPrice:1500,minutes:80,yield:1,printerPrice:86000,printerLife:10000,watts:200,tariff:5,labor:2,maintenance:2,box:12,outer:25,capacity:2,labelPack:877,labelCount:7000,labels:1,outerLabels:1,bubblePrice:238,bubbleYield:100,card:2,buyout:90,volume:100});return p;}
 test('known example including power and two packing capacities',()=>{const p=sample();assert.equal(calculate(p).cost.toFixed(2),'105.87');p.values.capacity=3;assert.equal(calculate(p).cost.toFixed(2),'101.68');});
 test('tax on full sales price, target margin and break even',()=>{const p=sample();p.values.commission=37;p.price=300;const r=calculate(p);assert.ok(Math.abs(r.profit-(300*.59-r.fixed))<1e-9);p.price=r.min;assert.ok(Math.abs(calculate(p).profit)<1e-9);p.price=r.target;assert.ok(Math.abs(calculate(p).margin-30)<1e-9);});

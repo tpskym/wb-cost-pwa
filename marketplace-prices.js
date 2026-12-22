@@ -224,15 +224,14 @@ const costPriceKinds=[
  ['breakEven','Без убытка'],['minimumWorking','Минимальная'],['suggested','Предлагаемая'],['roiWithReserve',roiDrrLabel]
 ];
 
-function costPriceMarkup(prices,market,{disabled,editable,missing,values}){
- const title='Расчёт из «Себестоимости» · FBS';
- if(!prices)return `<div class="price-cost-targets"><strong>${title}</strong><small>${missing}</small></div>`;
+function costPriceMarkup(prices,market,scheme,{disabled,editable,missing,values}){
+ if(!prices)return `<small>${missing}</small>`;
  const buttons=costPriceKinds.map(([kind,label])=>{
   const capped=(kind==='minimumWorking'||kind==='suggested')&&prices[kind]===null&&prices.atLimit;
   const amount=capped?ozonSalePriceLimit:prices[kind];
   const canUse=editable&&Number.isFinite(amount)&&amount>0&&amount<=100000000;
   const display=Number.isFinite(amount)?(prices.partial&&!capped?'≈ ':'')+money(amount)+' ₽':'Недостижима';
-  const accessibleLabel=label+' · '+display+' · '+(market==='wb'?'WB':'Ozon')+(capped?' · лимит расчёта':'');
+  const accessibleLabel=label+' · '+display+' · '+(market==='wb'?'WB':'Ozon '+scheme)+(capped?' · лимит расчёта':'');
   const attributes=`type="button" data-price-preset="${canUse?amount:''}" ${disabled||!canUse?'disabled':''}`;
   const summary=`<span>${label}</span><b>${display}</b>`;
   if(market==='wb')return `<button ${attributes} aria-label="${esc(accessibleLabel)}">${summary}</button>`;
@@ -249,9 +248,7 @@ function costPriceMarkup(prices,market,{disabled,editable,missing,values}){
   prices.atLimit?(prices.atLimit.amount<0?`При лимите расчёта ${ozonSalePriceLimit} ₽ расчёт показывает убыток.`:`Часть целей недостижима при лимите расчёта ${ozonSalePriceLimit} ₽.`):'',
   !editable?missing:''
  ].filter(Boolean).join(' ');
- return `<div class="price-cost-targets"><strong>${title}</strong><div class="price-cost-buttons">${buttons}</div>
-  ${notes?`<small>${notes}</small>`:''}<small data-price-preset-status role="status"></small>
- </div>`;
+ return `<div class="price-cost-buttons">${buttons}</div>${notes?`<small>${notes}</small>`:''}`;
 }
 
 function fitPriceWorkspace(root){
@@ -314,9 +311,14 @@ export function mountMarketplacePrices({root,database,save,getCredentials,getCos
   if(submission.status==='rejected')return 'Площадка отклонила изменение';
   return 'Отправка '+new Date(submission.at).toLocaleString('ru-RU')+' · применение ещё не подтверждено';
  }
- const quoteMarkup=({row,market,prices,missing},values)=>costPriceMarkup(prices,market,{
-  disabled:busy,editable:row?.currency==='RUB',missing:row&&row.currency!=='RUB'?'Подстановка доступна для цен в рублях.':missing,values
- });
+ const quoteMarkup=({row,market,prices,fboPrices,missing},values)=>{
+  const options={disabled:busy,editable:row?.currency==='RUB',missing:row&&row.currency!=='RUB'?'Подстановка доступна для цен в рублях.':missing,values};
+  return `<div class="price-cost-targets"><strong>Расчёт из «Себестоимости» · FBS</strong>
+   ${costPriceMarkup(prices,market,'FBS',options)}
+   ${fboPrices?`<details><summary>Расчёт из «Себестоимости» · FBO</summary>${costPriceMarkup(fboPrices,market,'FBO',options)}</details>`:''}
+   <small data-price-preset-status role="status"></small>
+  </div>`;
+ };
  const statusLabel=value=>value===false?'Заблокированы':value===true?'Разрешены':'Статус неизвестен';
  const actionLabel=value=>value===false?'Проверить блокировку':'Заблокировать автоакции';
  function autoActionMarkup(row){
@@ -377,8 +379,9 @@ export function mountMarketplacePrices({root,database,save,getCredentials,getCos
    const name=product?.name||pair.find(Boolean)?.name;
    const photoRow=pair.find(r=>r?.imageUrl)||pair.find(Boolean);
    const cells=pair.map((row,index)=>{
-    const market=markets[index],prices=quotes?.[market],entry={row,market,prices,missing};
-    if(!row)return `<td class="price-absent">Нет карточки в загруженных ценах${prices?quoteMarkup(entry):''}</td>`;
+    const market=markets[index],prices=quotes?.[market],fboPrices=market==='ozon'?quotes?.ozonFbo:null;
+    const entry={row,market,prices,fboPrices,missing};
+    if(!row)return `<td class="price-absent">Нет карточки в загруженных ценах${prices||fboPrices?quoteMarkup(entry):''}</td>`;
     const rowIndex=rendered.length;
     rendered.push(entry);
     return `<td data-price-index="${rowIndex}">${priceCellMarkup(entry)}</td>`;

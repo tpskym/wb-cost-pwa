@@ -299,14 +299,17 @@ test('sale price controls recalculate the scheme payouts, profit table and saved
 
  const {calculateManual,validateDB}=await import('../calc.js');
  const {configuredCostPrices}=await import('../expenses.js');
- const {cost}=calculateManual({...current,values:{...current.values,...configuredCostPrices(database,current)}});
+ const {cost,costWithoutOuterBox}=calculateManual({...current,values:{...current.values,...configuredCostPrices(database,current)}});
  const prices=(market,kind)=>[...document.querySelectorAll(`[data-fbs-prices="${market}"] [data-fbs-${kind}]`)].map(el=>el.textContent);
  const money=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'});
- const ozonCost=cost-5;
+ const ozonCost=costWithoutOuterBox+5;
+ const sortingFee=$('[data-market="ozon"][data-profit-logistics="fbsToSortingCenter"]');
+ assert.equal(sortingFee.value,'5');
+ assert.equal($('#results .ozon-fbo-cost strong').textContent,money.format(cost));
  assert.equal($('#results .big-number strong').textContent,money.format(cost));
  assert.equal($('#results .ozon-fbs-cost strong').textContent,money.format(ozonCost));
  const costRow=[...document.querySelectorAll('[data-marketplace-profit-table] tbody tr')].find(row=>row.querySelector('th').textContent==='Себестоимость');
- assert.deepEqual([...costRow.querySelectorAll('td')].map(cell=>cell.textContent),[cost,ozonCost,ozonCost].map(value=>money.format(value)));
+ assert.deepEqual([...costRow.querySelectorAll('td')].map(cell=>cell.textContent),[cost,cost,ozonCost].map(value=>money.format(value)));
  assert.equal($('[data-profit-result="wbFbs"] strong').textContent,money.format(765.79-(oldEnd+1)*0.06-cost));
  const assertPrice=(market,kind,expected)=>{
   const values=prices(market,kind);
@@ -376,6 +379,29 @@ test('sale price controls recalculate the scheme payouts, profit table and saved
  assert.ok($('[data-fbs-suggested]').closest('.fbs-suggested-price'));
  enter(ozonSlider,180);
  assert.equal($('[data-profit-result="ozonFbs"] strong').textContent,money.format(115-10.8-4-ozonCost));
+ const fboProfit=$('[data-profit-result="ozonFbo"] strong').textContent;
+ assert.equal(fboProfit,money.format(125-10.8-4-cost));
+ assertPrice('ozonFbo','suggested',Math.ceil((10+4+1.8*cost)/0.69-1e-9));
+ assertPrice('ozonFbo','roi-with-reserve',Math.ceil((10+4+1.8*cost)/0.54-1e-9));
+ assert.ok(scenario('ozonFbo','target').endsWith(money.format(cost*0.4)));
+ for(const fee of [0,7.25]){
+  enter(sortingFee,fee);
+  const updated=costWithoutOuterBox+fee;
+  assert.equal($('#results .ozon-fbs-cost strong').textContent,money.format(updated));
+  assert.equal($('[data-profit-result="ozonFbs"] strong').textContent,money.format(115-10.8-4-updated));
+  assert.equal($('[data-profit-result="ozonFbo"] strong').textContent,fboProfit);
+  assertPrice('ozon','suggested',Math.ceil((20+4+1.8*updated)/0.69-1e-9));
+  assertPrice('ozon','roi-with-reserve',Math.ceil((20+4+1.8*updated)/0.54-1e-9));
+  assertPrice('ozonFbo','suggested',Math.ceil((10+4+1.8*cost)/0.69-1e-9));
+  assert.ok(scenario('ozon','target').endsWith(money.format(updated*0.4)));
+  await settle();
+  const stored=validateDB(await readDatabase()).products.find(p=>p.id===current.id);
+  assert.equal(stored.marketplaceLogistics.ozon.fbsToSortingCenter,fee);
+ }
+ enter(sortingFee,'');
+ sortingFee.dispatchEvent(new window.Event('blur'));
+ assert.equal(sortingFee.value,'5');
+ assert.equal($('#results .ozon-fbs-cost strong').textContent,money.format(ozonCost));
  const ozonDelivery=$('[data-market="ozon"][data-profit-logistics="fbs"]');
  const deliveryAtSuggested=300*0.69-4-1.8*ozonCost-5;
  enter(ozonDelivery,deliveryAtSuggested);
@@ -648,6 +674,7 @@ test('calculator settings apply immediately to every other product in the curren
  await select(source);
  enter('[data-market="wb"][data-profit-logistics="acquiring"]',0);
  enter('[data-market="ozon"][data-profit-logistics="buyout"]',90);
+ enter('[data-market="ozon"][data-profit-logistics="fbsToSortingCenter"]',6.25);
  enter('[data-profit-tax-rate]',6);
 
  const before=(await readDatabase()).products;
@@ -740,7 +767,7 @@ test('price report covers the catalogue, filters by group and uses the product c
  const row=[...report.querySelectorAll('.fbs-report-product')].find(el=>el.querySelector('.fbs-report-product-info p').textContent===details);
  assert.ok(row);
  assert.equal(row.querySelector('img').alt,current.name);
- for(const market of ['wb','ozon']){
+ for(const market of ['wb','ozon','ozonFbo']){
   assert.equal(row.querySelector(`[data-report-market="${market}"]`).innerHTML,$(`#results [data-fbs-prices="${market}"]`).innerHTML);
  }
  report.querySelector('[data-report-close]').click();

@@ -219,7 +219,8 @@ test('cost presets set only the corresponding marketplace sale-price draft',()=>
    assert.equal(matched,product);
    return {
     wb:{breakEven:235,minimumWorking:261,suggested:305,roiWithReserve:320,partial:false},
-    ozon:{breakEven:180,minimumWorking:220,suggested:null,roiWithReserve:null,partial:true,atLimit:{amount:40}}
+    ozon:{breakEven:180,minimumWorking:220,suggested:null,roiWithReserve:null,partial:true,atLimit:{amount:40}},
+    ozonFbo:{breakEven:151,minimumWorking:190,suggested:215,roiWithReserve:253}
    };
   }
  });
@@ -228,6 +229,12 @@ test('cost presets set only the corresponding marketplace sale-price draft',()=>
  assert.deepEqual([...wbCell.querySelectorAll('[data-price-preset]')].map(button=>button.dataset.pricePreset),['235','261','305','320']);
  assert.match(unknownCell.textContent,/Артикул не найден/);
  assert.equal(unknownCell.querySelector('[data-price-preset]'),null);
+ const fbo=ozonCell.querySelector('details');
+ assert.match(fbo.querySelector('summary').textContent,/FBO/);
+ fbo.querySelector('[data-price-preset="253"][data-price-preset-field="minimum"]').click();
+ assert.equal(field(ozonCell,'minimum'),'253');
+ assert.equal(field(ozonCell,'price'),'900');
+ assert.equal(ozonRow.minimum,600);
  wbCell.querySelector('[data-price-preset="235"] b').click();
  assert.equal(field(wbCell,'price'),'235.8');
  assert.equal(field(wbCell,'base'),'262');

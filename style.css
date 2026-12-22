@@ -570,6 +570,8 @@ main[data-workspace="prices"]{max-width:none}
 .prices-table-scroll:focus-visible{outline:2px solid #739460;outline-offset:2px}
 .price-cost-targets{margin:16px 0;padding:12px;border:1px solid #dfe6d6;border-radius:10px;background:#f5f8f0;color:#3b5435}
 .price-cost-targets>strong{display:block;font-size:13px;line-height:1.4}
+.price-cost-targets details{margin-top:10px;border-top:1px solid #dfe6d6}
+.price-cost-targets summary{min-height:44px;align-content:center;cursor:pointer;font-size:13px;font-weight:700}
 .price-cost-buttons{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
 .price-cost-buttons>button{
  display:flex;flex:1 1 max-content;flex-direction:column;justify-content:center;gap:3px;
@@ -911,6 +913,11 @@ main[data-workspace]>.app-header{height:auto;min-height:64px;flex-wrap:wrap;gap:
 .marketplace-profit-result .profit-result-label{display:block;overflow-wrap:anywhere}
 .marketplace-profit-result strong{display:block;font-size:22px;font-weight:800;line-height:1.2;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .marketplace-profit-result small{display:block;margin-top:6px;font-size:12px;font-weight:500;color:inherit}
+.ozon-unit-costs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px;margin-top:16px}
+.ozon-unit-costs .big-number{min-width:0;margin:0;padding:12px;background:#f2f6fa;border-radius:10px}
+.ozon-unit-costs .big-number strong{font-size:clamp(23px,2vw,30px);letter-spacing:-.7px;overflow-wrap:anywhere}
+.ozon-unit-costs .big-number small,.ozon-unit-costs .big-number span{color:#415875;font-size:12px}
+.ozon-unit-costs .big-number small{font-weight:700}
 .fbs-price-summary{display:grid;gap:10px;margin:14px 0}
 .fbs-drr-panel{margin:14px 0;padding:14px;border:1px solid #d5e0cc;border-radius:10px;background:#f7faf3}
 .fbs-drr-panel h4,.fbs-drr-market h5{margin:0;color:#34563b;font-size:14px}
@@ -977,14 +984,14 @@ main[data-workspace]>.app-header{height:auto;min-height:64px;flex-wrap:wrap;gap:
 .fbs-report-photo{position:relative;display:grid;place-items:center;width:58px;aspect-ratio:3/4;flex:none;border-radius:8px;background:#edf1e9;color:#53645a;font-size:11px}
 .fbs-report-photo img{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit;object-fit:contain;background:#edf1e9}
 .fbs-report-product [data-report-market="wb"]{--profit-accent:#704289;--profit-border:#e4d4ec}
-.fbs-report-product [data-report-market="ozon"]{--profit-accent:#345a98;--profit-border:#d3e0f4}
+.fbs-report-product [data-report-market^="ozon"]{--profit-accent:#345a98;--profit-border:#d3e0f4}
 .fbs-report-scroll>[data-report-more]{min-height:44px;margin-top:16px}
 @container (width >= 760px){
- .fbs-report-product{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .fbs-report-product{grid-template-columns:repeat(3,minmax(0,1fr))}
  .fbs-report-product-info{grid-column:1/-1}
 }
 @container (width >= 1160px){
- .fbs-report-product{grid-template-columns:195px repeat(2,minmax(0,1fr));align-items:stretch}
+ .fbs-report-product{grid-template-columns:195px repeat(3,minmax(0,1fr));align-items:stretch}
  .fbs-report-product-info{grid-column:auto;align-items:flex-start}
 }
 @media(max-width:850px){
@@ -1001,6 +1008,7 @@ main[data-workspace]>.app-header{height:auto;min-height:64px;flex-wrap:wrap;gap:
 .marketplace-logistics-fields>div>label{display:grid;grid-template-rows:1fr auto}
 .marketplace-logistics-fields>div>label>input{height:44px;margin-bottom:0}
 .marketplace-logistics-fields.wb-fbs-inputs{grid-template-columns:minmax(0,1fr);margin-bottom:12px}
+.marketplace-logistics-fields.ozon-sorting{grid-template-columns:minmax(0,1fr);margin-top:12px}
 .marketplace-logistics-fields input[readonly]{background:#f5f6f2}
 .marketplace-logistics small{display:block;margin-top:10px;color:#425a39}
 .marketplace-logistics small[hidden]{display:none}

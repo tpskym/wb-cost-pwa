@@ -30,7 +30,10 @@ test('analytics uses the right seller prices and reports profit per unit and as 
  window.scrollTo=()=>{};
  window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
  window.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new window.Event('close'));};
- const products=[item('A1'),item('A2'),item('A3')];
+ const products=[item('A1'),item('A2'),item('A3'),item('A4')];
+ products[3].values=blankProduct().values;
+ products[2].marketplaceLogistics.ozon.fbsToSortingCenter=0;
+ Object.assign(products[2].values,{outer:15,capacity:20});
  products[2].marketplaceCardPrices={
   wb:{sku:'A3',base:450,sale:360,differentSizePrices:false},ozon:{sku:'A3',sale:370,minimum:190}
  };
@@ -51,19 +54,21 @@ test('analytics uses the right seller prices and reports profit per unit and as 
   const row=sku=>[...report.querySelectorAll('tbody tr')].find(row=>row.querySelector('[data-copy-sku]')?.dataset.copySku===sku);
   const values=(sku,market)=>[...row(sku).querySelectorAll('td')[market].querySelectorAll('dd')].map(cell=>cell.textContent);
   assert.deepEqual(values('A1',0),[money.format(400),money.format(110),money.format(154),rate.format(1.4)]);
-  assert.deepEqual(values('A1',1),[money.format(200),money.format(100),money.format(18),rate.format(0.18)]);
+  assert.deepEqual(values('A1',1),[money.format(200),money.format(105),money.format(13),rate.format(13/105)]);
   assert.deepEqual(values('A2',0),['—',money.format(110),'—','—']);
-  assert.deepEqual(values('A2',1),['—',money.format(100),'—','—']);
+  assert.deepEqual(values('A2',1),['—',money.format(105),'—','—']);
   assert.match(row('A2').textContent,/Цена зависит от размера/);
   assert.match(row('A2').textContent,/Минимальная цена не задана/);
   assert.equal(values('A3',0)[0],money.format(360));
-  assert.equal(values('A3',1)[0],money.format(190));
+  assert.deepEqual(values('A3',1),[money.format(190),money.format(100),money.format(11.10),rate.format(11.10/100)]);
+  assert.deepEqual(values('A4',1),['—','—','—','—']);
 
   const scheme=report.querySelector('[data-price-report-scheme]');
   scheme.value='warehouse';
   scheme.dispatchEvent(new window.Event('change'));
   assert.deepEqual(values('A1',0),[money.format(400),money.format(110),money.format(142),rate.format(142/110)]);
-  assert.deepEqual(values('A1',1),[money.format(200),money.format(100),money.format(38),rate.format(0.38)]);
+  assert.deepEqual(values('A1',1),[money.format(200),money.format(110),money.format(28),rate.format(28/110)]);
+  assert.deepEqual(values('A3',1),[money.format(190),money.format(100.75),money.format(29.85),rate.format(29.85/100.75)]);
   const picker=report.querySelector('[data-price-report-product]');
   assert.equal(picker.textContent.trim(),'Все товары');
   picker.click();
@@ -102,7 +107,7 @@ test('analytics uses the right seller prices and reports profit per unit and as 
   dialog.querySelector('input[value=""]').click();
   dialog.querySelector('form').onsubmit({preventDefault(){}});
   assert.equal(picker.textContent.trim(),'Все товары');
-  assert.equal(report.querySelectorAll('tbody tr').length,3);
+  assert.equal(report.querySelectorAll('tbody tr').length,4);
  }finally{
   globalThis.fetch=originalFetch;
   dom.window.close();
