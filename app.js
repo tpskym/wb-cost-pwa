@@ -25,7 +25,7 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {androidCosts,openCostReport} from './cost-report.js?v=0.2.535';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.392';
-import {mountReleaseHistory} from './release-history.js?v=0.2.544';
+import {mountReleaseHistory} from './release-history.js?v=0.2.545';
 import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,roiDrrLabel,roiDrrPercent,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.543';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
@@ -41,7 +41,7 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.544';
+const APP_VERSION='0.2.545';
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.433';
 import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.527';
@@ -70,7 +70,7 @@ let backupMigrationError=false;try{await migrateLegacyDatabaseBackup({key:KEY});
 const workspaceHistory=createWorkspaceHistory();let modelMigration=Promise.resolve(),disposeAnalytics=()=>{},disposeTaxes=()=>{},disposeSales=()=>{},disposePrices=()=>{},disposeTopRefresh=()=>{},disposeStocks=()=>{};
 db.templates??=[];db.sales??=[];db.filamentStock??=[];selected=db.products[0].id;saveError=!!databaseStorage.migrationError;let initialStorageError=false;if(!recoveryRaw&&!databaseStorage.persistedRaw){try{await databaseStorage.saveRaw(JSON.stringify(db));}catch{saveError=true;initialStorageError=true;}}
 function product(){return db.products.find(p=>p.id===selected)||db.products[0];}
-function toast(s){$('#toast').textContent=s;$('#toast').classList.add('visible');setTimeout(()=>$('#toast').classList.remove('visible'),5000);}
+function toast(s){const el=$('#toast');el.textContent=s;el.classList.add('visible');setTimeout(()=>el.classList.remove('visible'),5000);}
 function save(){if(recoveryRaw){toast('Сохранение заблокировано: сначала скачайте повреждённую базу через «Экспорт базы», затем загрузите исправную копию.');return false;}synchronizeProductWeights(db);db.revision++;db.updatedAt=new Date().toISOString();const revision=db.revision;const finish=ok=>{if(revision!==db.revision)return ok;savePending=false;saveError=!ok;const status=$('#saved');if(status)status.textContent=ok?'Сохранено на устройстве'+(databaseStorage.usesIndexedDB?' · IndexedDB':'')+' · '+new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'Ошибка сохранения! Скачайте копию';if(!ok)toast('Не удалось сохранить данные ни в одном доступном хранилище. Скачайте полный ZIP.');return ok;};try{const result=databaseStorage.saveRaw(JSON.stringify(db));if(result?.then){savePending=true;if($('#saved'))$('#saved').textContent='Сохраняю на устройстве…';return result.then(()=>finish(true),()=>finish(false));}return finish(true);}catch{return finish(false);}}
 
 async function backup(){await writeDatabaseBackup(JSON.stringify(db),{key:KEY});}
@@ -1459,7 +1459,13 @@ function openMarketplaceProfitPicker(field){
   return toast('Заполните поле '+name+' перед распространением.');
  }
  const displayValue=typeof value==='number'?String(value).replace('.',','):value.label??value.code??value;
- const targets=db.products.filter(row=>row.id!==product().id);
+ const feeKey=field.input?.dataset.profitLogistics;
+ const planFee=field.input?.dataset.market==='ozon'&&Object.hasOwn(ozonPlanDefaults,feeKey);
+ // Fee inputs display a fallback even on the current product. Include it when saving an explicit amount.
+ const targets=planFee?db.products.slice():db.products.filter(row=>row.id!==product().id);
+ const templates=planFee?db.templates:[];
+ const savedFee=row=>row.marketplaceLogistics?.ozon?.[feeKey];
+ const savedCount=planFee?targets.filter(row=>savedFee(row)===value).length:0;
  if(!targets.length)return toast('В каталоге нет других товаров');
  const groups=new Map();
  for(const row of targets){
@@ -1470,8 +1476,12 @@ function openMarketplaceProfitPicker(field){
  const dialog=document.createElement('dialog');
  dialog.className='marketplace-profit-picker';
  dialog.setAttribute('aria-labelledby','marketplace-profit-picker-title');
- dialog.innerHTML=`<form method="dialog"><div class="modal-head"><h2 id="marketplace-profit-picker-title">Распространить на товары</h2></div>
- <p>Поле «${esc(field.label)}» получит значение «${esc(displayValue)}» у выбранных товаров.</p>
+ dialog.innerHTML=`<form method="dialog"><div class="modal-head"><h2 id="marketplace-profit-picker-title">${planFee?'Сохранить расход на изделие':'Распространить на товары'}</h2></div>
+ ${planFee?`<p>${esc(field.input.closest('label').childNodes[0].textContent.split(',')[0])} · <strong>${rub(value)}</strong></p>
+ <p class="group-hint" data-fee-coverage>Эта сумма уже сохранена в ${savedCount} из ${targets.length} товаров. В списке есть и текущий товар.</p>`:
+ `<p>Поле «${esc(field.label)}» получит значение «${esc(displayValue)}» у выбранных товаров.</p>`}
+ ${templates.length?`<fieldset class="fee-templates"><legend>Шаблоны себестоимости</legend>
+ ${templates.map(t=>`<label><input type="checkbox" name="feeTemplate" value="${esc(t.id)}"><span>${esc(t.name)}<small>${savedFee(t.inputs)==null?'По умолчанию · '+rub(ozonPlanDefaults[feeKey]):'Сохранено · '+rub(savedFee(t.inputs))}</small></span></label>`).join('')}</fieldset>`:''}
  <button type="button" data-select-all-targets>Выбрать все товары</button>
  <div class="marketplace-profit-targets">${[...groups].map(([group,rows])=>`<fieldset><legend>${esc(group||'Без группы')} · ${rows.length}</legend>
  <label><input type="checkbox" data-select-profit-group>Выбрать всю группу</label>
@@ -1484,7 +1494,7 @@ function openMarketplaceProfitPicker(field){
    group.checked=rows.every(row=>row.checked);
    group.indeterminate=!group.checked&&rows.some(row=>row.checked);
   }
-  form.querySelector('[value="apply"]').disabled=!form.querySelector('[name="target"]:checked');
+  form.querySelector('[value="apply"]').disabled=!form.querySelector('[name="target"]:checked,[name="feeTemplate"]:checked');
  };
  form.onchange=event=>{
   if(event.target.matches('[data-select-profit-group]')){
@@ -1498,13 +1508,32 @@ function openMarketplaceProfitPicker(field){
   for(const row of rows)row.checked=checked;
   updateSelection();
  };
- dialog.addEventListener('close',async()=>{
-  const ids=new Set(new FormData(form).getAll('target'));
+ dialog.addEventListener('close',safe(async()=>{
+  const data=new FormData(form),ids=new Set(data.getAll('target')),templateIds=new Set(data.getAll('feeTemplate'));
+  const selectedTemplates=templates.filter(t=>templateIds.has(t.id));
   dialog.remove();
-  if(dialog.returnValue!=='apply'||!ids.size)return;
-  for(const row of targets)if(ids.has(row.id))field.apply(row,value);
+  if(dialog.returnValue!=='apply'||!(ids.size||selectedTemplates.length))return;
+  const rows=targets.filter(row=>ids.has(row.id));
+  if(planFee){
+   await modelMigration;
+   if(recoveryRaw||fullBackupBusy)return toast('Сейчас изменить данные нельзя.');
+   const database=db,revision=db.revision;
+   await backup();
+   if(db!==database||db.revision!==revision)return toast('Данные изменились. Откройте выбор заново.');
+   const entries=[...rows,...selectedTemplates.map(t=>t.inputs)];
+   const previous=entries.map(row=>row.marketplaceLogistics);
+   for(const row of entries){
+    row.marketplaceLogistics={...row.marketplaceLogistics,ozon:{...row.marketplaceLogistics?.ozon,[feeKey]:value}};
+   }
+   if(!await save()){
+    if(db===database&&db.revision===revision+1)entries.forEach((row,i)=>{row.marketplaceLogistics=previous[i];});
+    return;
+   }
+   return toast('Сохранено · товаров '+rows.length+' · шаблонов '+selectedTemplates.length);
+  }
+  for(const row of rows)field.apply(row,value);
   if(await save())toast('Поля обновлены · товаров: '+ids.size);
- },{once:true});
+ }),{once:true});
  document.body.append(dialog);
  dialog.showModal();
  hydrateProductImages(dialog);
