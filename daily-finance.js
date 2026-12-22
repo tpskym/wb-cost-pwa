@@ -129,15 +129,30 @@ export function dailyReader(db,keys,status={}){
 }
 
 export function profitReport(db,keys,dates){
-  const read=dailyReader(db,keys)
-  const rows=dates.map(read).reverse()
+  const prices=priceList(db),data=financeReports(db,keys)
+  const rows=dates.map(day=>{
+    const row=daily(data,prices,keys,day,{})
+    const wb=keys.wbToken?daily(data,prices,{wbToken:keys.wbToken},day,{}):null
+    const ozon=keys.ozonKey?daily(data,prices,{ozonKey:keys.ozonKey},day,{}):null
+    // Round the joint tax once, as in the widgets. Assign any residual kopeck
+    // to Ozon so the two results add up exactly on fully reported days.
+    const wbNet=wb?.net??null
+    const ozonNet=row.net!=null&&wbNet!=null&&ozon?.net!=null?row.net-wbNet:ozon?.net??null
+    return {...row,wbNet,ozonNet}
+  }).reverse()
   const complete=rows.filter(row=>row.net!=null)
   const totals={}
   for(const key of ['wbCredit','wbHeld','ozonCredit','ozonHeld','gross','cost','tax','net']){
     totals[key]=complete.length&&complete.every(row=>row[key]!=null)?
       complete.reduce((sum,row)=>sum+row[key],0):null
   }
-  return {rows,totals,covered:complete.length}
+  const coverage={}
+  for(const key of ['wbNet','ozonNet']){
+    const known=rows.filter(row=>row[key]!=null)
+    coverage[key]=known.length
+    totals[key]=known.length?known.reduce((sum,row)=>sum+row[key],0):null
+  }
+  return {rows,totals,coverage,covered:complete.length}
 }
 
 export function pendingReason(row){
@@ -164,4 +179,30 @@ export function financeCoverage(db,keys,range){
       closedOzonDay(row,date)
   })
   return sources
+}
+
+// Resolve the cursor separately for each source from saved days, including
+// days with zero sales. A widget may already have filled yesterday ahead of
+// an older gap. Do not fetch a closed date again just because prices changed.
+export function financeUpdates(db,keys,last){
+  const reports=financeReports(db,keys)
+  const earliestWbSale=Date.parse(last)-88*86400000
+  const previous=new Map()
+  for(const [id,index] of [['wb',reports.wb],['ozon',reports.ozon],['wb-buyouts',reports.sales]]){
+    const latest=[...index.keys()].filter(d=>d<last&&d>='2022-01-01'&&Date.parse(d)<earliestWbSale).sort().at(-1)
+    if(latest)previous.set(id,latest)
+  }
+  // Recover a long offline interval too. WB's sales feed has a shorter
+  // retention window than Ozon accruals. Never rewrite older sales as zero.
+  const start=Math.min(earliestWbSale,...[...previous.values()].map(d=>Date.parse(d)+86400000))
+  const dates=Array.from({length:1+(Date.parse(last)-start)/86400000},(_,i)=>new Date(start+i*86400000).toISOString().slice(0,10))
+  const sources=financeCoverage(db,keys,{dates})
+  const plan=sources.map(({id,missing})=>{
+    const absent=new Set(missing)
+    const first=previous.get(id)||dates.find(day=>!absent.has(day))
+    const pending=first?missing.filter(day=>day>first&&(id!=='wb-buyouts'||Date.parse(day)>=earliestWbSale)):[last]
+    return {id,missing:pending}
+  })
+  const pending=[...new Set(plan.flatMap(source=>source.missing))].sort()
+  return {sources:plan,dates:pending}
 }

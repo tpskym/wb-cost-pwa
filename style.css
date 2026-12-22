@@ -1772,7 +1772,7 @@ dialog.photo-batch{width:min(92vw,780px);max-height:90dvh;overflow:auto;padding:
 .profit-scroll{overflow:auto;max-height:65vh;border:1px solid #dce1d7;border-radius:12px}
 .profit-scroll table{border-collapse:separate;border-spacing:0;width:100%;font-variant-numeric:tabular-nums}
 .profit-scroll :is(th,td){text-align:right;padding:14px 12px;border-bottom:1px solid #e6ebdf;white-space:nowrap}
-.profit-scroll thead th{position:sticky;top:0;white-space:normal;min-width:110px;z-index:2;background:#edf2e8}
+.profit-scroll thead th{position:sticky;top:0;white-space:normal;min-width:88px;z-index:2;background:#edf2e8}
 .profit-scroll th:first-child{position:sticky;left:0;text-align:left;background:#f7f9f4;z-index:1}
 .profit-scroll thead th:first-child,.profit-scroll tfoot th:first-child{z-index:3}
 .profit-scroll tfoot :is(th,td){position:sticky;bottom:0;background:#edf2e8;font-weight:700;z-index:2}
@@ -1781,3 +1781,12 @@ dialog.photo-batch{width:min(92vw,780px);max-height:90dvh;overflow:auto;padding:
 .daily-profit .positive{color:#246337}.daily-profit .negative{color:#aa3528}
 .daily-profit [data-profit]>p,.daily-profit details p{margin-top:14px;color:#516356;line-height:1.55}
 .daily-profit summary{font-weight:650;cursor:pointer}
+
+.profit-total>div{display:grid;gap:6px;min-width:0;overflow-wrap:anywhere}
+.profit-total>div:not(:first-child) strong{font-size:18px}
+.profit-actions button[data-yesterday]{background:#426448;color:#fff;border-color:#426448}
+.profit-actions button[data-yesterday]:hover{background:#324f38}
+.profit-actions button:disabled{background:#f3f5ef;color:#627063;border-color:#dbe2d5;opacity:1}
+@media(max-width:760px){
+ .profit-actions :is([data-yesterday],[data-since]){grid-column:1/-1}
+}
