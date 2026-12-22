@@ -42,9 +42,9 @@ export function androidCosts(database){
   const ozonSkus=[...skus].filter(sku=>/^[1-9]\d{0,19}$/.test(sku)&&owners.get(sku)===article);
   items.push({article,costKop,ozonSkus});
  }
- if(!items.length)throw Error('Для копирования нужен хотя бы один товар с уникальным артикулом и положительной себестоимостью.');
+ if(!items.length)throw Error('Для выгрузки файла нужен хотя бы один товар с уникальным артикулом и положительной себестоимостью.');
  const text=JSON.stringify({format:'workshop-costs-v1',items});
- if(new TextEncoder().encode(text).length>900000)throw Error('Данные не помещаются в буфер Android. Максимум 900 КБ.');
+ if(new TextEncoder().encode(text).length>900000)throw Error('Размер файла себестоимости превышает 900 КБ.');
  return {text,count:items.length,skipped:rows.length-items.length,partial};
 }
 

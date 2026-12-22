@@ -30,7 +30,8 @@ test('Pages ships a small independent loader and a complete recoverable release'
  assert.ok(html.includes(createHash('sha256').update(whole).digest('hex')));
  const [css,code]=JSON.parse(gunzipSync(whole));
  assert.equal(css,await readFile(join(cwd,'style.css'),'utf8'));
- assert.ok(code.includes('costs-android-copy')&&code.includes(releases[0][0]));
+ assert.doesNotMatch(code,/costs-android-copy|costs-android-compact/);
+ assert.ok(code.includes('costs-android-file')&&code.includes(releases[0][0]));
  assert.doesNotMatch(code,/import\(["']\./);
  assert.ok(code.includes('pdf.worker.min.mjs')&&code.includes('model-preview-runtime.js'));
 });

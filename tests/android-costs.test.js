@@ -11,7 +11,7 @@ function product(sku){
  return p;
 }
 
-test('Android transfer matches configured unit costs and keeps seller data out of the clipboard',()=>{
+test('Android transfer matches configured unit costs and keeps seller data out of the file',()=>{
  const p=product(' Белый '),q=product('black');
  p.custom=[{id:'secret',name:'secret',mode:'unit',amount:3}];
  p.listingDrafts={ozon:{mode:'update',loadedId:'Белый',productURL:'https://www.ozon.ru/product/7123/'}};
