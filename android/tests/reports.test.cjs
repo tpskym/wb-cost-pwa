@@ -1,0 +1,1886 @@
+const test=require('node:test')
+const assert=require('node:assert/strict')
+const fs=require('node:fs')
+const {JSDOM}=require(fs.existsSync('../daily-finance.js')?'jsdom':'../../wb-cost-pwa/node_modules/jsdom')
+const assets='app/src/main/assets/'
+const script=fs.readFileSync(assets+'reports.js','utf8')
+function day(n=0){
+  return new Date(Date.now()+10800000+n*86400000).toISOString().slice(0,10)
+}
+const keys={wbToken:'fake.'+Buffer.from(JSON.stringify({sid:'12345678-1234-4123-a123-123456789012'})).toString('base64url')+'.local',ozonClient:'987',ozonKey:'placeholder',adsId:'123'}
+const row=(source,i,n=0)=>({id:source+i,source,orderId:String(i),sku:'article',name:'Товар',status:'Доставлен',orderedAt:day(n)+'T00:00:00+03:00',price:300,quantity:1,currency:'RUB'})
+function base(){
+  return {products:[{id:'article:article',sku:'article',name:'Товар',skus:['333']}],catalogueStamp:Date.now(),
+    orderSnapshots:['wb-fbs','wb-fbw','ozon-fbs','ozon-fbo'].map(source=>({source,from:day(-47),to:day(),updatedAt:new Date().toISOString(),rows:[]}))}
+}
+function open(db,reply,bridge={}){
+  const dom=new JSDOM(fs.readFileSync(assets+'index.html','utf8'),{url:'https://appassets.androidplatform.net/index.html',runScripts:'outside-only',pretendToBeVisual:true})
+  const w=dom.window,errors=[],requests=[]
+  let widget,stored
+  Object.assign(w,{Response,TextDecoder,TextEncoder,AbortSignal,AbortController,structuredClone,scrollTo(){},CSS:{escape:String},
+    Android:{...bridge,config:()=>JSON.stringify(keys),read:()=>JSON.stringify(db),save:json=>{stored=JSON.parse(json);return true},
+      scheduleHistory(){},historyDone(id,delay){w.lastDelay=delay},allSales(){w.mobile.show(0)},snapshot:json=>widget=JSON.parse(json),cancel(){},finished(){},settings(){},selected(){},
+      request(id,url,method,raw){requests.push(url);const body=reply?.(new URL(url),raw&&JSON.parse(raw))
+        setTimeout(()=>w.answer(id,body?.__native??(body?{status:200,body:JSON.stringify(body)}:{failed:true})),0)}}})
+  w.addEventListener('error',e=>errors.push(e.message))
+  w.eval(script)
+  return {w,errors,requests,get data(){return widget},get db(){return stored}}
+}
+test('Сводки и дни · 48 дней, 4 схемы, один заказ с двумя позициями',()=>{
+ const db=base()
+ const [wb,other,oz]=db.orderSnapshots
+ for(let i=0;i<77;i++)wb.rows.push(row(wb.source,i,-5-i%43))
+ wb.rows.push({...wb.rows[0],id:'second-item'})
+ for(let i=0;i<122;i++)oz.rows.push(row(oz.source,i,-5-i%43))
+ for(let i=0;i<31;i++)oz.rows.push(row(oz.source,200+i,i<4?0:-1-i%4))
+ const a=open(db)
+ try{
+   assert.equal(a.data.wb.avg,1.6);assert.equal(a.data.ozon.avg,3.2)
+   assert.equal(a.data.all.total,230);assert.equal(a.data.all.avg,4.8);assert.equal(a.data.all.today,4)
+   assert.equal(a.data.all.rolling,6.2);assert.equal(a.data.all.bars.length,14)
+   assert.equal(a.data.all.rank,1+a.data.all.bars.filter(n=>n>4).length+
+    Array.from({length:34},(_,i)=>[...wb.rows.slice(0,77),...oz.rows].filter(r=>r.orderedAt.startsWith(day(i-47))).length).filter(n=>n>4).length)
+   assert.doesNotMatch(a.w.document.body.textContent,/Печать модели|Открыть этикетку|Расчётная прибыль/)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Шесть отчётов аналитики запускаются без компьютера',async()=>{
+ const a=open(base())
+ try{
+  for(const name of ['accruals','price-profit','product-orders','clusters','funnel','promotion']){
+    a.w.mobile.show(1,name)
+    const panel=a.w.document.querySelector('[data-analytics-report-panel="'+name+'"]')
+    assert.ok(!panel.hidden && panel.textContent.trim().length>20,name)
+    assert.doesNotMatch(panel.textContent,/Расчётная прибыль|Прибыль на шт|Установите расширение/)
+  }
+  await new Promise(resolve=>setTimeout(resolve,80))
+  assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Синхронизация · Ozon продолжает работу при сбое WB, реклама без привязки к каталогу, повтор не дублирует',async()=>{
+ const db=base();db.orderSnapshots[1].rows.push(row('wb-fbw',8,-1))
+ const reply=(url,body)=>{
+  const path=url.pathname
+  if(path.endsWith('/token'))return {access_token:'native'}
+  if(path.endsWith('/campaign'))return {list:[{id:'1',advObjectType:'SKU',paymentType:'CPC'},{id:'2',paymentType:'CPC'}]}
+  if(path.endsWith('/products/sku'))return {rows:[{campaignId:'1',sku:'333',views:50,toCart:3,orders:2,modelOrders:0,expense:10,sales:100,totalSales:120},
+   {campaignId:'2',sku:'999',views:40,toCart:2,orders:1,modelOrders:3,expense:20,sales:400,modelSales:600,totalSales:1500}]}
+  if(path.includes('/posting/'))return {postings:path.includes('/fbs/')?[{posting_number:'321',status:'delivered',created_at:new Date(Date.now()-10000).toISOString(),
+    products:[{offer_id:'article',name:'Товар',price:'300',quantity:1}]}]:[],has_next:false}
+ }
+ const a=open(db,reply)
+ try{
+  await a.w.mobile.sync()
+  assert.equal(a.data.wb.total,1)
+  assert.equal(a.data.ozon.total,1)
+  assert.equal(a.data.ads.views,90)
+  assert.equal(a.data.ads.cart,5);assert.equal(a.data.ads.modelOrders,3)
+  assert.equal(a.data.ads.orders,3);assert.equal(a.data.ads.ratio,2.73) // 30 ₽ / 1100 ₽
+  await a.w.mobile.sync()
+  assert.equal(a.data.all.total,2)
+  assert.equal(a.data.ads.views,90)
+  assert.equal(a.db.orderSnapshots.length,4)
+  assert.equal(a.db.ozonPromotion.products.length,2)
+  assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Пустой ответ за сегодня не переносит предыдущие показы в виджет',async()=>{
+ let empty=false
+ const a=open(base(),url=>{
+   if(url.pathname.endsWith('/token'))return {access_token:'native'}
+   if(url.pathname.endsWith('/campaign'))return {list:[{id:'1',advObjectType:'SKU',paymentType:'CPC'}]}
+   if(url.pathname.endsWith('/products/sku'))return {rows:empty?[]:[{campaignId:'1',sku:'333',views:50}]}
+ })
+ try{
+   await a.w.mobile.sync()
+   assert.equal(a.data.ads.views,50)
+   empty=true
+   await a.w.mobile.sync()
+   assert.ok(!a.data.ads.views)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Виджет «Заказы сегодня» и список используют общую дату создания МСК',()=>{
+ const db=base()
+ const wb=row('wb-fbs',1),oz=row('ozon-fbs',1)
+ db.orderSnapshots[0].rows.push({...wb,orderedAt:day(-1)+'T21:00:00Z'},{...row('wb-fbs',2),orderedAt:day(-1)+'T20:59:59Z'})
+ db.orderSnapshots[2].rows.push(oz,{...oz,id:'more',sku:'two',name:'Вторая позиция'}, {...row('ozon-fbs',2),dateLabel:'Начало обработки'})
+ const a=open(db)
+ try{
+   assert.equal(a.data.created.total,2)
+   assert.equal(a.data.created.wb,1);assert.equal(a.data.created.ozon,1)
+   a.w.mobile.show(0,'today')
+   const box=a.w.document.querySelector('.today-list')
+   assert.equal(box.querySelectorAll('article').length,2)
+   assert.equal(box.querySelectorAll('.today-item').length,3)
+   assert.match(box.textContent,/Wildberries/);assert.match(box.textContent,/Ozon/);assert.match(box.textContent,/Вторая позиция/)
+   box.querySelector('button').click()
+   assert.ok(box.hidden)
+   assert.equal(a.w.document.querySelectorAll('.h-order').length,14)
+   assert.equal(a.w.document.querySelectorAll('#orders-chart svg,[data-chart-type]').length,0)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Догрузка заказов переживает перезапуск, паузу и временную ошибку',async()=>{
+ const a=open(base())
+ let b
+ try{
+  const d=a.w.document
+  d.querySelector('#orders-source').value='ozon-fbs'
+  d.querySelector('#orders-from').value=day(-10)
+  d.querySelector('[data-queue-history=sales]').click()
+  assert.equal(a.db?.history?.parts.length,2,d.querySelector('#notice').textContent)
+  await a.w.mobile.historyStep('fail')
+  assert.ok(a.w.lastDelay>=60)
+  assert.equal(a.db.history.done,0)
+  const toggle=d.querySelector('.history-job button')
+  toggle.click();assert.equal(a.db.history.paused,true)
+  toggle.click()
+  b=open(a.db,url=>url.pathname.includes('/posting/')?{postings:[],has_next:false}:null)
+  await b.w.mobile.historyStep('retry')
+  assert.equal(b.db.history.done,7,JSON.stringify(b.db.history))
+  await b.w.mobile.historyStep('last')
+  assert.equal(b.db.history.done,11);assert.equal(b.w.lastDelay,0)
+  assert.deepEqual([...a.errors,...b.errors],[])
+ }finally{a.w.close();b?.w.close()}
+})
+test('Реклама по дням, кампаниям и товарам, фокус после перерисовки',async()=>{
+ const a=open(base(),url=>{
+  if(url.pathname.endsWith('/token'))return {access_token:'native'}
+  if(url.pathname.endsWith('/campaign'))return {list:[{id:'1',advObjectType:'SKU',paymentType:'CPC'}]}
+  if(url.pathname.endsWith('/products/sku'))return {rows:[{campaignId:'1',sku:'333',views:50,toCart:3,orders:2,expense:10,sales:100,totalSales:120}]}
+ })
+ try{
+  await a.w.mobile.sync()
+  a.w.mobile.show(1,'promotion')
+  await new Promise(resolve=>setTimeout(resolve,80))
+  const d=a.w.document
+  function checkOrder(view){
+    const cards=Array.from(d.querySelectorAll('[data-promotion-table="'+view+'"] > article'))
+    const dates=cards.slice(0,-1).map(card=>card.querySelector('time')?.dateTime)
+    assert.ok(dates.length>1,view)
+    assert.equal(dates[0],day())
+    assert.deepEqual(dates,[...dates].sort().reverse())
+    assert.equal(cards.filter(card=>card.classList.contains('report-total')).length,1)
+    assert.equal(cards.at(-1).dataset.key,view+'-total')
+    assert.match(cards.at(-1).querySelector('header').textContent,/Итого/)
+  }
+  for(const view of ['summary','campaigns','products']){
+    d.querySelector('[data-promotion-view="'+view+'"]').click()
+    const card=d.querySelector('[data-key="'+view+'-'+day()+'"]')
+    assert.ok(card,view+' '+d.querySelector('[data-analytics-report-panel=promotion]').textContent.slice(-180))
+    checkOrder(view)
+    assert.match(card.textContent,/50/)
+    assert.equal(d.querySelectorAll('table[data-promotion-table]').length,0)
+  }
+  assert.ok(d.querySelector('.promotion-cart-day .cart-column'))
+  assert.equal(d.querySelector('.promotion-cart-plot svg'),null)
+  const sel='[data-key="products-'+day()+'"] [data-refresh-performance-day]'
+  for(let i=0;i<100&&d.querySelector(sel)?.disabled;i++)await new Promise(r=>setTimeout(r,25))
+  const previous=d.querySelector(sel)
+  previous.click()
+  assert.equal(d.querySelector(sel).closest('article').querySelector('.refresh-result').dataset.state,'loading')
+  for(let i=0;i<100&&(previous.isConnected||d.querySelector(sel)?.disabled);i++)await new Promise(r=>setTimeout(r,25))
+  assert.ok(!previous.isConnected)
+  checkOrder('products')
+  const result=d.querySelector(sel).closest('article').querySelector('.refresh-result')
+  assert.equal(result,null)
+  assert.equal(d.querySelector(sel).getAttribute('aria-busy'),'false')
+  assert.equal(d.querySelector('[data-promotion-status]').textContent,'')
+  assert.equal(d.querySelector('[data-promotion-status]').hidden,true)
+  assert.ok(d.activeElement===d.querySelector(sel),d.activeElement.tagName)
+  assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Архив рекламы продолжает скачивать запрошенный отчёт без повторного создания',async()=>{
+ const db=base(),date=day(-9),uuid='0c159c60-ab92-46d9-9a6b-d225dbf5c7b1'
+ db.history={kind:'ads',from:date,to:date,done:0,total:1,parts:[{source:'ads',from:date,to:date,days:1}]}
+ let submits=0,online=false
+ const reply=url=>{
+   const path=url.pathname
+   if(path.endsWith('/token'))return {access_token:'native'}
+   if(path.endsWith('/campaign'))return {list:[{id:'1',advObjectType:'SKU',paymentType:'CPC'}]}
+   if(path.endsWith('/statistics')){submits++;return {UUID:uuid}}
+   if(path.endsWith(uuid))return {state:'OK'}
+   if(path.endsWith('/report')&&online){
+    const csv='"Дата;SKU;Показы;Клики;Расход, ₽, с НДС;Заказы;Продажи, ₽"\r\n"'+date.split('-').reverse().join('.')+';333;100;4;50;3;600"'
+    return {__native:{status:200,body:Buffer.from(csv).toString('base64')}}
+   }
+ }
+ const a=open(db,reply)
+ let b
+ try{
+  await a.w.mobile.historyStep('archive')
+  assert.equal(submits,1)
+  assert.equal(a.db.history.done,0)
+  assert.equal(Object.values(a.db.history.parts[0].tickets)[0],uuid)
+  online=true
+  b=open(a.db,reply)
+  await b.w.mobile.historyStep('resume')
+  assert.equal(submits,1)
+  assert.equal(b.db.history.done,1,JSON.stringify(b.db.history))
+  assert.equal(b.db.ozonPromotion.products[0].performance.rows[0].day,date)
+  assert.ok(!b.data.ads.views)
+ }finally{a.w.close();b?.w.close()}
+})
+test('Начисления открываются карточками и ставятся в очередь за выбранный период',()=>{
+ const a=open(base())
+ try{
+  a.w.mobile.show(1,'accruals')
+  const d=a.w.document,form=d.querySelector('.ozon-analytics form')
+  form.elements.from.value=day(-2);form.elements.to.value=day()
+  form.querySelector('[data-queue-history=money]').click()
+  assert.equal(a.db.history.total,6)
+  assert.equal(a.db.history.parts.length,4)
+  assert.ok(d.querySelector('.analytics-table-scroll .money-list .report-card'))
+  assert.equal(d.querySelector('.accrual-plot'),null)
+  assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Оперативная реклама без даты загружается по одному дню после архива',async()=>{
+ const a=open(base(),url=>{
+   if(url.pathname.endsWith('/token'))return {access_token:'native'}
+   if(url.pathname.endsWith('/campaign'))return {list:[{id:'1',advObjectType:'SKU',paymentType:'CPC'}]}
+   if(url.pathname.endsWith('/products/sku'))return {rows:[{campaignId:'1',sku:'333',views:77}]}
+ })
+ try{
+   a.w.mobile.show(1,'promotion')
+   const d=a.w.document,form=d.querySelector('[data-promotion-filters]')
+   form.elements.from.value=day(-1);form.elements.to.value=day()
+   d.querySelector('[data-queue-history=ads]').click()
+   assert.deepEqual(a.db.history.parts.map(p=>p.days),[1,1])
+   for(let i=0;i<100&&d.querySelector('[data-load-performance]').disabled;i++)await new Promise(r=>setTimeout(r,25))
+   await a.w.mobile.historyStep('yesterday')
+   await a.w.mobile.historyStep('today')
+   assert.equal(a.db.history.done,2)
+   assert.equal(a.data.ads.views,77)
+   assert.equal(a.db.ozonPromotion.products[0].performance.rows.length,2)
+ }finally{a.w.close()}
+})
+
+test('При обновлении начислений каждое число сохраняет собственную позицию и раскрытые разделы',()=>{
+ const a=open(base())
+ try{
+  const d=a.w.document,root=d.createElement('div'),table=d.createElement('table')
+  d.body.append(root);root.append(table)
+  const draw=amount=>{
+    table.innerHTML='<thead><tr><th>Название</th><th>19.12.2026<small>WB</small></th><th>20.12.2026<small>WB</small></th><th>Всего за период<small>WB</small></th></tr></thead>'+
+    '<tbody><tr><th><button data-analytics-group="sales">Продажи</button></th><td>'+amount+'</td><td>12</td><td>42</td></tr>'+
+    '<tr data-analytics-detail="sales"><th>К выплате</th><td>5</td><td>4</td><td>9</td></tr></tbody>'
+    a.w.accrualCards(table)
+  }
+  draw(30)
+  const sel='[data-key="money-19.12.2026"] details'
+  assert.equal(new Set([...root.querySelectorAll('article')].map(c=>c.dataset.key)).size,3)
+  root.querySelector(sel).open=true
+  draw(37)
+  assert.ok(root.querySelector(sel).open)
+  assert.equal(root.querySelectorAll('details[open]').length,1)
+ }finally{a.w.close()}
+})
+test('Остановка из уведомления прерывает запрос, сохраняет дни и защищает от устаревшей кнопки',async()=>{
+ const notices=[]
+ let cancelled=0,stopped=''
+ const bridge={historyNotice(...args){notices.push(args)},historyStopped:id=>id===stopped,cancelHistory:()=>cancelled++,historyNotificationsEnabled:()=>true}
+ const reply=url=>url.pathname.includes('/posting/')?{postings:[],has_next:false}:null
+ const a=open(base(),reply,bridge)
+ let b
+ try{
+  const d=a.w.document
+  d.querySelector('#orders-source').value='ozon-fbs'
+  d.querySelector('#orders-from').value=day(-9)
+  d.querySelector('[data-queue-history=sales]').click()
+  const id=a.db.history.id
+  assert.deepEqual(notices.at(-1).slice(0,4),[id,'sales',0,10])
+  assert.equal(notices.at(-1)[5],true)
+  await a.w.mobile.historyStep('one')
+  assert.equal(notices.at(-1)[2],7)
+  const persisted=a.db
+  const p=a.w.mobile.historyStep('two')
+  stopped=id
+  a.w.mobile.pauseHistory(id)
+  await p
+  assert.equal(notices.at(-1)[0],'')
+  assert.equal(a.db.history.paused,true);assert.equal(cancelled,1)
+  assert.equal(a.db.history.done,7)
+  b=open(persisted,reply,bridge)
+  assert.equal(b.db.history.paused,true)
+  b.w.document.querySelector('.history-job button').click()
+  assert.notEqual(b.db.history.id,id)
+  b.w.mobile.pauseHistory(id)
+  assert.equal(b.db.history.paused,false)
+  await b.w.mobile.historyStep('three')
+  assert.equal(b.db.history.done,10)
+  assert.equal(b.w.document.querySelector('.history-job').hidden,true)
+  assert.equal(notices.at(-1)[0],'')
+  assert.deepEqual([...a.errors,...b.errors],[])
+ }finally{a.w.close();b?.w.close()}
+})
+test('Ozon без статистики или с ошибкой не даёт ложного подтверждения обновления дня',async()=>{
+ let result='ok'
+ const a=open(base(),url=>{
+   if(url.pathname.endsWith('/token'))return result==='error'?{__native:{status:403,body:'{}'}}:{access_token:'native'}
+   if(url.pathname.endsWith('/campaign'))return {list:[{id:'1',advObjectType:'SKU',paymentType:'CPC'}]}
+   if(url.pathname.endsWith('/products/sku'))return {rows:result==='empty'?[]:[{campaignId:'1',sku:'333',views:77}]}
+ })
+ try{
+   await a.w.mobile.sync()
+   a.w.mobile.show(1,'promotion')
+   const d=a.w.document,sel='[data-key="summary-'+day()+'"]'
+   const idle=async()=>{
+     for(let i=0;i<120&&d.querySelector('[data-load-performance]').disabled;i++)await new Promise(r=>setTimeout(r,25))
+   }
+   await idle()
+   for(result of ['empty','error']){
+     d.querySelector(sel+' [data-refresh-performance-day]').click()
+     await idle()
+     const outcome=d.querySelector(sel+' .refresh-result')
+     assert.equal(outcome.dataset.state,result,outcome.textContent)
+     assert.equal(d.querySelector('[data-promotion-status]').dataset.state,result)
+     assert.match(d.querySelector(sel).textContent,/77/)
+   }
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Очередь идёт вперёд, при обновлении сохраняет прогресс и заявки Ozon',async()=>{
+ const a=open(base())
+ let b
+ try{
+  const d=a.w.document
+  d.querySelector('#orders-from').value=day(-16)
+  d.querySelector('[data-queue-history=sales]').click()
+  const dates=a.db.history.parts.map(p=>p.from)
+  assert.equal(dates[0],day(-16))
+  assert.deepEqual(dates,dates.slice().sort())
+  const db=base()
+  db.history={id:'old',kind:'ads',from:day(-12),to:day(),total:13,done:5,paused:true,attempts:5,
+    parts:[{source:'ads',from:day(),to:day(),days:1},{source:'ads',from:day(-12),to:day(-6),days:7,tickets:{report:'abc'}}]}
+  b=open(db)
+  assert.equal(b.db.history.done,5)
+  assert.equal(b.db.history.parts[0].tickets.report,'abc')
+  assert.equal(b.db.history.paused,true)
+  assert.equal(b.db.history.attempts,0)
+  a.w.mobile.show(1,'promotion')
+  d.querySelector('.history-job footer button:last-child').click()
+  const form=d.querySelector('[data-promotion-filters]')
+  form.elements.from.value=day(-12)
+  form.elements.to.value=day()
+  d.querySelector('[data-queue-history=ads]').click()
+  assert.deepEqual(a.db.history.parts.map(p=>[p.from,p.to]),[[-12,-6],[-5,-2],[-1,-1],[0,0]].map(pair=>pair.map(day)))
+ }finally{a.w.close();b?.w.close()}
+})
+test('Таймаут соединения делит задание, сохраняя первую дату',async()=>{
+ const a=open(base(),()=>({__native:{failed:true,timeout:true}}))
+ try{
+  const d=a.w.document
+  d.querySelector('#orders-from').value=day(-6)
+  d.querySelector('#orders-source').value='ozon-fbs'
+  d.querySelector('[data-queue-history=sales]').click()
+  await a.w.mobile.historyStep('timeout')
+  assert.deepEqual(a.db.history.parts.map(p=>[p.from,p.days]),[[day(-6),4],[day(-2),3]])
+  assert.equal(a.db.history.done,0)
+ }finally{a.w.close()}
+})
+test('Уведомления о заказах двух площадок, сумма по позициям, фото и защита от дублей',async()=>{
+ const db=base(),messages=[]
+ db.alertsSince=Date.now()-60000
+ db.products[0].imageUrl='https://cdn1.ozone.ru/p.jpg'
+ const bridge={ordersEnabled:()=>true,orderNotice:s=>messages.push(JSON.parse(s))}
+ const reply=url=>{
+  const stamp=new Date(Date.now()-10000).toISOString()
+  if(url.pathname.endsWith('/api/v3/orders'))return {orders:[{id:819,article:'article',createdAt:stamp,price:25500,currencyCode:643}],next:0}
+  if(url.pathname.endsWith('/orders/status'))return {orders:[{id:819,supplierStatus:'new',wbStatus:'waiting'}]}
+  if(url.pathname.includes('/posting/'))return {postings:url.pathname.includes('/fbs/')?[{posting_number:'999',created_at:stamp,status:'awaiting_packaging',
+    products:[{offer_id:'article',name:'Товар',price:'12.45',quantity:2},{offer_id:'другой',price:'100',name:'Ещё',quantity:1}]},
+    {posting_number:'старый',created_at:day(-1)+'T10:00:00+03:00',products:[{offer_id:'old',price:'111',quantity:1}]}]:[],has_next:false}
+ }
+ const a=open(db,reply,bridge)
+ let b
+ try{
+  await a.w.mobile.sync()
+  const oz=messages.find(m=>m.source==='ozon-fbs')
+  assert.equal(oz.total,'124,9 ₽')
+  assert.equal(oz.lines.length,2)
+  assert.equal(oz.lines[0].quantity,2)
+  assert.equal(oz.lines[0].imageUrl,db.products[0].imageUrl)
+  assert.equal(oz.lines[1].sku,'другой')
+  assert.equal(messages.find(m=>m.source==='wb-fbs')?.total,'255 ₽',JSON.stringify(messages))
+  assert.equal(messages.length,2)
+  await a.w.mobile.sync()
+  b=open(a.db,reply,bridge)
+  await b.w.mobile.sync()
+  assert.equal(messages.length,2)
+ }finally{a.w.close();b?.w.close()}
+})
+test('Начальная синхронизация не уведомляет о старых заказах, фильтр внимания переключается',async()=>{
+ const messages=[]
+ const a=open(base(),url=>url.pathname.includes('/posting/')?{postings:[{posting_number:'123',created_at:new Date(Date.now()-15000).toISOString(),
+    status:'awaiting_packaging',products:[{offer_id:'article',price:'250',quantity:1}]}],has_next:false}:null,
+   {ordersEnabled:()=>true,orderNotice:s=>messages.push(s)})
+ try{
+   await a.w.mobile.sync()
+   assert.equal(messages.length,0)
+   const button=a.w.document.querySelector('#orders-attention')
+   button.click();assert.equal(button.getAttribute('aria-pressed'),'true')
+   assert.equal(a.w.document.querySelector('[data-action-only]').checked,true)
+   button.click();assert.equal(button.getAttribute('aria-pressed'),'false')
+ }finally{a.w.close()}
+})
+test('Фоновая проверка не теряется во время догрузки продаж и сразу сохраняет дату наблюдения',async()=>{
+ const a=open(base(),url=>url.pathname.includes('/posting/')?{postings:[],has_next:false}:null)
+ try{
+  assert.ok(a.db.alertsSince>0)
+  const d=a.w.document
+  d.querySelector('#orders-source').value='ozon-fbs'
+  d.querySelector('#orders-from').value=day(-9)
+  d.querySelector('[data-queue-history=sales]').click()
+  const step=a.w.mobile.historyStep('archive')
+  await Promise.all([step,a.w.mobile.sync()])
+  assert.equal(a.db.history.done,7)
+  assert.equal(a.requests.filter(url=>url.includes('/posting/fbs/list')).length,2)
+  assert.equal(a.requests.filter(url=>url.includes('/posting/fbo/list')).length,1)
+ }finally{a.w.close()}
+})
+
+test('Продажи показывают только ошибки схем и очищают их после успешного запроса',async()=>{
+ const a=open(base(),url=>url.pathname.includes('/posting/')?{postings:[],has_next:false}:null)
+ try{
+   const d=a.w.document,button=d.querySelector('#orders-refresh'),status=d.querySelector('#orders-progress')
+   d.querySelector('#orders-source').value='all'
+   await button.onclick()
+   assert.match(status.textContent,/WB/)
+   assert.doesNotMatch(status.textContent,/загружено|Ozon/i)
+   d.querySelector('#orders-source').value='ozon-fbs'
+   const refreshing=button.onclick()
+   assert.ok(button.disabled&&status.textContent)
+   await refreshing
+   assert.equal(status.textContent,'')
+   assert.equal(button.disabled,false)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Начисления WB без ошибок не оставляют блок последней операции',async()=>{
+ const a=open(base(),()=>({__native:{status:204,body:''}}))
+ try{
+   a.w.mobile.show(1,'accruals')
+   const d=a.w.document,form=d.querySelector('.ozon-analytics form')
+   d.querySelector('[data-analytics-market="wb"]').click()
+   form.elements.from.value=day(-1);form.elements.to.value=day()
+   await form.onsubmit({preventDefault(){}})
+   assert.ok(a.requests.length)
+   assert.equal(d.querySelector('.ozon-analytics .analytics-status').textContent,'')
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('В дне и итогах по кампаниям каждый показатель раскрывает все кампании',async()=>{
+ const a=open(base(),url=>{
+   if(url.pathname.endsWith('/token'))return {access_token:'native'}
+   if(url.pathname.endsWith('/campaign'))return {list:[{id:'1',title:'Первая',paymentType:'CPC'},{id:'2',title:'Вторая',paymentType:'CPC'}]}
+   if(url.pathname.endsWith('/products/sku'))return {rows:[{campaignId:'1',sku:'333',views:50,toCart:0},{campaignId:'2',sku:'999',views:40,toCart:2}]}
+ })
+ try{
+   await a.w.mobile.sync()
+   a.w.mobile.show(1,'promotion')
+   const d=a.w.document
+   await new Promise(resolve=>setTimeout(resolve,80))
+   for(let i=0;i<120&&d.querySelector('[data-load-performance]').disabled;i++)await new Promise(r=>setTimeout(r,25))
+   d.querySelector('[data-promotion-view=campaigns]').click()
+   for(const date of [day(),'total']){
+     const groups=[...d.querySelectorAll('[data-key="campaigns-'+date+'"] details')]
+     assert.ok(groups.length>=10)
+     for(const g of groups)assert.equal(g.querySelectorAll('.campaign-values .report-value').length,2)
+     const views=groups.find(g=>g.querySelector('summary').textContent==='Показы')
+     assert.deepEqual([...views.querySelectorAll('.report-value')].map(r=>[r.firstChild.textContent,r.lastChild.textContent]),[['Первая','50'],['Вторая','40']])
+   }
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+
+test('Повторное нажатие во время догрузки открывает задание без лишнего сообщения',async()=>{
+ const a=open(base(),url=>url.pathname.includes('/posting/')?{postings:[],has_next:false}:null)
+ try{
+   const d=a.w.document,job=d.querySelector('.history-job')
+   let scrolls=0
+   job.scrollIntoView=()=>scrolls++
+   d.querySelector('#orders-source').value='ozon-fbs'
+   d.querySelector('#orders-from').value=day(-2)
+   const start=d.querySelector('[data-queue-history=sales]')
+   start.click()
+   const operation=a.w.mobile.historyStep('one')
+   start.click()
+   await d.querySelector('#orders-refresh').onclick()
+   assert.equal(scrolls,3)
+   await operation
+   assert.equal(job.hidden,true)
+   assert.equal(d.querySelector('#orders-progress').textContent,'')
+   assert.equal(d.querySelector('#notice').hidden,true)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+
+test('Виджет не теряет сегодняшний заказ Ozon при вчерашнем отчёте WB и лимите',async()=>{
+ const db=base()
+ const old=new Date(Date.now()-600000).toISOString()
+ db.orderSnapshots[1].to=day(-1)
+ for(const s of db.orderSnapshots)s.updatedAt=old
+ const delays=[]
+ const a=open(db,url=>{
+   if(url.pathname.endsWith('/api/v3/orders'))return {orders:[],next:0}
+   if(url.pathname.includes('/api/v1/supplier/'))return {__native:{status:429,retry:'90',body:'private text'}}
+   if(url.pathname.includes('/posting/'))return {postings:url.pathname.includes('/fbs/')?[{posting_number:'999',created_at:day()+'T00:00:00+03:00',status:'delivered',products:[{offer_id:'article',price:'12',quantity:1}]}]:[],has_next:false}
+   if(url.pathname.endsWith('/token'))return {__native:{status:403,body:'private text'}}
+ })
+ a.w.Android.finished=(_,delay)=>delays.push(delay)
+ try{
+   const before=Date.now()
+   await a.w.mobile.sync()
+   for(const v of [a.data.created,a.data.all,a.data.wb]){
+     assert.equal(v.day,day());assert.ok(v.stamp>=before);assert.equal(v.partial,true)
+     assert.equal(v.failed,false);assert.equal(v.reason,'WB · лимит')
+   }
+   assert.equal(a.data.created.total,1);assert.equal(a.data.all.today,1)
+   assert.equal(a.data.all.bars.at(-1),1)
+   assert.equal(a.data.ozon.partial,false)
+   assert.equal(a.data.ads.reason,'Ozon · нет доступа')
+   assert.equal(a.data.ads.failed,true)
+   assert.doesNotMatch(JSON.stringify(a.data),/private text/)
+   assert.deepEqual(delays,[90])
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Отказ всех схем сохраняет снимок, успешная проверка очищает ошибку, повтор WB ограничен минутой',async()=>{
+ const db=base()
+ db.orderSnapshots[2].rows.push(row('ozon-fbs',1))
+ let fail=true
+ const a=open(db,url=>{
+   if(url.pathname.endsWith('/api/v3/orders'))return {orders:[],next:0}
+   if(url.pathname.includes('/api/v1/supplier/'))return []
+   if(url.pathname.includes('/posting/'))return fail?{__native:{status:401,body:'denied'}}:{postings:[],has_next:false}
+ })
+ try{
+   await a.w.mobile.sync()
+   assert.equal(a.data.ozon.failed,true);assert.equal(a.data.ozon.reason,'Ozon · нет доступа')
+   assert.equal(a.data.all.reason,'Ozon · нет доступа');assert.equal(a.data.all.failed,false)
+   assert.equal(a.data.created.total,1);assert.equal(a.data.wb.partial,false)
+   fail=false
+   await a.w.mobile.sync()
+   assert.equal(a.data.ozon.reason,undefined);assert.equal(a.data.ozon.partial,false)
+   assert.equal(a.data.wb.reason,'WB · лимит')
+   assert.equal(a.data.created.reason,'WB · лимит')
+   assert.equal(a.requests.filter(u=>u.includes('/api/v1/supplier/orders')).length,1)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Повторная кнопка не укорачивает Retry-After сервера WB',async()=>{
+ let reads=0,delay
+ const a=open(base(),url=>{
+   if(url.pathname.endsWith('/api/v3/orders'))return {orders:[],next:0}
+   if(url.pathname.endsWith('/supplier/orders'))return ++reads===1?{__native:{status:429,retry:'120',body:'limited'}}:[]
+   if(url.pathname.endsWith('/supplier/sales'))return []
+   if(url.pathname.includes('/posting/'))return {postings:[],has_next:false}
+ })
+ a.w.Android.finished=(_,seconds)=>{delay=seconds}
+ try{
+   const t=Date.now()
+   a.w.Date.now=()=>t
+   await a.w.mobile.sync()
+   assert.equal(delay,120)
+   a.w.Date.now=()=>t+1000
+   await a.w.mobile.sync()
+   assert.equal(delay,119)
+   a.w.Date.now=()=>t+66000
+   await a.w.mobile.sync()
+   assert.equal(reads,1)
+   assert.equal(a.data.wb.reason,'WB · лимит')
+   a.w.Date.now=()=>t+120000
+   await a.w.mobile.sync()
+   assert.equal(reads,2)
+   assert.equal(a.data.wb.partial,false)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+
+function funnelReply(url,body){
+ if(url.pathname.endsWith('/seller/info'))return {subscription:{type:'PREMIUM_PLUS'}}
+ if(url.pathname.endsWith('/sales-funnel/products'))return {data:{products:[
+    {product:{nmId:12},statistic:{selected:{cartCount:2}}},
+    {product:{nmId:13},statistic:{selected:{cartCount:3}}}
+ ]}}
+ if(url.pathname.endsWith('/products/history'))return [12,13].map((nmId,k)=>({product:{nmId},
+    history:Array.from({length:7},(_,i)=>({date:day(i-6),cartCount:i*(k+1)}))}))
+ if(url.pathname.endsWith('/analytics/data'))return {result:{data:Array.from({length:7},(_,i)=>({
+    dimensions:[{id:day(-i)}],metrics:[6-i]
+ }))}}
+ if(url.pathname.endsWith('/api/v3/orders'))return {orders:[],next:0}
+ if(url.pathname.includes('/api/v1/supplier/'))return []
+ if(url.pathname.includes('/posting/'))return {postings:[],has_next:false}
+}
+test('Две диаграммы за одинаковые 7 дней, обе площадки, включая нули и недельную сумму',async()=>{
+ const db=base()
+ db.orderSnapshots[0].rows.push(row('wb-fbs',1),row('wb-fbs',2,-1))
+ db.orderSnapshots[2].rows.push(row('ozon-fbs',1))
+ let payload
+ const a=open(db,(url,body)=>{
+  if(url.pathname.endsWith('/analytics/data'))payload=body
+  return funnelReply(url,body)
+ },{cartWidgets:()=>true})
+ try{
+  await a.w.mobile.sync()
+  assert.deepEqual(payload.metrics,['hits_tocart'])
+  assert.deepEqual(payload.dimension,['day'])
+  assert.deepEqual(a.data.cart.bars,[0,4,8,12,16,20,24])
+  assert.equal(a.data.cart.avg,12)
+  assert.equal(a.data.cart.total,84)
+  assert.equal(a.data.cart.partial,false)
+  assert.deepEqual(a.data.combined.orderBars,[0,0,0,0,0,1,2])
+  assert.deepEqual(a.data.combined.dates,[day(-6),day(-5),day(-4),day(-3),day(-2),day(-1),day()])
+  await a.w.mobile.sync()
+  assert.equal(a.requests.filter(s=>s.endsWith('/products/history')).length,1)
+  assert.equal(a.data.cart.today,11)
+  assert.equal(a.data.cart.yesterday,20)
+  assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Корзина не подставляет рекламу или нули за отсутствующую площадку и сохраняет кэш',async()=>{
+ let denied=true
+ const a=open(base(),(url,body)=>denied&&url.pathname.endsWith('/analytics/data')?
+  {__native:{status:403,body:'{}'}}:funnelReply(url,body),{cartWidgets:()=>true})
+ try{
+   await a.w.mobile.sync()
+   assert.equal(a.data.cart.reason,'Ozon · нет доступа')
+   assert.equal(a.data.cart.today,null)
+   assert.equal(a.data.cart.total,null)
+   assert.deepEqual(a.data.combined.orderBars,[0,0,0,0,0,0,0])
+   denied=false
+   await a.w.mobile.sync()
+   assert.equal(a.data.cart.today,11)
+   assert.equal(a.data.cart.partial,false)
+   denied=true
+   await a.w.mobile.sync()
+   assert.equal(a.data.cart.today,11)
+   assert.equal(a.data.cart.partial,true)
+   assert.equal(a.data.cart.reason,'Ozon · нет доступа')
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Без новых виджетов нет дополнительных обращений к воронке',async()=>{
+ const a=open(base(),funnelReply,{cartWidgets:()=>false})
+ try{
+  await a.w.mobile.sync()
+  assert.equal(a.requests.filter(s=>/analytics\/data|sales-funnel/.test(s)).length,0)
+ }finally{a.w.close()}
+})
+test('Недостающий товар WB оставляет прочерк, нулевой день остаётся нулём. Переход к недельным данным',async()=>{
+ const a=open(base(),(url,body)=>{
+  const reply=funnelReply(url,body)
+  if(url.pathname.endsWith('/products/history'))reply[1].history.pop()
+  return reply
+ },{cartWidgets:()=>true})
+ try{
+   await a.w.mobile.sync()
+   assert.equal(a.data.cart.partial,true)
+   assert.equal(a.data.cart.today,null);assert.equal(a.data.cart.bars[0],0)
+   assert.equal(a.data.cart.total,null);assert.equal(a.db.cartWeek.wb.weeklyStamp,0)
+   a.w.mobile.show(0,'week')
+   const section=a.w.document.querySelector('.week-list')
+   assert.equal(section.hidden,false)
+   assert.equal(section.querySelectorAll('article').length,7)
+   assert.match(section.querySelector('article').textContent,/Сегодня.*Заказы0.*корзину—/)
+   section.querySelector('button').click()
+   assert.equal(section.hidden,true)
+   assert.equal(a.w.document.querySelector('#sales-workspace').hidden,false)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Если Ozon не вернул сегодня, метка времени и последнее известное число сохраняются',async()=>{
+ let omit=false
+ const a=open(base(),(url,body)=>{
+   const reply=funnelReply(url,body)
+   if(omit&&url.pathname.endsWith('/analytics/data'))reply.result.data.shift()
+   return reply
+ },{cartWidgets:()=>true})
+ try{
+   await a.w.mobile.sync()
+   const stamp=a.db.cartWeek.ozon.stamp
+   omit=true
+   await a.w.mobile.sync()
+   assert.equal(a.db.cartWeek.ozon.stamp,stamp)
+   assert.equal(a.data.cart.reason,'Ozon · нет данных')
+   assert.equal(a.data.cart.today,11)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('181 карточка WB загружается по дням в пределах таймаута, без повторного подсчёта истории',async()=>{
+ const a=open(base(),(url,body)=>{
+   if(url.pathname.endsWith('/sales-funnel/products'))return {data:{products:Array.from({length:181},(_,i)=>({
+     product:{nmId:i+1},statistic:{selected:{cartCount:1}}}))}}
+   return funnelReply(url,body)
+ },{cartWidgets:()=>true})
+ try{
+   const schedule=a.w.setTimeout
+   let waited=0
+   a.w.setTimeout=(fn,t,...args)=>{if(t===20000){waited+=t;return schedule(fn,0,...args)}return schedule(fn,t,...args)}
+   await a.w.mobile.sync()
+   assert.ok(waited<=140000)
+   assert.equal(a.data.cart.today,187)
+   assert.equal(a.data.cart.total,1288)
+   assert.equal(a.data.cart.partial,false)
+   assert.equal(a.requests.filter(s=>s.endsWith('/products/history')).length,0)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('1001 товар WB — после сбоя на второй странице продолжаем с прерванного дня',async()=>{
+ const requested=[]
+ let fail=true
+ const a=open(base(),(url,body)=>{
+   if(!url.pathname.endsWith('/sales-funnel/products'))return funnelReply(url,body)
+   const {selectedPeriod:{start,end},offset}=body
+   if(start===end)requested.push([start,offset])
+   if(fail&&start===end&&start===day(-3)&&offset===1000)return {__native:{status:503,body:'{}'}}
+   return {data:{products:Array.from({length:offset?1:1000},(_,i)=>({
+     product:{nmId:offset+i+1},statistic:{selected:{cartCount:1}}}))}}
+ },{cartWidgets:()=>true})
+ try{
+   const schedule=a.w.setTimeout
+   a.w.setTimeout=(fn,t,...args)=>schedule(fn,t===20000?0:t,...args)
+   await a.w.mobile.sync()
+   assert.equal(a.data.cart.partial,true)
+   assert.equal(a.data.cart.bars[3],null)
+   assert.equal(a.data.cart.bars[4],1005)
+   fail=false
+   requested.length=0
+   await a.w.mobile.sync()
+   assert.deepEqual(requested.filter(r=>!r[1]).map(r=>r[0]),[0,-3,-4,-5,-6].map(day))
+   assert.equal(a.data.cart.total,7028)
+   assert.equal(a.data.cart.partial,false)
+   assert.equal(a.db.cartWeek.wb.resume,undefined)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Фон без виджетов и без экрана продаж проверяет четыре схемы, фото берёт с нужной площадки',async()=>{
+ const db=base(),messages=[],checks=[]
+ db.alertsSince=Date.now()-60000
+ const small='https://basket-01.wbbasket.ru/vol1/246.webp'
+ const oz='https://cdn1.ozone.ru/p.jpg'
+ Object.assign(db.products[0],{imageUrl:oz,photos:{wb:[small],ozon:[oz]}})
+ const a=open(db,(url,body)=>{
+   if(url.pathname.endsWith('/api/v3/orders'))return {orders:[{id:15,article:'article',createdAt:new Date(Date.now()-10000).toISOString(),
+     price:19900,currencyCode:643}],next:0}
+   if(url.pathname.endsWith('/orders/status'))return {orders:[{id:15,supplierStatus:'new',wbStatus:'waiting'}]}
+   return funnelReply(url,body)
+ },{inBackground:()=>true,ordersOnly:()=>true,orderCheck:(...args)=>checks.push(args),
+   ordersEnabled:()=>true,orderNotice:s=>messages.push(JSON.parse(s))})
+ try{
+  a.w.document.querySelector('#orders-refresh').onclick=()=>assert.fail('кнопка использована')
+  await a.w.mobile.sync(true)
+  assert.deepEqual(checks,[[4,4]])
+  assert.equal(messages.length,1)
+  assert.equal(messages[0].lines[0].imageUrl,small)
+  assert.equal(messages[0].total,'199 ₽')
+  assert.equal(a.requests.some(url=>url.includes('performance.ozon')),false)
+  assert.deepEqual(a.db.orderOutbox,[])
+  assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Прерванная отправка с фото повторяется после перезапуска только до подтверждения Android',async()=>{
+ const db=base(),messages=[]
+ db.alertsSince=Date.now()-60000
+ db.products[0].imageUrl='https://cdn1.ozone.ru/test.jpg'
+ const stamp=new Date(Date.now()-10000).toISOString()
+ const reply=(url,body)=>url.pathname.includes('/posting/fbs/list')?{postings:[{
+    posting_number:'waiting',created_at:stamp,status:'awaiting_packaging',
+    products:[{offer_id:'article',price:'12.45',quantity:2}]}],has_next:false}:funnelReply(url,body)
+ const bridge={inBackground:()=>true,ordersOnly:()=>true,ordersEnabled:()=>true,noticeAck:()=>true,
+    orderNotice:s=>messages.push(JSON.parse(s))}
+ const a=open(db,reply,bridge)
+ let b,c
+ try{
+  await a.w.mobile.sync(true)
+  await a.w.mobile.sync(true)
+  assert.equal(messages.length,1)
+  assert.equal(a.db.orderOutbox.length,1)
+  const copy=a.db
+  a.w.close()
+  b=open(copy,reply,bridge)
+  await b.w.mobile.sync(true)
+  assert.equal(messages.length,2)
+  b.w.mobile.delivered('ozon-fbs:waiting',true)
+  assert.deepEqual(b.db.orderOutbox,[])
+  c=open(b.db,reply,bridge)
+  await c.w.mobile.sync(true)
+  assert.equal(messages.length,2)
+ }finally{a.w.close();b?.w.close();c?.w.close()}
+})
+test('Очередь проверяет отмену до повтора, фоновый WB обновляет давние заказы, при возврате продажи перерисованы',async()=>{
+ const db=base(),messages=[]
+ db.orderSnapshots[1].rows.push({...row('wb-fbw','old',-4),id:'wb-fbw:old',status:'Заказан',rawStatus:'order'})
+ db.orderSnapshots[2].rows.push({...row('ozon-fbs','stopped'),id:'ozon-fbs:stopped:article',status:'В работе'})
+ db.orderOutbox=[{key:'ozon-fbs:stopped',source:'ozon-fbs',id:'stopped'}]
+ const a=open(db,(url,body)=>{
+  if(url.pathname.includes('/posting/fbs/list'))return {postings:[{posting_number:'stopped',created_at:day()+'T00:00:00+03:00',status:'cancelled',
+    products:[{offer_id:'article',price:'12.45',quantity:1}]}],has_next:false}
+  if(url.pathname.includes('/supplier/orders'))return [{srid:'old',date:day(-4)+'T12:00:00',isCancel:true,cancelDate:day()+'T00:00:01',
+    supplierArticle:'article',finishedPrice:250}]
+  return funnelReply(url,body)
+ },{inBackground:()=>true,ordersOnly:()=>true,ordersEnabled:()=>true,orderNotice:s=>messages.push(s)})
+ try{
+   let draws=0
+   a.w.document.querySelector('#sales-workspace').mobileDraw=()=>draws++
+   await a.w.mobile.sync(true)
+   assert.deepEqual(messages,[])
+   assert.deepEqual(a.db.orderOutbox,[])
+   assert.equal(a.db.orderSnapshots.find(s=>s.source==='wb-fbw').rows[0].status,'Отменён')
+   assert.equal(draws,0)
+   a.w.mobile.resumeOrders()
+   a.w.mobile.resumeOrders()
+   assert.equal(draws,1)
+ }finally{a.w.close()}
+})
+test('Архив за прошлые даты не подтверждает неподтверждённое сегодняшнее отправление той же схемы',async()=>{
+ const db=base(),messages=[]
+ db.orderSnapshots[2].rows.push({...row('ozon-fbs','stopped'),id:'ozon-fbs:stopped:article',status:'В работе'})
+ db.orderOutbox=[{key:'ozon-fbs:stopped',source:'ozon-fbs',id:'stopped'}]
+ const a=open(db,funnelReply,{ordersEnabled:()=>true,orderNotice:s=>messages.push(s)})
+ try{
+   const d=a.w.document
+   d.querySelector('#orders-from').value=day(-9)
+   d.querySelector('#orders-source').value='ozon-fbs'
+   d.querySelector('[data-queue-history=sales]').click()
+   await a.w.mobile.historyStep('archive')
+   assert.equal(a.db.history.done,7)
+   assert.deepEqual(messages,[])
+   assert.equal(a.db.orderOutbox.length,1)
+ }finally{a.w.close()}
+})
+function adsCartReply(url,body){
+ if(url.pathname.endsWith('/seller/info'))return {subscription:{type:'PREMIUM'}}
+ if(url.pathname.endsWith('/token'))return {access_token:'native'}
+ if(url.pathname.endsWith('/campaign'))return {list:[{id:'1',advObjectType:'SKU',paymentType:'CPC'},{id:'2',paymentType:'CPC'}]}
+ if(url.pathname.endsWith('/products/sku'))return {rows:[
+    {campaignId:'1',sku:'333',views:50,toCart:3,orders:2,expense:10,sales:100,totalSales:120},
+    {campaignId:'2',sku:'999',views:40,toCart:2,orders:1,expense:20,sales:400,modelSales:600,totalSales:1500}]}
+ return funnelReply(url,body)
+}
+function savedAds(){
+ const db=base()
+ db.ozonPromotion={products:[{id:'old',notes:[],rows:[],performance:{client:'123',from:day(-6),to:day(-2),campaigns:[],
+    rows:Array.from({length:5},(_,i)=>({day:day(i-6),campaignId:'2',cart:i,views:10,orders:1,expense:2}))}}]}
+ return db
+}
+test('Корзина без Premium Plus — WB плюс график Performance с компьютера, вчера догружается отдельно',async()=>{
+ const a=open(savedAds(),adsCartReply,{cartWidgets:()=>true})
+ try{
+  await a.w.mobile.sync()
+  assert.equal(a.requests.some(url=>url.includes('/analytics/data')),false)
+  assert.equal(a.data.cart.campaignMode,true)
+  assert.deepEqual(a.data.cart.bars,[0,4,8,12,16,20,23])
+  assert.equal(a.data.cart.today,18+a.data.ads.cart)
+  assert.equal(a.data.combined.today,23)
+  assert.equal(a.data.cart.partial,false)
+  a.w.mobile.show(0,'week')
+  assert.match(a.w.document.querySelector('.week-list').textContent,/рекламные кампании Ozon/)
+  assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+for(const content of ['{"message":"deprecated metrics"}','Bad Request'])
+test('HTTP 400 Ozon Seller переключает неделю на Performance без смешивания с воронкой и повторов 400 '+content,async()=>{
+ const db=savedAds()
+ db.cartWeek={ozon:{days:{[day()]:999,[day(-1)]:100},stamp:Date.now()}}
+ const a=open(db,(url,body)=>{
+  if(url.pathname.endsWith('/seller/info'))return {subscription:{type:'PREMIUM_PLUS'}}
+  if(url.pathname.endsWith('/analytics/data'))return {__native:{status:400,body:content}}
+  return adsCartReply(url,body)
+ },{cartWidgets:()=>true})
+ try{
+  await a.w.mobile.sync()
+  assert.equal(a.data.cart.today,23)
+  assert.equal(a.data.cart.yesterday,20)
+  assert.equal(a.data.cart.partial,false)
+  await a.w.mobile.sync()
+  assert.equal(a.requests.filter(url=>url.includes('/analytics/data')).length,1)
+  assert.equal(a.data.cart.today,10)
+  assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Вчерашняя корзина пересчитывается после полуночи даже при наличии предварительной строки',async()=>{
+ const db=savedAds()
+ db.ozonPromotion.products[0].performance.rows.push({day:day(-1),campaignId:'2',cart:1,views:10,orders:1,expense:2})
+ const a=open(db,adsCartReply,{cartWidgets:()=>true})
+ try{
+  await a.w.mobile.sync()
+  assert.equal(a.data.cart.yesterday,20)
+  assert.equal(a.db.cartArchive.yesterday,true)
+  const first=a.requests.filter(url=>url.includes('/products/sku')).length
+  await a.w.mobile.sync()
+  assert.equal(a.requests.filter(url=>url.includes('/products/sku')).length,first*1.5)
+  assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Корзина после частичной выгрузки CSV сохраняет предупреждение и догружает только недостающую кампанию',async()=>{
+ const submitted=[]
+ const reply=(url,body)=>{
+  const path=url.pathname
+  if(path.endsWith('/campaign'))return {list:[
+   {id:'1',paymentType:'CPC',state:'CAMPAIGN_STATE_RUNNING'},
+   {id:'2',paymentType:'CPC',state:'CAMPAIGN_STATE_ARCHIVED'}
+  ]}
+  if(path.endsWith('/statistics')){
+   const id=body.campaigns[0]
+   submitted.push(id)
+   if(id==='2'&&submitted.length===2)return {__native:{status:503,body:'{}'}}
+   return {UUID:'00000000-ab92-46d9-9a6b-d225dbf5c7b'+id}
+  }
+  if(path.includes('/statistics/0000'))return {state:'OK'}
+  if(path.endsWith('/report')){
+   const id=url.searchParams.get('UUID').slice(-1)
+   const lines=['Дата;SKU;Показы;Клики;Расход, ₽, с НДС;В корзину']
+   for(let i=-6;i<=-2;i++)lines.push(day(i).split('-').reverse().join('.')+';333;100;4;50;'+id)
+   return {__native:{status:200,body:Buffer.from(lines.join('\r\n')).toString('base64')}}
+  }
+  if(path.endsWith('/sales-funnel/products'))return {data:{products:[
+   {product:{nmId:12},statistic:{selected:{cartCount:3}}}
+  ]}}
+  if(path.endsWith('/products/history'))return [{product:{nmId:12},
+   history:Array.from({length:7},(_,i)=>({date:day(i-6),cartCount:3}))}]
+  return adsCartReply(url,body)
+ }
+ const a=open(base(),reply,{cartWidgets:()=>true,inBackground:()=>true})
+ try{
+  await a.w.mobile.sync(true)
+  assert.deepEqual(a.data.cart.bars,[4,4,4,4,4,8,8])
+  assert.equal(a.data.cart.partial,true)
+  assert.deepEqual(a.db.cartArchive.part.remaining,['2'])
+  const attempt=a.db.cartArchive.attempt
+  a.w.Date.now=()=>attempt+15*60000
+  await a.w.mobile.sync(true)
+  assert.deepEqual(submitted,['1','2'])
+  assert.equal(a.data.cart.partial,true)
+  a.w.Date.now=()=>attempt+31*60000
+  await a.w.mobile.sync(true)
+  assert.deepEqual(submitted,['1','2','2'])
+  assert.deepEqual(a.data.cart.bars,[6,6,6,6,6,8,8])
+  assert.equal(a.data.cart.total,46)
+  assert.equal(a.data.cart.partial,false)
+  assert.equal(a.db.cartArchive.part,undefined)
+  assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Панель Android переключает ровно один из восьми отчётов и сохраняет введённые даты',async()=>{
+ const a=open(base())
+ try{
+  const {w}=a,d=w.document
+  const picker=fs.readFileSync('app/src/main/java/ru/tpskym/workshop/ReportPicker.kt','utf8')
+  const ids=Array.from(picker.matchAll(/ReportOption\("([\w-]+)"/g),match=>match[1])
+  w.mobile.show(1,'accruals')
+  assert.equal(ids.length,8)
+  assert.deepEqual(ids.filter(id=>id!=='finance'&&id!=='profit'),Array.from(d.querySelectorAll('[data-analytics-report]'),b=>b.dataset.analyticsReport))
+  assert.equal(d.querySelector('[data-analytics-report-picker]'),null)
+  const date=d.querySelector('[data-analytics-report-panel=accruals] input[type=date]')
+  date.value=day(-12)
+  for(const id of [...ids,'accruals']){
+    w.mobile.show(1,id)
+    assert.equal(d.querySelector('.finance-history').hidden,id!=='finance')
+    assert.equal(d.querySelector('.profit-page').hidden,id!=='profit')
+    assert.equal(d.querySelector('#analytics-workspace').hidden,id==='finance'||id==='profit')
+    if(id==='finance'||id==='profit')continue
+    const shown=d.querySelectorAll('[data-analytics-report-panel]:not([hidden])')
+    assert.equal(shown.length,1)
+    assert.equal(shown[0].dataset.analyticsReportPanel,id)
+  }
+  await new Promise(resolve=>setTimeout(resolve,80))
+  assert.equal(d.querySelector('[data-analytics-report-panel=accruals] input[type=date]').value,day(-12))
+  assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Возврат к запросам сохраняет вкладку, прямой вход из виджета открывает дневной отчёт',async()=>{
+ const a=open(base())
+ try{
+  const {w}=a
+  w.mobile.show(1,'promotion')
+  const tab=name=>w.document.querySelector('[data-promotion-tab="'+name+'"]')
+  tab('queries').click()
+  w.mobile.show(1,'clusters')
+  w.mobile.show(1,'promotion')
+  assert.equal(tab('queries').getAttribute('aria-pressed'),'true')
+  w.mobile.show(1,'promotion',true)
+  assert.equal(tab('daily').getAttribute('aria-pressed'),'true')
+  await new Promise(resolve=>setTimeout(resolve,80))
+  assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Продажи начинаются с диаграммы, затем средние, месяц, год и всё время, включая повторную отрисовку',async()=>{
+ const db=base()
+ db.orderSnapshots[0].rows.push(row('wb-fbs',1))
+ db.orderSnapshots[2].rows.push(row('ozon-fbs',2))
+ const a=open(db)
+ try{
+  const d=a.w.document,root=d.querySelector('#sales-workspace')
+  function check(){
+    const nodes=root.querySelectorAll('.orders-period-toolbar,#orders-chart,.orders-average,.orders-period-stats>div,.orders-stats-note,.mobile-toolbar,#orders-attention,#orders-table')
+    assert.deepEqual(Array.from(nodes,n=>n.parentElement.matches('.orders-period-stats')?
+      n.firstElementChild.textContent:n.id||n.classList[0]),[
+      'orders-period-toolbar','orders-chart','orders-average','В этом месяце','В этом году','Всего в базе',
+      'orders-stats-note','mobile-toolbar','orders-attention','orders-table'
+    ])
+    assert.equal(root.querySelectorAll('#orders-refresh').length,1)
+  }
+  check()
+  const source=d.querySelector('#orders-source')
+  source.value='wb-fbs'
+  source.dispatchEvent(new a.w.Event('input',{bubbles:true}))
+  assert.equal(d.querySelector('#orders-chart .bar-head b').textContent,'1 шт.')
+  check()
+  a.w.mobile.show(1,'accruals')
+  a.w.mobile.show(0)
+  check()
+  await new Promise(resolve=>setTimeout(resolve,80))
+  assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('История показывает оба статуса, открывает конкретное отправление и даёт вернуться к заказам',()=>{
+ const db=base(),id='same:5<&'
+ db.orderSnapshots[0].rows.push({...row('wb-fbs',id),name:'Товар WB',status:'Отменён'})
+ db.orderSnapshots[2].rows.push({...row('ozon-fbs',id),name:'Товар Ozon'})
+ const notices=['wb-fbs','ozon-fbs'].map((source,i)=>({id,source,sequence:2-i,sentAt:Date.now(),read:false,total:'300 ₽',
+   lines:[{sku:'article',name:'Сохранено '+source,quantity:1}]}))
+ const find=k=>notices.find(o=>o.source+':'+o.id===k)
+ const a=open(db,null,{
+   inboxPage:(before,filter)=>JSON.stringify(notices.filter(o=>filter==='all'||o.read===(filter==='read'))),
+   savedOrder:k=>JSON.stringify(find(k)??null),
+   markNotice:(k,read)=>{const entry=find(k);if(entry)entry.read=read;return !!entry},
+   openOrder:k=>a.w.mobile.show(0,'order:'+k),orders:()=>a.w.mobile.show(0,'orders')
+ })
+ try{
+   const {w}=a,d=w.document
+   const cards=()=>d.querySelectorAll('.inbox-notice')
+   w.mobile.show(0,'inbox')
+   assert.equal(cards().length,2)
+   assert.equal(cards()[0].dataset.read,'false')
+   cards()[0].click()
+   const text=d.querySelector('.order-view').textContent
+   assert.match(text,/Отменён/)
+   assert.match(text,/Товар WB/)
+   assert.ok(!text.includes('Товар Ozon')&&text.includes(id))
+   assert.deepEqual(notices.map(e=>e.read),[true,false])
+   const toggle=d.querySelector('.notice-toggle')
+   toggle.click();assert.equal(notices[0].read,false)
+   toggle.click();assert.equal(notices[0].read,true)
+   w.mobile.show(0,'inbox')
+   const filter=i=>d.querySelectorAll('.notice-filters button')[i].click()
+   filter(1);assert.equal(cards().length,1);assert.match(cards()[0].textContent,/Ozon/)
+   filter(2);assert.equal(cards().length,1);assert.match(cards()[0].textContent,/Wildberries/)
+   d.querySelector('.order-pages .queue-button').click()
+   assert.equal(d.querySelector('.orders-analytics').hidden,true)
+   d.querySelectorAll('#orders-table [data-open-order]')[1].click()
+   assert.match(d.querySelector('.order-view').textContent,/Товар Ozon/)
+   assert.equal(notices[1].read,true)
+   w.mobile.show(0)
+   assert.equal(d.querySelector('.orders-analytics').hidden,false)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Смахнутое уведомление открывает сохранённый заказ даже вне выгрузки; история листается',()=>{
+ const notices=Array.from({length:27},(_,i)=>({source:'ozon-fbs',id:String(i),sequence:27-i,read:false,
+  sentAt:Date.now(),lines:[{sku:'S',name:'Товар '+i,status:'В пути',quantity:2}],total:'498 ₽'}))
+ const a=open(base(),null,{
+   inboxPage:before=>JSON.stringify(notices.filter(n=>!before||n.sequence<before).slice(0,26)),
+   savedOrder:k=>JSON.stringify(notices.find(n=>'ozon-fbs:'+n.id===k)??null),
+   markNotice:()=>true,openOrder:k=>a.w.mobile.show(0,'order:'+k)
+ })
+ try{
+   const d=a.w.document
+   a.w.mobile.show(0,'inbox')
+   assert.equal(d.querySelectorAll('.inbox-notice').length,25)
+   d.querySelector('.order-pages > button:last-child').click()
+   assert.equal(d.querySelectorAll('.inbox-notice').length,27)
+   d.querySelector('.inbox-notice:last-child').click()
+   const text=d.querySelector('.order-view').textContent
+   assert.match(text,/Сохранённые данные/);assert.match(text,/Товар 26/);assert.match(text,/498 ₽/)
+   a.w.mobile.show(0,'order:ozon-fbs:unknown')
+   assert.match(d.querySelector('.order-pages').textContent,/Заказ не найден/)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Продажи открывают заказ без уведомления, когда WebView вернул undefined',()=>{
+ const db=base(),id='022-001-1',sku='demo_long_product_for_copy_check_10_20_blue'
+ db.orderSnapshots[2].rows.push({...row('ozon-fbs',id),sku,name:'Шаблон для профильной трубы 15 × 25 мм'})
+ let copied
+ const a=open(db,null,{
+   copySku:value=>{copied=value;return true},
+   savedOrder:()=>undefined,markNotice:()=>false,
+   openOrder:key=>a.w.mobile.show(0,'order:'+key),orders:()=>a.w.mobile.show(0,'orders')
+ })
+ try{
+   const {w}=a,d=w.document
+   w.mobile.show(0)
+   const button=d.querySelector('#orders-table [data-open-order]')
+   assert.equal(button.parentElement.querySelector('[data-copy-sku]').dataset.copySku,sku)
+   button.parentElement.querySelector('[data-copy-sku]').click()
+   assert.equal(copied,sku)
+   assert.equal(button.closest('.table-product-copy'),null)
+   button.click()
+   const card=d.querySelector('.order-view')
+   assert.match(card.textContent,/Шаблон для профильной трубы/)
+   assert.ok(card.textContent.includes(sku)&&card.textContent.includes(id))
+   assert.equal(d.querySelector('.notice-toggle'),null)
+   d.querySelector('.order-pages .queue-button').click()
+   assert.equal(d.querySelector('.order-pages').hidden,true)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+
+function pickerSession(){
+  const db=base()
+  db.products.push({id:'article:fox',sku:'fox',name:'Брелок <Лиса>',variantNote:'Белая',productGroup:'Лес',imageUrl:'https://example.org/fox.jpg',skus:['334']})
+  const a=open(db), w=a.w
+  w.HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','')}
+  w.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');this.dispatchEvent(new w.Event('close'))}
+  return a
+}
+for(const [kind,selector] of [['price-profit','price-report-product'],['funnel','funnel-product'],['clusters','clusters-pick-sku'],['promotion','promotion-product']]){
+  test('Выбор касанием без ввода · '+kind,async()=>{
+    const a=pickerSession(),w=a.w,d=w.document
+    try{
+      w.mobile.show(1,kind)
+      if(kind==='promotion')d.querySelector('[data-promotion-tab=queries]').click()
+      const trigger=d.querySelector('[data-'+selector+']')
+      for(let i=0;i<50&&trigger.disabled;i++)await new Promise(r=>setTimeout(r,10))
+      assert.equal(trigger.disabled,false)
+      trigger.click()
+      const sheet=d.querySelector('.product-sheet[open]')
+      assert.ok(sheet)
+      assert.ok(sheet.querySelector('input').hidden)
+      const rows=[...sheet.querySelectorAll('.product-option')]
+      assert.equal(rows.length,kind==='promotion'?2:3)
+      const fox=rows.find(e=>e.textContent.includes('fox'))
+      assert.equal(fox.querySelector('img').src,'https://example.org/fox.jpg')
+      assert.equal(fox.querySelector('strong').textContent,'Брелок <Лиса>')
+      fox.click()
+      assert.equal(d.querySelector('.product-sheet'),null)
+      assert.match(trigger.textContent,/fox/)
+      if(kind==='clusters')assert.equal(d.querySelector('[name=sku]').value,'fox')
+      assert.deepEqual(a.errors,[])
+      await new Promise(r=>setTimeout(r,50))
+    }finally{w.close()}
+  })
+}
+test('Поиск товара только по кнопке, закрытие сохраняет выбор, сброс одним нажатием',()=>{
+  const a=pickerSession(),w=a.w,d=w.document
+  try{
+    w.mobile.show(1,'price-profit')
+    const trigger=d.querySelector('[data-price-report-product]')
+    trigger.click()
+    const input=d.querySelector('.product-sheet input')
+    d.querySelector('.product-sheet [aria-label=Поиск]').click()
+    assert.equal(d.activeElement,input)
+    input.value='ЛЕС белая'
+    input.dispatchEvent(new w.Event('input'))
+    const rows=d.querySelectorAll('.product-option:not([hidden])')
+    assert.equal(rows.length,1)
+    rows[0].click()
+    trigger.click()
+    assert.match(d.querySelector('.product-option[aria-current]').textContent,/fox/)
+    d.querySelector('.product-sheet [aria-label=Закрыть]').click()
+    assert.match(trigger.textContent,/fox/)
+    trigger.click()
+    d.querySelector('.product-option').click()
+    assert.equal(trigger.textContent,'Все товары')
+    assert.deepEqual(a.errors,[])
+  }finally{w.close()}
+})
+test('Восемь показателей Ozon за сегодня · одинаковый ДРР в сводке и виджете',async()=>{
+ const rows=[
+   {campaignId:'1',sku:'333',views:1000,clicks:70,expense:300,sales:4000,orders:8,toCart:30,modelOrders:3,modelSales:800},
+   {campaignId:'2',sku:'999',views:284,clicks:19,expense:120.5,sales:200,orders:1,toCart:5,modelOrders:0,totalSales:200}
+ ]
+ const a=open(base(),url=>{
+   if(url.pathname.endsWith('/token'))return {access_token:'native'}
+   if(url.pathname.endsWith('/campaign'))return {list:rows.map(r=>({id:r.campaignId,advObjectType:'SKU',paymentType:'CPC'}))}
+   if(url.pathname.endsWith('/products/sku'))return {rows}
+ })
+ try{
+   await a.w.mobile.sync()
+   const fields=['views','clicks','expense','sales','cart','orders','modelOrders','ratio']
+   assert.deepEqual(fields.map(k=>a.data.ads[k]),[1284,89,420.5,4200,35,9,3,8.41])
+   assert.equal(a.data.ads.day,day())
+   a.w.mobile.show(1,'promotion')
+   await new Promise(resolve=>setTimeout(resolve,80))
+   const card=a.w.document.querySelector('[data-key="summary-'+day()+'"]')
+   const cells=[...card.querySelectorAll('.report-grid:first-child .report-value')].slice(0,8)
+   const values=Object.fromEntries(cells.map(e=>[e.firstChild.textContent,e.lastChild.textContent.replace(/\s/g,'')]))
+   assert.deepEqual(values,{'Показы':'1284','Клики':'89','Расход с НДС':'420,5₽','Продажи из рекламы':'4200₽',
+     'Добавили в корзину':'35','Заказы из рекламы':'9','Заказы других вариантов':'3','ДРР':'8,41%'})
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('ДРР · нулевые и неполные продажи, старые записи и явная сумма Ozon',()=>{
+ for(const [extra,ratio] of [[{sales:0,orders:0},null],[{sales:200,modelOrders:1,modelSales:null},null],
+    [{sales:200,modelOrders:0},5],[{sales:200,modelSales:300},2],[{sales:200,totalSales:400},5],[{totalSales:400},null],
+    [{sales:200,expense:0},0],[{sales:200,expense:null},null],[{sales:200,day:day(-1)},null],[{sales:200,modelSales:500,skus:["1","2"]},null]]){
+   const db=base()
+   db.adsStamp=Date.now()
+   db.ozonPromotion={products:[{id:'sample',rows:[],performance:{rows:[{day:day(),expense:10,campaignId:'1',...extra}]}}]}
+   const a=open(db)
+   try{assert.equal(a.data.ads.ratio,ratio,JSON.stringify(extra))}finally{a.w.close()}
+ }
+})
+test('ДРР не занижается при отсутствии расхода в одной кампании',()=>{
+  const db=base()
+  db.adsStamp=Date.now()
+  db.ozonPromotion={products:[{id:'sample',rows:[],performance:{rows:[
+    {day:day(),campaignId:'1',expense:10,sales:50,totalSales:50},
+    {day:day(),campaignId:'2',expense:null,sales:2000,totalSales:2000}
+  ]}}]}
+  const a=open(db)
+  try{assert.equal(a.data.ads.ratio,null)}finally{a.w.close()}
+})
+
+const costExport=(items=[{article:'article',costKop:1249,ozonSkus:['333']}])=>JSON.stringify({format:'workshop-costs-v1',items})
+function financeReply(url){
+ const path=url.pathname
+ if(path.endsWith('/sales-reports/list')){
+   const report={currency:'RUB',dateFrom:day(-1),dateTo:day(-1),retailAmountSum:'100',forPaySum:'90',bankPaymentSum:'85',deliveryServiceSum:5,reportId:1}
+   return [report,report,{...report,reportId:2,retailAmountSum:0,forPaySum:0,bankPaymentSum:2,deliveryServiceSum:-2}]
+ }
+ if(path.endsWith('/accrual/types'))return {accrual_types:[]}
+ if(path.endsWith('/accrual/by-day')){
+   const rub=amount=>({currency:'RUB',amount:String(amount)})
+   const sold={date:day(-1),accrual_id:'a',total_amount:rub(170),posting:{products:[{sku:333,quantity:2,
+     commission:{sale_price:rub(200),sale_amount:rub(0),commission:rub(-30)}}]}}
+   const refund={date:day(-1),accrual_id:'b',total_amount:rub(-85),posting:{products:[{sku:333,quantity:1,
+     commission:{sale_price:rub(100),sale_amount:rub(-100),commission:rub(15)}}]}}
+   const fee=(id,v)=>({date:day(-1),accrual_id:id,total_amount:rub(v),non_item_fee:{type_id:3,accrued:rub(v)}})
+   const adjustment=(id,v)=>({date:day(-1),accrual_id:id,total_amount:rub(v)})
+   return {accruals:[sold,sold,refund,fee('c',-1.25),fee('d',2),adjustment('e',100),adjustment('f',-20)],last_id:''}
+ }
+ if(path.endsWith('/supplier/sales')){
+   const sale={saleID:'S1',supplierArticle:'article',finishedPrice:100,date:day(-1)+'T08:30:00',srid:'old',warehouseType:'Склад продавца'}
+   return [sale,sale,{...sale,saleID:'R1'},{...sale,saleID:'S3',date:day(-1)+'T21:00:00Z'},{...sale,saleID:'S2',date:day(-2)+'T20:59:59Z'}]
+ }
+ if(path.endsWith('/supplier/orders'))return []
+}
+test('Финансы · WB и Ozon, знаки до группировки, продажи вместо заказов, себестоимость по штукам',async()=>{
+ const asked={}
+ const a=open(base(),(url,body)=>{
+   if(url.pathname.endsWith('/sales-reports/list'))asked.wb=[body.dateFrom,body.dateTo]
+   if(url.pathname.endsWith('/accrual/by-day'))asked.ozon=body.date
+   if(url.pathname.endsWith('/supplier/sales'))asked.sales=url.searchParams.get('dateFrom')
+   return financeReply(url)
+ },{financeWidgets:()=>true,inBackground:()=>true})
+ try{
+  await a.w.mobile.sync(true)
+  const f=a.data.finance
+  assert.equal(f.day,day(-1))
+  assert.equal(a.data.created.day,day())
+  assert.deepEqual(asked,{wb:[day(-1)+'T00:00:00+03:00',day(-1)+'T23:59:59+03:00'],ozon:day(-1),sales:day(-1)+'T00:00:00.000'})
+  assert.equal(f.net,null)
+  assert.equal(f.tax,800)
+  assert.match(f.refundNote,/1 шт/)
+  assert.deepEqual([f.wbCredit,f.wbHeld,f.ozonCredit,f.ozonHeld],[10200,1500,31700,15125],JSON.stringify(f))
+  assert.equal(f.cost,null)
+  assert.equal(f.costLabel,'Нет себестоимости · 2 шт.')
+  assert.equal(a.requests.filter(url=>url.includes('/supplier/sales')).length,1)
+  assert.equal(a.w.mobile.costList(costExport())[0],1)
+  assert.ok(!a.db.unitCosts)
+  assert.equal(a.w.mobile.costList(costExport(),true)[0],1)
+  assert.equal(a.data.finance.cost,2498)
+  assert.equal(a.data.finance.partial,false)
+  assert.equal(a.data.finance.net,21977)
+  assert.equal(a.w.mobile.costList(costExport([{article:'article',costKop:900}]),true)[0],1)
+  assert.equal(a.data.finance.cost,1800)
+  assert.equal(a.data.finance.net,22675)
+  a.w.mobile.costList(costExport([{article:'article',costKop:15000}]),true)
+  assert.equal(a.data.finance.net,-5525)
+  a.w.mobile.costList(costExport([{article:'article',costKop:12237}]),true)
+  assert.equal(a.data.finance.net,1)
+  a.w.recordSales([{saleID:'S6',supplierArticle:'article',finishedPrice:100.25,date:day(-1)+'T00:10:00'}],{dateFrom:day(-1)+'T00:00:00.000'})
+  assert.equal(a.data.finance.net,0)
+  a.w.mobile.show(1,'accruals',true)
+  const form=a.w.document.querySelector('.ozon-analytics form')
+  assert.equal(form.elements.from.value,day(-1))
+  assert.equal(form.elements.to.value,day(-1))
+  assert.equal(form.elements.to.max,day())
+  assert.equal(a.w.document.querySelector('[data-analytics-market="all"]').getAttribute('aria-pressed'),'true')
+  assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Себестоимость · повреждённый или чужой формат, дубли и ошибка записи не меняют список',()=>{
+ const a=open(base())
+ try{
+  const input=a.w.mobile.costList
+  assert.equal(input(costExport(),true)[0],1)
+  const row={article:'Набор',costKop:1}
+  for(const s of ['{','{"wbToken":"no"}',costExport([]),costExport([row,row]),costExport([{...row,costKop:-7}]),costExport([{...row,ozonSkus:['bad']}])]){
+    assert.equal(input(s,true)[0],0)
+  }
+  a.w.Android.save=()=>false
+  assert.equal(input(costExport([row]),true)[0],-1)
+  assert.equal(a.db.unitCosts.items[0].costKop,1249)
+  assert.equal(input(null)[0],1)
+ }finally{a.w.close()}
+})
+test('Финансы · нет ежедневного отчёта WB, позавчерашние данные скрыты, цена Ozon по SKU из файла',async()=>{
+ const db=base()
+ db.products=[]
+ db.wbBuyouts={day:day(-2),items:[{article:'article',quantity:7}]}
+ const a=open(db,url=>url.pathname.endsWith('/sales-reports/list')?[]:financeReply(url),{financeWidgets:()=>true,inBackground:()=>true})
+ try{
+   assert.equal(a.data.finance.cost,null)
+   a.w.mobile.costList(costExport(),true)
+   await a.w.mobile.sync(true)
+   assert.equal(a.data.finance.wbCredit,null)
+   assert.equal(a.data.finance.wbHeld,null)
+   assert.equal(a.data.finance.net,null)
+   assert.equal(a.data.finance.cost,2498)
+   assert.equal(a.data.finance.reason,'Ждём отчёт WB')
+   assert.equal(a.data.finance.partial,true)
+ }finally{a.w.close()}
+})
+test('Финансы · ошибка Ozon сохраняет суммы WB без ложного нуля себестоимости',async()=>{
+ const a=open(base(),url=>url.pathname.includes('/accrual/')?null:financeReply(url),{financeWidgets:()=>true,inBackground:()=>true})
+ try{
+   a.w.mobile.costList(costExport(),true)
+   await a.w.mobile.sync(true)
+   assert.equal(a.data.finance.cost,null)
+   assert.equal(a.data.finance.wbCredit,10200)
+   assert.equal(a.data.finance.ozonHeld,null)
+   assert.equal(a.data.finance.net,null)
+   assert.match(a.data.finance.reason,/Ozon/)
+ }finally{a.w.close()}
+})
+
+test('Финансы · начало вчерашних суток по Москве и защита от короткого обновления заказов',async()=>{
+ const a=open(base(),financeReply,{financeWidgets:()=>true,inBackground:()=>true})
+ try{
+  a.w.mobile.costList(costExport(),true)
+  await a.w.mobile.sync(true)
+  const sale={saleID:'S4',supplierArticle:'article',finishedPrice:100,date:day(-2)+'T21:00:00Z'}
+  a.w.recordSales([sale],{dateFrom:day(-1)+'T00:00:00.000'})
+  assert.equal(a.data.finance.net,21977)
+  a.w.recordSales([],{dateFrom:day()+'T00:00:00.000'})
+  assert.equal(a.data.finance.net,21977)
+  a.w.recordSales([],{dateFrom:day(-1)+'T00:00:00.000'})
+  assert.equal(a.data.finance.net,23626)
+  assert.equal(a.data.finance.tax,400)
+ }finally{a.w.close()}
+})
+
+function monthsReply(url,body){
+ if(url.pathname.endsWith('/sales-reports/list')){
+   const rows=[]
+   for(let ms=Date.parse(body.dateFrom);ms<=Date.parse(body.dateTo);ms+=86400000){
+     const day=new Date(ms+10800000).toISOString().slice(0,10)
+     rows.push({currency:'RUB',dateFrom:day,dateTo:day,reportId:rows.length+1,retailAmountSum:'100',forPaySum:'90',bankPaymentSum:'85',deliveryServiceSum:5})
+   }
+   return rows
+ }
+ if(url.pathname.endsWith('/accrual/by-day')){
+   const result=financeReply(url)
+   result.accruals.forEach(a=>a.date=body.date)
+   return result
+ }
+ if(url.pathname.endsWith('/supplier/sales')){
+   const first=url.searchParams.get('dateFrom').slice(0,10)
+   const sale={saleID:'S77',date:first+'T00:01:00',supplierArticle:'article',finishedPrice:100}
+   return [sale,sale,{...sale,saleID:'R8'},{...sale,saleID:'S8',date:day()+'T01:02:00'}]
+ }
+ return financeReply(url)
+}
+const bothMonths={financeWidgets:()=>true,inBackground:()=>true}
+async function loadMonth(a,previous=true,stopAfter=75){
+ a.w.mobile.show(1,'finance')
+ const button=a.w.document.querySelector('[data-month="'+(previous?1:0)+'"]')
+ if(button.hidden){assert.ok(!previous&&day().endsWith('-01'));return}
+ assert.equal(button.disabled,false)
+ button.click()
+ assert.equal(a.db?.history?.kind,'finance',a.w.document.querySelector('#notice').textContent)
+ for(let i=0;i<stopAfter&&a.db.history.parts.length;i++){
+   await a.w.mobile.historyStep('finance'+i)
+   if(a.w.lastDelay>10)break
+ }
+}
+async function loadBoth(a){
+ await loadMonth(a)
+ if(!day().endsWith('-01')){
+   // Model a second session after the WB rate interval.
+   const b=open(a.db,monthsReply,bothMonths)
+   try{await loadMonth(b,false);return b.db}finally{b.w.close()}
+ }
+ return a.db
+}
+test('Два месяца · общие запросы, суммы в копейках, отдельное накопление, пересчёт цен и открытие',async()=>{
+ const a=open(base(),monthsReply,bothMonths)
+ try{
+   a.w.mobile.costList(costExport(),true)
+   const loaded=await loadBoth(a)
+   const restored=open(loaded,monthsReply,bothMonths)
+   const {financePrevious:prev,financeCurrent:cur,finance}=restored.data
+   restored.w.close()
+   const first=day().slice(0,7)+'-01'
+   assert.equal(cur.from,first)
+   assert.equal(cur.to,day(-1))
+   assert.equal(cur.rows.length,Number(day().slice(-2))-1)
+   assert.equal(prev.to,day(-cur.rows.length-1))
+   assert.equal(prev.rows.length,Number(prev.to.slice(-2)))
+   assert.equal(prev.covered,prev.rows.length,JSON.stringify(prev))
+   assert.equal(cur.covered,cur.rows.length)
+   const amount=8500+16575-400-1249
+   assert.equal(prev.rows[0].net,amount-1249-400)
+   assert.equal(prev.rows[1].running,amount*2-1249-400)
+   assert.equal(prev.subtotal,amount*prev.rows.length-1249-400)
+   if(cur.rows.length){
+     assert.equal(cur.rows[0].running,amount-1249-400)
+     assert.equal(cur.subtotal,amount*cur.rows.length-1249-400)
+   }
+   assert.equal(finance.net,(cur.rows.at(-1)??prev.rows.at(-1)).net)
+   assert.equal(a.requests.filter(u=>u.includes('/accrual/types')).length,1)
+   assert.equal(a.requests.filter(u=>u.includes('/supplier/sales')).length,1)
+   assert.equal(a.requests.filter(u=>u.includes('/accrual/by-day')).length,prev.covered)
+   a.w.recordSales([],{dateFrom:day(-1)+'T00:00:00.000'})
+   assert.equal(a.data.financePrevious.rows[0].net,amount-1249-400)
+   a.w.mobile.costList(costExport([{article:'article',costKop:15000}]),true)
+   assert.equal(a.data.financePrevious.rows[1].running,2*(8500+16575-400)-3*15000-400)
+   for(const [month,range] of [[2,prev],[1,cur]]){
+     if(!range.rows.length)continue
+     a.w.mobile.show(1,'accruals',true,month)
+     const form=a.w.document.querySelector('.ozon-analytics form')
+     assert.equal(form.elements.from.value,range.from)
+     assert.equal(form.elements.to.value,range.to)
+   }
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Месячный итог · пропущенный отчёт не считается нулём, при повторе догружается пробел',async()=>{
+ const a=open(base(),(url,body)=>{
+   const result=monthsReply(url,body)
+   if(url.pathname.endsWith('/sales-reports/list') && result.length>24)result.splice(1,1)
+   return result
+ },bothMonths)
+ try{
+   a.w.mobile.costList(costExport(),true)
+   await loadMonth(a)
+   const prev=a.data.financePrevious
+   assert.equal(prev.rows[1].net,null)
+   assert.equal(prev.rows[2].running,null)
+   assert.equal(prev.rows[2].net,23426)
+   assert.equal(prev.covered,prev.rows.length-1)
+   const b=open(a.db,monthsReply,bothMonths)
+   try{
+     await loadMonth(b)
+     assert.equal(b.data.financePrevious.covered,prev.rows.length)
+     assert.equal(b.data.financePrevious.rows[2].running,23426*3-1249-400)
+     assert.equal(b.requests.filter(u=>u.includes('/accrual/by-day')).length,0)
+   }finally{b.w.close()}
+ }finally{a.w.close()}
+})
+test('История Ozon · отказ за один день оставляет остальные даты, повтор и полная сверка по кнопке',async()=>{
+ const first=day().slice(0,7)+'-01'
+ const prev=new Date(Date.parse(first)-86400000).toISOString().slice(0,7)
+ const bad=prev+'-02'
+ const a=open(base(),(url,body)=>url.pathname.endsWith('/accrual/by-day')&&body.date===bad?
+    {__native:{status:400,body:'{}'}}:monthsReply(url,body),bothMonths)
+ try{
+   a.w.mobile.costList(costExport(),true)
+   await loadMonth(a)
+   const prevMonth=a.data.financePrevious
+   assert.equal(prevMonth.covered,prevMonth.rows.length-1)
+   assert.equal(prevMonth.rows[1].net,null)
+   assert.equal(prevMonth.rows[2].net,23426)
+   assert.equal(prevMonth.rows[2].running,null)
+   assert.equal(a.db.history.parts.length,1)
+   assert.equal(a.db.history.parts[0].from,bad)
+   assert.equal(a.w.lastDelay,60)
+   const b=open(a.db,monthsReply,bothMonths)
+   try{
+     await b.w.mobile.historyStep('resume')
+     assert.equal(b.data.financePrevious.covered,prevMonth.rows.length)
+     assert.equal(b.requests.filter(u=>u.includes('/accrual/by-day')).length,1)
+     const c=open(b.db,monthsReply,bothMonths)
+     try{
+       await loadMonth(c)
+       assert.equal(c.requests.filter(u=>u.includes('/accrual/by-day')).length,prevMonth.rows.length)
+     }finally{c.w.close()}
+   }finally{b.w.close()}
+ }finally{a.w.close()}
+})
+
+test('WB · пополнения исключаются из вчерашнего и месячных итогов, списания остаются',async()=>{
+ const a=open(base(),(url,body)=>{
+   const data=monthsReply(url,body)
+   if(!url.pathname.endsWith('/sales-reports/list'))return data
+   return data.flatMap(r=>[
+     {...r,forPaySum:'98.43',deliveryServiceSum:0,deductionSum:'-4105.84',bankPaymentSum:'4204.27'},
+     {...r,reportId:r.reportId+100,retailAmountSum:0,forPaySum:0,deliveryServiceSum:0,penaltySum:-25,bankPaymentSum:25},
+     {...r,reportId:r.reportId+200,retailAmountSum:0,forPaySum:0,deliveryServiceSum:0,penaltySum:10,bankPaymentSum:-10}
+   ])
+ },bothMonths)
+ try{
+   a.w.mobile.costList(costExport(),true)
+   await loadMonth(a)
+   const prev=a.data.financePrevious
+   const finance=prev.rows[1]
+
+   const amount=9843-1000+16575-400-1249
+   assert.equal(finance.net,amount)
+   assert.equal(prev.subtotal,amount*prev.rows.length-1249-400)
+
+   const b=open(a.db,monthsReply,bothMonths)
+   try{
+     const active=b.w.mobile.sync(true)
+     b.w.mobile.sync(true,false,true)
+     await active
+     assert.equal(b.requests.filter(u=>u.includes('/accrual/by-day')).length,1)
+     assert.equal(b.requests.filter(u=>u.includes('/supplier/sales')).length,1)
+     assert.equal(b.data.financePrevious.rows[1].net,amount)
+     assert.equal(b.data.financePrevious.reason,'')
+     assert.equal(b.data.finance.reason,'')
+     assert.deepEqual(b.errors,[])
+   }finally{b.w.close()}
+ }finally{a.w.close()}
+})
+
+test('Налог 4% · цены выкупов до комиссии, без пополнений, баллов, возвратов и повторного умножения на количество',async()=>{
+ const a=open(base(),url=>{
+   const data=financeReply(url)
+   if(url.pathname.endsWith('/supplier/sales')){
+     for(const r of data)Object.assign(r,{finishedPrice:'105.14',priceWithDisc:299,totalPrice:400,forPay:40})
+   }
+   if(url.pathname.endsWith('/accrual/by-day')){
+     const c=data.accruals[0].posting.products[0].commission
+     c.bonus={currency:'RUB',amount:'20'}
+     c.coinvestment={currency:'RUB',amount:'10'}
+   }
+   return data
+ },bothMonths)
+ try{
+   a.w.mobile.costList(costExport(),true)
+   await a.w.mobile.sync(true)
+   // WB 105.14 + Ozon 170 for two units after loyalty, rounded once.
+   assert.equal(a.data.finance.tax,1101)
+   assert.equal(a.data.finance.net,21528-1101)
+   const saved=a.db
+   const prior=saved.wbBuyouts.days.find(d=>d.day===day(-1))
+   delete prior.items[0].paid
+   const b=open(saved,financeReply,bothMonths)
+   try{
+     assert.equal(b.data.finance.tax,null)
+     assert.equal(b.data.finance.net,null)
+     assert.equal(b.data.finance.reason,'Нет цены выкупа')
+     assert.equal((b.data.financeCurrent.rows.at(-1)??b.data.financePrevious.rows.at(-1)).running,null)
+     await b.w.mobile.sync(true)
+     assert.equal(b.data.finance.tax,800)
+     assert.equal(b.data.finance.net,21977)
+   }finally{b.w.close()}
+ }finally{a.w.close()}
+})
+test('Налог 4% · без выкупов налог равен нулю, при пропуске цены нет ложного итога',async()=>{
+ const a=open(base(),url=>{
+   if(url.pathname.endsWith('/supplier/sales'))return []
+   if(url.pathname.endsWith('/accrual/by-day'))return {accruals:[],last_id:''}
+   return financeReply(url)
+ },{financeWidgets:()=>true,inBackground:()=>true})
+ try{
+   await a.w.mobile.sync(true)
+   assert.equal(a.data.finance.tax,0)
+   assert.equal(a.data.finance.net,8700)
+   const sale={saleID:'S77',date:day(-1)+'T12:15:00',supplierArticle:'article'}
+   a.w.mobile.costList(costExport(),true)
+   a.w.recordSales([sale],{dateFrom:day(-1)+'T00:00:00.000'})
+   assert.equal(a.data.finance.tax,null)
+   assert.equal(a.data.finance.net,null)
+   a.w.recordSales([{...sale,finishedPrice:299.99}],{dateFrom:day(-1)+'T00:00:00.000'})
+   assert.equal(a.data.finance.tax,1200)
+   assert.equal(a.data.finance.net,8700-1200-1249)
+ }finally{a.w.close()}
+})
+test('Ozon · подтверждённая нулевая оплата при полной компенсации баллами',async()=>{
+ const a=open(base(),url=>{
+   if(url.pathname.endsWith('/supplier/sales'))return []
+   const data=financeReply(url)
+   if(url.pathname.endsWith('/accrual/by-day')){
+     data.accruals[0].posting.products[0].commission.bonus={currency:'RUB',amount:'200'}
+   }
+   return data
+ },{financeWidgets:()=>true,inBackground:()=>true})
+ try{
+   a.w.mobile.costList(costExport(),true)
+   await a.w.mobile.sync(true)
+   assert.equal(a.data.finance.tax,0)
+   assert.equal(a.data.finance.cost,2498)
+   assert.equal(a.data.finance.net,22777)
+   const saved=a.db
+   delete saved.ozonAnalytics.accounts[0].days[0].buyoutRevenue
+   const b=open(saved,financeReply,bothMonths)
+   try{
+     assert.equal(b.data.finance.tax,null)
+     assert.equal(b.data.finance.net,null)
+   }finally{b.w.close()}
+ }finally{a.w.close()}
+})
+
+test('Финансы виджетов · кнопка виджета запрашивает только вчера, сохраняет историю, не трогает рекламу и заказы',async()=>{
+ const a=open(base(),monthsReply,bothMonths)
+ try{
+   a.w.mobile.costList(costExport(),true)
+   await loadMonth(a)
+   const calls=[]
+   const b=open(a.db,(url,body)=>{
+     calls.push([url.pathname,body,url.searchParams.get('dateFrom')])
+     return monthsReply(url,body)
+   },bothMonths)
+   try{
+     b.w.mobile.show(1,'finance')
+     assert.equal(b.requests.length,0)
+     assert.equal(b.w.document.querySelector('[data-month="1"]').textContent,'Обновить месяц')
+     const first=b.data.financePrevious.rows[0]
+     assert.ok(first.net!=null)
+     await b.w.mobile.sync(true,false,true)
+     assert.equal(calls.length,day().endsWith('-01')?3:4,JSON.stringify(calls))
+     const wb=calls.find(([p])=>p.endsWith('/sales-reports/list'))[1]
+     assert.equal(wb.dateFrom.slice(0,10),day(-1))
+     assert.equal(wb.dateTo.slice(0,10),day(-1))
+     assert.equal(calls.find(([p])=>p.endsWith('/accrual/by-day'))[1].date,day(-1))
+     if(!day().endsWith('-01'))assert.equal(calls.find(([p])=>p.endsWith('/supplier/sales'))[2].slice(0,10),day(-1))
+     assert.deepEqual(b.data.financePrevious.rows[0],first)
+     assert.equal(b.data.financePrevious.covered,b.data.financePrevious.rows.length)
+     assert.deepEqual(b.errors,[])
+   }finally{b.w.close()}
+ }finally{a.w.close()}
+})
+test('Финансы виджетов · пауза, перезапуск, пропуск загруженных дат, отмена сохраняет результат',async()=>{
+ const a=open(base(),monthsReply,bothMonths)
+ try{
+   a.w.mobile.costList(costExport(),true)
+   await loadMonth(a,true,5)
+   const first=a.data.financePrevious.rows[0]
+   assert.ok(first.net!=null)
+   a.w.document.querySelector('.history-job button').click()
+   assert.equal(a.db.history.paused,true)
+   const b=open(a.db,monthsReply,bothMonths)
+   try{
+     b.w.mobile.show(1,'finance')
+     assert.equal(b.w.document.querySelector('[data-month="1"]').disabled,true)
+     b.w.document.querySelector('.history-job button').click()
+     await b.w.mobile.historyStep('resume')
+     b.w.document.querySelector('.history-job footer button:last-child').click()
+     assert.equal(b.db.history,undefined)
+     assert.equal(b.data.financePrevious.covered,4)
+     assert.equal(b.w.document.querySelector('[data-month="1"]').textContent,'Догрузить пропуски')
+     await loadMonth(b)
+     assert.deepEqual(b.data.financePrevious.rows[0],first)
+     assert.equal(b.data.financePrevious.covered,b.data.financePrevious.rows.length)
+     assert.equal(b.requests.filter(u=>u.includes('/supplier/sales')||u.includes('/sales-reports/list')).length,0)
+     assert.equal(b.requests.filter(u=>u.includes('/accrual/by-day')).length,b.data.financePrevious.rows.length-3)
+   }finally{b.w.close()}
+ }finally{a.w.close()}
+})
+test('Финансы виджетов · переход из уведомлений, обновление во время задания и 429 без потери данных',async()=>{
+ const a=open(base(),(url,body)=>{
+   if(url.pathname.endsWith('/accrual/by-day')&&body.date!==day(-1))
+     return {__native:{status:429,retry:'240',body:'{}'}}
+   return monthsReply(url,body)
+ },bothMonths)
+ try{
+   a.w.Android.inboxPage=()=>'[]'
+   a.w.mobile.show(0,'inbox')
+   const d=a.w.document
+   a.w.mobile.show(1,'finance')
+   assert.equal(d.querySelector('.order-pages').hidden,true)
+   d.querySelector('[data-month="1"]').click()
+   const task=a.w.mobile.historyStep('wb')
+   const refresh=a.w.mobile.sync(true,false,true)
+   await Promise.all([task,refresh])
+   assert.equal(a.data.finance.wbCredit,10000)
+   assert.equal(a.data.finance.ozonCredit,31700)
+   assert.equal(a.requests.filter(u=>u.includes('/sales-reports/list')).length,2)
+   assert.equal(a.db.history.parts[0].source,'wb-buyouts')
+   await a.w.mobile.historyStep('defer')
+   assert.equal(a.db.history.parts[0].source,'ozon')
+   await a.w.mobile.historyStep('limited')
+   assert.ok(a.w.lastDelay>=240)
+   assert.equal(a.db.history.parts[0].source,'ozon')
+   assert.equal(a.data.finance.wbCredit,10000)
+ }finally{a.w.close()}
+})
+test('Вчера · предварительный Ozon не учитывается после полуночи, восстановление из локальной базы',async()=>{
+ const a=open(base(),financeReply,bothMonths)
+ try{
+   a.w.mobile.costList(costExport(),true)
+   await a.w.mobile.sync(true)
+   const saved=a.db
+   saved.ozonAnalytics.accounts[0].days[0].updatedAt=day(-1)+'T23:59:59+03:00'
+   const b=open(saved,financeReply,bothMonths)
+   try{
+     assert.equal(b.data.finance.net,null)
+     const month=b.data.financeCurrent.rows.length?b.data.financeCurrent:b.data.financePrevious
+     assert.equal(month.rows.at(-1).net,null)
+     assert.equal(month.covered,0)
+     await b.w.mobile.sync(true,false,true)
+     assert.equal(b.data.finance.net,21977)
+   }finally{b.w.close()}
+ }finally{a.w.close()}
+})
+test('Финансы · дата остаётся общей для всех источников при переходе через полночь',async()=>{
+ const a=open(base(),financeReply,bothMonths)
+ try{
+   a.w.mobile.costList(costExport(),true)
+   const NativeDate=a.w.Date
+   const now=NativeDate.now()
+   const task=a.w.mobile.sync(true,false,true)
+   a.w.Date=class extends NativeDate{
+     constructor(...args){super(...(args.length?args:[now+86400000]))}
+     static now(){return now+86400000}
+   }
+   await task
+   assert.equal(a.db.wbBuyouts.day,day(-1))
+   assert.equal(a.db.wbBuyouts.days[0].items.length,1)
+   assert.equal(a.data.finance.net,null)
+ }finally{a.w.close()}
+})
+
+test('Прибыль по дням · карточки из локальных данных, отрицательный результат и связь с итогом виджета',async()=>{
+ const a=open(base(),monthsReply,bothMonths)
+ try{
+   a.w.mobile.costList(costExport(),true)
+   await loadMonth(a)
+   const b=open(a.db,undefined,bothMonths)
+   try{
+     const d=b.w.document
+     b.w.mobile.show(1,'profit',true,2)
+     if(!day().endsWith('-01'))d.querySelector('.profit-nav button').click()
+     const cards=d.querySelectorAll('[data-profit-day]')
+     const month=b.data.financePrevious
+     assert.equal(cards.length,month.rows.length)
+     assert.equal(cards[0].dataset.profitDay,month.to)
+     assert.equal(cards[0].querySelectorAll('section b').length,4)
+     assert.equal(cards[0].querySelectorAll('dl dd').length,4)
+     assert.equal(cards[0].querySelector('.profit-out dd').textContent.replace(/\s/g,''),'234,26₽')
+     assert.equal(d.querySelector('.profit-banner strong').textContent.replace(/\s/g,''),(month.subtotal/100).toFixed(2).replace('.',',')+'₽')
+     b.w.mobile.costList(costExport([{article:'article',costKop:15000}]),true)
+     assert.match(d.querySelector('.profit-out.loss').textContent,/Убыток/)
+     b.w.mobile.show(1,'finance')
+     assert.equal(d.querySelector('.profit-page').hidden,true)
+     assert.equal(b.requests.length,0)
+     assert.deepEqual(b.errors,[])
+   }finally{b.w.close()}
+ }finally{a.w.close()}
+})
+
+test('Кнопка виджета · только нужные источники, без каталога и без общего опроса',async()=>{
+ const endpoints={
+  wb:['/api/v3/orders','/api/v1/supplier/orders'],
+  ozon:['/v4/posting/fbs/list','/v3/posting/fbo/list'],
+  cart:['/seller/info','/analytics/data','/sales-funnel/products','/products/history'],
+  ads:['/token','/campaign','/products/sku'],
+  finance:['/sales-reports/list','/supplier/sales','/accrual/types','/accrual/by-day']
+ }
+ endpoints.sales=[...endpoints.wb,...endpoints.ozon]
+ endpoints.today=endpoints.sales
+ endpoints.combined=[...endpoints.sales,...endpoints.cart]
+ endpoints.previous=day().endsWith('-01')?endpoints.finance:[]
+ endpoints.current=day().endsWith('-01')?[]:endpoints.finance
+ for(const [scope,allowed] of Object.entries(endpoints)){
+  const db=base()
+  delete db.catalogueStamp
+  const a=open(db,(url,body)=>funnelReply(url,body)??adsCartReply(url,body)??monthsReply(url,body),
+   {financeWidgets:()=>true,cartWidgets:()=>true,scopedRefresh:()=>true,inBackground:()=>false})
+  try{
+   await a.w.mobile.sync(true,false,scope)
+   const paths=a.requests.map(url=>new URL(url).pathname)
+   assert.equal(paths.some(path=>!allowed.some(s=>path.endsWith(s))),false,scope+' '+paths)
+   for(const suffix of allowed)assert.ok(paths.some(path=>path.endsWith(suffix)),scope+' '+suffix+' '+paths)
+   assert.deepEqual(a.errors,[])
+  }finally{a.w.close()}
+ }
+})
+test('Кнопка виджета · общий источник запрашивается один раз и чужой лимит не вызывает повтор',async()=>{
+ let delay=-1
+ const a=open(base(),funnelReply)
+ a.w.Android.finished=(start,seconds)=>delay=seconds
+ try{
+  a.w.widgetResult('ads',Object.assign(Error('limit'),{status:429,retryAfter:160}))
+  await a.w.mobile.sync(true,false,'wb')
+  assert.equal(delay,0)
+  await a.w.mobile.sync(true,false,'sales')
+  assert.equal(a.requests.filter(u=>u.includes('wildberries.ru')).length,2)
+  assert.equal(a.requests.filter(u=>u.includes('ozon.ru')).length,2)
+  assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+
+test('Прибыль · перезапуск, догрузка только пропусков Ozon и отдельное обновление вчера',async()=>{
+ const a=open(base(),monthsReply,bothMonths)
+ try{
+   a.w.mobile.costList(costExport(),true)
+   const db=await loadBoth(a)
+   const days=db.ozonAnalytics.accounts[0].days
+   const missing=days.splice(2,1)[0].date
+   const b=open(db,monthsReply,bothMonths)
+   try{
+    b.w.mobile.show(1,'profit')
+    const d=b.w.document
+    assert.equal(b.requests.length,0)
+    assert.equal(d.querySelectorAll('.profit-banner .market-summary b').length,2)
+    assert.equal(d.querySelectorAll('.profit-days article:first-child .market-net strong').length,2)
+    d.querySelector('[data-profit-since]').click()
+    assert.deepEqual(JSON.parse(JSON.stringify(b.db.history.parts)),[{source:'ozon',from:missing,to:missing,days:1}])
+    await b.w.mobile.historyStep('partial')
+    assert.ok(b.requests.every(u=>u.includes('ozon.ru')))
+    assert.equal(b.requests.filter(u=>u.includes('/accrual/by-day')).length,1)
+    assert.equal(d.querySelector('[data-profit-since]').disabled,true)
+    d.querySelector('[data-profit-yesterday]').click()
+    assert.equal(b.db.history.parts.length,3)
+    assert.ok(b.db.history.parts.every(p=>p.from===day(-1)&&p.to===day(-1)))
+    assert.deepEqual(b.errors,[])
+   }finally{b.w.close()}
+ }finally{a.w.close()}
+})
+test('Сегодня · короткая загрузка не закрывает старый пробел истории',async()=>{
+ const db=base()
+ for(const snapshot of db.orderSnapshots)snapshot.to=day(-9)
+ const a=open(db,funnelReply,{cartWidgets:()=>true})
+ try{
+  await a.w.mobile.sync(true,false,'today')
+  assert.ok(a.db.orderSnapshots.every(s=>s.resumeFrom===day(-9)&&s.from===day()))
+  const b=open(a.db,funnelReply,{cartWidgets:()=>true})
+  try{
+    await b.w.mobile.sync(true,false,'combined')
+    assert.ok(b.db.orderSnapshots.every(s=>s.from===day(-6)))
+    const c=open(b.db,funnelReply)
+    try{
+      await c.w.mobile.sync(true,false,'sales')
+      assert.ok(c.db.orderSnapshots.every(s=>s.from===day(-47)&&s.to===day()&&!s.resumeFrom))
+    }finally{c.w.close()}
+  }finally{b.w.close()}
+ }finally{a.w.close()}
+})
+
+test('Возврат Ozon · старая история предупреждает на виджетах, догрузка восстанавливает одну штуку',async()=>{
+ const a=open(base(),financeReply,bothMonths)
+ try{
+  a.w.mobile.costList(costExport(),true)
+  await a.w.mobile.sync(true)
+  const saved=a.db
+  const sold=saved.ozonAnalytics.accounts[0].days.find(d=>d.date===day(-1))
+  assert.equal(sold.refunds.length,1)
+  delete sold.refunds
+  const b=open(saved,financeReply,bothMonths)
+  try{
+   assert.equal(b.data.finance.reason,'Проверьте возвраты Ozon')
+   assert.equal(b.data.finance.partial,true)
+   assert.equal(b.data.finance.net,20328)
+   const month=b.data.financeCurrent.rows.length?b.data.financeCurrent:b.data.financePrevious
+   assert.equal(month.partial,true)
+   b.w.mobile.show(1,'profit')
+   const d=b.w.document
+   assert.match(d.querySelector('.profit-banner').textContent,/предварительный/)
+   assert.match(d.querySelector('.profit-days').textContent,/Догрузить пропуски/)
+   d.querySelector('[data-profit-yesterday]').click()
+   while(b.db.history?.parts.length)await b.w.mobile.historyStep('partial')
+   assert.equal(b.data.finance.net,21977)
+   assert.equal(b.data.finance.partial,false)
+   assert.equal(b.data.finance.tax,800)
+   assert.deepEqual(b.errors,[])
+  }finally{b.w.close()}
+ }finally{a.w.close()}
+})

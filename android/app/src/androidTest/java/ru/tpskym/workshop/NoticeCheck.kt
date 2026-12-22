@@ -1,0 +1,256 @@
+package ru.tpskym.workshop
+
+import android.app.*
+import android.content.Intent
+import org.json.JSONArray
+import android.os.Bundle
+import java.net.*
+import java.io.*
+import java.time.Instant
+import java.util.concurrent.TimeUnit
+import org.json.JSONObject
+
+/** Isolated emulator-only smoke test. Never import or write production credentials. */
+class NoticeCheck: Instrumentation() {
+    private var financeOnly=false
+    private var filesOnly=false
+    private var updatesOnly=false
+    override fun onCreate(arguments:Bundle?){
+        financeOnly=arguments?.getString("mode")=="finance"
+        filesOnly=arguments?.getString("mode")=="files"
+        updatesOnly=arguments?.getString("mode")=="updates"
+        super.onCreate(arguments)
+        start()
+    }
+    override fun onStart(){
+        val result=Bundle()
+        val ok=runCatching{
+            val app=targetContext.applicationContext as Workshop
+            if(financeOnly){
+                val today=java.time.LocalDate.now(java.time.ZoneId.of("Europe/Moscow"))
+                val data=JSONObject("""{"finance":{"wbCredit":10200,"wbHeld":1500,"ozonCredit":31700,"ozonHeld":15125,"cost":3747,"tax":1200,"taxRate":4,"net":20328}}""")
+                val fields=listOf(R.id.c1,R.id.c2,R.id.c3,R.id.c4,R.id.c5,R.id.c6,R.id.c7)
+                fun values(date:java.time.LocalDate):List<String>{
+                    data.getJSONObject("finance").put("day",date.toString())
+                    val view=widgetView(app,14,data).apply(app,android.widget.FrameLayout(app))
+                    return fields.map{view.findViewById<android.widget.TextView>(it).text.toString()}
+                }
+                check(values(today.minusDays(1))==listOf("102 ₽","15 ₽","317 ₽","151,25 ₽","37,47 ₽","12 ₽","203,28 ₽"))
+                check(values(today).all{it=="—"})
+                check(values(today.minusDays(2)).all{it=="—"})
+                data.getJSONObject("finance").put("net",JSONObject.NULL)
+                check(values(today.minusDays(1)).last()=="—")
+                data.getJSONObject("finance").put("net",21528).remove("taxRate")
+                check(values(today.minusDays(1)).all{it=="—"})
+                checkMonthViews(app)
+                val host=android.widget.FrameLayout(app)
+                fun spinning(index:Int,id:Int):Boolean{
+                    val v=widgetView(app,index,data,id).apply(app,host)
+                    val loading=v.findViewById<android.view.View>(R.id.loading).visibility==android.view.View.VISIBLE
+                    check((v.findViewById<android.view.View>(R.id.refresh).visibility==android.view.View.VISIBLE)!=loading)
+                    return loading
+                }
+                check(refreshAction(app,Sales::class.java,701)!=refreshAction(app,Sales::class.java,702))
+                check(WidgetFeedback.begin(701,"first",1,1))
+                for(i in 0..16)check(!spinning(i,702+i))
+                check(spinning(1,701))
+                check(WidgetFeedback.begin(750,"second",1,1))
+                check(spinning(16,750))
+                check(WidgetFeedback.finish(701,"first",""))
+                check(!spinning(1,701)&&spinning(16,750))
+                WidgetFeedback.reset()
+                result.putString("isolated","PASS 17 providers and duplicate instances")
+                result.putString("result","PASS 4% tax + net, yesterday + months, 31 days, partial pages, leap year, stale days and null net")
+                return@runCatching
+            }
+            if(filesOnly){
+                checkCostShare(app)
+                result.putString("result","PASS cold and warm file share, cancel, confirm, invalid file")
+                return@runCatching
+            }
+            if(updatesOnly){
+                checkUpdateRetry(app)
+                result.putString("result","PASS fallback, signature, cancellation, offline retry and corrupt APK")
+                return@runCatching
+            }
+            check(app.packageName.endsWith(".debug")&&OrderNotice.enabled(app))
+            check(MainActivity.visible==null)
+            val photo=app.resources.openRawResource(R.drawable.preview_combined).use{it.readBytes()}
+            val now=Instant.now().minusSeconds(10)
+            URL.setURLStreamHandlerFactory{protocol->
+                if(protocol!="https")null else object:URLStreamHandler(){
+                    override fun openConnection(url:URL):URLConnection=object:HttpURLConnection(url){
+                        override fun connect(){}
+                        override fun disconnect(){}
+                        override fun usingProxy()=false
+                        override fun getOutputStream()=ByteArrayOutputStream()
+                        override fun getResponseCode()=200
+                        override fun getInputStream():InputStream {
+                            val reply=when(url.path){
+                                "/v4/posting/fbs/list"->"""{"postings":[{"posting_number":"fixture","created_at":"$now","status":"awaiting_packaging","products":[{"offer_id":"demo-1","name":"Тестовый товар","price":"249","quantity":2}]},{"posting_number":"existing","created_at":"${now.minusSeconds(7200)}","status":"awaiting_packaging","products":[{"offer_id":"demo_long_product_for_copy_check_10_20_blue","name":"Шаблон для профильной трубы 15 × 25 мм, набор","price":"300","quantity":1}]}],"has_next":false}"""
+                                "/v3/posting/fbo/list"->"""{"postings":[],"has_next":false}"""
+                                "/test.jpg"->return photo.inputStream()
+                                else->error("unexpected request")
+                            }
+                            return reply.byteInputStream()
+                        }
+                    }
+                }
+            }
+            val keys=Keys(client=System.currentTimeMillis().toString(),ozon="test-only")
+            val file=File(File(app.noBackupFilesDir,keys.space).apply{mkdirs()},"reports.json")
+            val stamp=System.currentTimeMillis()
+            file.writeText("""{"catalogueStamp":$stamp,"alertsSince":${stamp-60000},"products":[{"sku":"demo-1","name":"Тестовый товар","imageUrl":"https://cdn1.ozone.ru/test.jpg"}]}""")
+            val nm=app.getSystemService(NotificationManager::class.java)
+            val run=ReportRun()
+            runOnMainSync{app.keys=keys; app.reports().sync(run)}
+            check(run.done.await(35,TimeUnit.SECONDS)){"sync timeout"}
+            check(run.orderResult=="Проверены все схемы (2)"){"check result: "+run.orderResult}
+            val work=androidx.work.WorkManager.getInstance(app)
+            val probe=OrderProbe.schedule(app)
+            val info=work.getWorkInfoById(probe).get(5,TimeUnit.SECONDS)
+            check(info?.initialDelayMillis==600000L){"probe delay: "+info?.initialDelayMillis}
+            check(OrderProbe.status(app)?.contains("запланирован")==true)
+            work.cancelWorkById(probe).result.get(5,TimeUnit.SECONDS)
+            // Exercise the same worker immediately, independently of the scheduler delay assertion.
+            val immediate=androidx.work.OneTimeWorkRequestBuilder<OrderProbe>()
+                .setInputData(androidx.work.workDataOf("space" to keys.space,"due" to System.currentTimeMillis())).build()
+            app.getSharedPreferences("order-checks",0).edit().putString("probe-id-"+keys.space,immediate.id.toString()).apply()
+            work.enqueue(immediate).result.get(5,TimeUnit.SECONDS)
+            for(i in 1..100){
+                if(work.getWorkInfoById(immediate.id).get(5,TimeUnit.SECONDS)?.state?.isFinished==true)break
+                Thread.sleep(100)
+            }
+            val diagnostic=OrderProbe.status(app).orEmpty()
+            check(diagnostic.contains("в фоне")&&(diagnostic.contains("Нет сети")||diagnostic.contains("Проверены все схемы"))){"probe: $diagnostic"}
+            result.putString("probe",diagnostic)
+            check(nm.activeNotifications.any{it.tag=="probe:"+immediate.id})
+            nm.cancel("probe:"+immediate.id,91)
+            val notice=nm.activeNotifications.single{it.tag=="ozon-fbs:fixture"}.notification
+            val extras=notice.extras
+            check(extras.getString(Notification.EXTRA_TEMPLATE)==Notification.BigPictureStyle::class.java.name){"style"}
+            check(extras.getCharSequence(Notification.EXTRA_TITLE).toString().contains("498")){"total"}
+            check(extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("demo-1")){"sku"}
+            check(notice.getLargeIcon()!=null){"no thumbnail"}
+            for(i in 1..40){
+                if(JSONObject(file.readText()).getJSONArray("orderOutbox").length()==0)break
+                Thread.sleep(100)
+            }
+            check(JSONObject(file.readText()).getJSONArray("orderOutbox").length()==0){"ack"}
+            check(MainActivity.visible==null)
+            Thread.sleep(7000) // Allow visual inspection of the system shade before teardown.
+            val inbox=app.inbox
+            val space=keys.space
+            val token="ozon-fbs:fixture"
+            check(inbox.unread(space)==1L)
+            check(inbox.find("another-account",token)==null)
+            val second=JSONObject(inbox.find(space,token)!!).put("source","wb-fbs").put("id","fixture")
+            check(OrderNotice.show(app,space,second))
+            val wb=nm.activeNotifications.single{it.tag=="wb-fbs:fixture"}.notification
+            check(wb.contentIntent!=notice.contentIntent)
+            nm.cancel("wb-fbs:fixture",91)
+            check(inbox.unread(space)==2L)
+            startActivitySync(Intent(app,MainActivity::class.java).setAction("workshop.sales").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            Thread.sleep(1500)
+            notice.contentIntent.send()
+            for(i in 1..60){
+                if(inbox.unread(space)==1L)break
+                Thread.sleep(100)
+            }
+            check(app.salesDetail=="order:ozon-fbs:fixture"){"wrong route: "+app.salesDetail}
+            check(JSONArray(inbox.page(space,0,"read")).getJSONObject(0).getString("source")=="ozon-fbs")
+            check(JSONArray(inbox.page(space,0,"unread")).getJSONObject(0).getString("source")=="wb-fbs")
+            check(OrderNotice.show(app,space,JSONObject(inbox.find(space,token)!!)))
+            check(inbox.unread(space)==1L && JSONArray(inbox.page(space,0)).length()==2)
+            Thread.sleep(3800)
+            runOnMainSync{app.goBack()}
+            Thread.sleep(3800)
+            check(app.salesDetail=="inbox")
+            runOnMainSync{app.openOrder("wb-fbs:fixture")}
+            for(i in 1..40){
+                if(inbox.unread(space)==0L)break
+                Thread.sleep(100)
+            }
+            check(inbox.unread(space)==0L){"in-app read"}
+            check(inbox.mark(space,token,false)&&inbox.unread(space)==1L)
+            // Orders fetched before notifications were turned on have no inbox entry.
+            val noNotice="ozon-fbs:existing"
+            val web=Engine::class.java.getDeclaredField("web").apply{isAccessible=true}.get(app.engine) as android.webkit.WebView
+            fun js(code:String):String {
+                val value=java.util.concurrent.CompletableFuture<String>()
+                runOnMainSync{web.evaluateJavascript(code){value.complete(it)}}
+                return value.get(4,TimeUnit.SECONDS)
+            }
+            check(inbox.find(space,noNotice)==null)
+            runOnMainSync{app.navigate(0,"orders")}
+            Thread.sleep(800)
+            val button="document.querySelector('[data-open-order=\"$noNotice\"]')"
+            check(js("!!$button")=="true"){"missing action"}
+            val copy="$button.parentElement.querySelector('[data-copy-sku]')"
+            check(js("[$button,$copy,$copy.previousElementSibling].every(e=>e.getBoundingClientRect().right<=innerWidth && e.scrollWidth<=e.clientWidth+1)")=="true"){"order overflow"}
+            js("$copy.click()")
+            Thread.sleep(350)
+            check(js("$copy.title").contains("Артикул скопирован")){"copy failed"}
+            val clipboard=app.getSystemService(android.content.ClipboardManager::class.java)
+            check(clipboard.primaryClip?.getItemAt(0)?.text?.toString()=="demo_long_product_for_copy_check_10_20_blue"){"wrong sku"}
+            result.putString("copy","PASS full SKU")
+            js("window.addEventListener('error',e=>window.testError=e.message); $button.click()")
+            Thread.sleep(800)
+            check(app.salesDetail=="order:$noNotice")
+            check(js("document.querySelector('.order-view')?.textContent.includes('Шаблон')")=="true"){
+                "missing detail: "+js("[window.testError,typeof Android.savedOrder('$noNotice'),document.querySelector('#notice')?.textContent]")
+            }
+            check(js("!document.querySelector('.notice-toggle')")=="true")
+            runOnMainSync{app.goBack()}
+            check(app.salesDetail=="orders")
+            val costs="""{"format":"workshop-costs-v1","items":[{"article":"Товар 1","costKop":12345,"ozonSkus":["123"]}]}"""
+            fun prices(text:String?,apply:Boolean):Int {
+                val value=java.util.concurrent.CompletableFuture<Int>()
+                runOnMainSync{app.reports().costList(text,apply){count,_->value.complete(count)}}
+                return value.get(4,TimeUnit.SECONDS)
+            }
+            check(prices(costs,false)==1 && prices(null,false)==0)
+            check(prices(costs,true)==1 && prices(null,false)==1)
+            check(prices("wrong",true)==0 && prices(null,false)==1)
+            check(JSONObject(file.readText()).getJSONObject("unitCosts").getJSONArray("items").getJSONObject(0).getInt("costKop")==12345)
+            runOnMainSync{app.navigate(1,"accruals",openDaily=true)}
+            val yesterday=java.time.LocalDate.now(java.time.ZoneId.of("Europe/Moscow")).minusDays(1).toString()
+            check(js("Array.from(document.querySelectorAll('.ozon-analytics input[type=date]'),e=>e.value)")=="""["$yesterday","$yesterday"]""")
+            val first=java.time.LocalDate.now(java.time.ZoneId.of("Europe/Moscow")).withDayOfMonth(1)
+            for(month in 1..2){
+                runOnMainSync{app.navigate(1,"accruals",openDaily=true,month=month)}
+                val start=if(month==1)first else first.minusMonths(1)
+                val end=if(month==1)maxOf(first.toString(),yesterday) else first.minusDays(1).toString()
+                check(js("Array.from(document.querySelectorAll('.ozon-analytics input[type=date]'),e=>e.value)")=="""["$start","$end"]""")
+            }
+            runOnMainSync{app.navigate(1,"profit")}
+            check(js("document.querySelectorAll('.profit-page:not([hidden]) article').length>0")=="true")
+            check(js("document.documentElement.scrollWidth<=window.innerWidth")=="true")
+            waitForIdleSync()
+            Thread.sleep(400)
+            uiAutomation.takeScreenshot()?.let{shot->
+                File(app.cacheDir,"profit.png").outputStream().use{out->shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out)}
+                shot.recycle()
+            }
+            js("document.querySelector('.profit-data').click()")
+            waitForIdleSync()
+            Thread.sleep(300)
+            check(js("document.querySelectorAll('.finance-history:not([hidden]) [data-month]').length")=="2")
+            check(js("document.documentElement.scrollWidth<=window.innerWidth")=="true")
+            waitForIdleSync()
+            Thread.sleep(400)
+            val snapshot=uiAutomation.takeScreenshot()
+            if(snapshot!=null){
+                File(app.cacheDir,"financeHistory.png").outputStream().use{out->
+                    snapshot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out)
+                }
+                snapshot.recycle()
+            }
+            runOnMainSync{app.navigate(1,"accruals")}
+            check(js("document.querySelector('.finance-history').hidden")=="true")
+            result.putString("finance","PASS preview, save, reject invalid, yesterday, month routes and finance history view")
+            result.putString("result","PASS 600 s schedule, no-notice order from sales, cold Ozon photo and ack, two distinct intents, dismissal, filters, status, account, detail routes")
+        }.onFailure{result.putString("failure",it.stackTraceToString().take(800))}.isSuccess
+        finish(if(ok)Activity.RESULT_OK else Activity.RESULT_CANCELED,result)
+    }
+}

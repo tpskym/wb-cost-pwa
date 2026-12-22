@@ -1,0 +1,44 @@
+package ru.tpskym.workshop
+
+// Keep the native provider list and the JS request names in one explicit mapping.
+internal fun widgetScope(index:Int):String=when(index){
+    0,13 -> "ads"
+    1,4,7 -> "sales"
+    2,5,8 -> "wb"
+    3,6,9 -> "ozon"
+    10 -> "today"
+    11 -> "cart"
+    12 -> "combined"
+    14 -> "finance"
+    15 -> "current"
+    16 -> "previous"
+    else -> error("Unknown widget")
+}
+
+internal data class RefreshState(
+    val token:String="",val start:Long=0,val visibleSince:Long=0,
+    val loading:Boolean=false,val problem:String=""
+)
+
+internal object WidgetFeedback {
+    private val states=mutableMapOf<Int,RefreshState>()
+    @Volatile var writeFailed=false
+    @Synchronized fun state(id:Int)=states[id]?:RefreshState()
+    @Synchronized fun begin(id:Int,token:String,start:Long,visibleSince:Long):Boolean{
+        if(state(id).loading)return false
+        states[id]=RefreshState(token,start,visibleSince,true)
+        return true
+    }
+    @Synchronized fun finish(id:Int,token:String,problem:String):Boolean {
+        val old=state(id)
+        if(old.token!=token||!old.loading)return false
+        states[id]=old.copy(loading=false,problem=problem)
+        return true
+    }
+    @Synchronized fun recovered(id:Int,token:String){
+        val old=states[id]?:return
+        if(old.token==token&&!old.loading)states[id]=old.copy(problem="")
+    }
+    @Synchronized fun remove(id:Int){states.remove(id)}
+    @Synchronized fun reset(){states.clear();writeFailed=false}
+}

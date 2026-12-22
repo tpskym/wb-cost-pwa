@@ -1,0 +1,46 @@
+package ru.tpskym.workshop
+
+import org.junit.Test
+import org.junit.Assert.assertEquals
+
+class WidgetStatusTest {
+    private fun text(stamp:Long=60000L, partial:Boolean=false, failed:Boolean=false, reason:String="",
+        manual:Long=30000L, problem:String="",loading:Boolean=false,connected:Boolean=true) =
+        widgetStatus(loading,connected,stamp,true,partial,failed,reason,manual,problem)
+
+    @Test fun oneSourceLimited(){
+        assertEquals("Частично · WB · лимит",text(partial=true,reason="WB · лимит"))
+        assertEquals("Ozon · нет доступа",text(1,true,true,"Ozon · нет доступа"))
+        assertEquals("Частично · 03:01 МСК",text(partial=true))
+    }
+    @Test fun recoversFromOffline(){
+        assertEquals("Обновляем…",text(loading=true))
+        assertEquals("Нет сети",text(stamp=1,problem="Нет сети"))
+        assertEquals("Обновлено в 03:01 МСК",text(problem="Нет сети"))
+        assertEquals("Данные на 03:00 МСК",text(stamp=1))
+        assertEquals("Нет подключения API",text(connected=false))
+    }
+    @Test fun independentFeedback(){
+        try{
+            check(WidgetFeedback.begin(13,"a",40000,100))
+            check(!WidgetFeedback.begin(13,"duplicate",40100,110))
+            check(!WidgetFeedback.state(14).loading)
+            check(WidgetFeedback.begin(14,"b",41000,120))
+            check(WidgetFeedback.finish(13,"a","Нет сети"))
+            check(WidgetFeedback.state(14).loading)
+            check(WidgetFeedback.state(14).problem.isEmpty())
+            WidgetFeedback.recovered(13,"a")
+            check(WidgetFeedback.state(13).problem.isEmpty())
+            check(WidgetFeedback.begin(13,"c",42000,140))
+            check(!WidgetFeedback.finish(13,"a","Таймаут"))
+            check(WidgetFeedback.state(13).loading)
+            WidgetFeedback.remove(14)
+            check(!WidgetFeedback.state(14).loading)
+            assertEquals("Ошибка записи",widgetStatus(false,true,1,true,false,false,"",1,"",true))
+        }finally{WidgetFeedback.reset()}
+    }
+    @Test fun eachProviderRequestsOnlyItsSource(){
+        assertEquals("ads sales wb ozon sales wb ozon sales wb ozon today cart combined ads finance current previous",
+            (0..16).joinToString(" "){widgetScope(it)})
+    }
+}

@@ -1,0 +1,341 @@
+import {dayKey} from 'pwa/ozon-analytics.js'
+
+const el=(tag,cls,text)=>{
+  const node=document.createElement(tag)
+  if(cls)node.className=cls
+  if(text!=null)node.textContent=text
+  return node
+}
+const metric=(label,value)=>{
+  const cell=el('div','report-value')
+  cell.append(el('span','',label),el('b','',value))
+  return cell
+}
+function keepPosition(container){
+  const first=[...container.querySelectorAll('article[data-key]')].find(node=>node.getBoundingClientRect().bottom>0&&node.getBoundingClientRect().top<innerHeight)
+  if(!first)return
+  const top=first.getBoundingClientRect().top
+  return ()=>restore(container,first.dataset.key,top)
+}
+function restore(container,key,top,focus=false){
+  const card=[...container.querySelectorAll('article[data-key]')].find(c=>c.dataset.key===key)
+  if(!card||card.closest('[hidden]'))return
+  const button=card.querySelector('[data-refresh-performance-day]')
+  if(focus)(button&&!button.disabled?button:card).focus({preventScroll:true})
+  const delta=card.getBoundingClientRect().top-top
+  if(delta)window.scrollTo({top:Math.max(0,window.scrollY+delta),behavior:'instant'})
+}
+function article(key,head,grid){
+  const card=el('article','report-card')
+  card.dataset.key=key;card.tabIndex=-1
+  card.append(head,grid)
+  return card
+}
+function expandable(grid,label='Все показатели'){
+  const more=el('details','report-more')
+  more.append(el('summary','',label),grid)
+  return more
+}
+function rememberOpen(root){
+  const old=new Set([...root.querySelectorAll('[data-key] details[open]')].map(d=>JSON.stringify([d.closest('[data-key]').dataset.key,d.firstChild.firstChild?.textContent])))
+  return node=>{for(const d of node.querySelectorAll('[data-key] details'))
+    d.open=old.has(JSON.stringify([d.closest('[data-key]').dataset.key,d.firstChild.firstChild?.textContent]))}
+}
+// Take the calculated cells directly from the shared reports, keeping their rounding and totals.
+export function promotionCards(root,markup){
+  const position=keepPosition(root),reopen=rememberOpen(root)
+  const template=document.createElement('template')
+  template.innerHTML=markup
+  for(const table of template.content.querySelectorAll('table[data-promotion-table]')){
+    const view=table.dataset.promotionTable,campaigns=view==='campaigns',products=view==='products'
+    const list=el('div','report-list')
+    list.dataset.promotionTable=view
+    const columns=[...table.tHead.rows[0].cells].slice(campaigns?2:1)
+    const groups=[...table.tBodies]
+    for(let i=0;i<columns.length;i++){
+      const header=columns[i],day=header.querySelector('time')?.dateTime||'total'
+      const head=el('header','report-heading')
+      head.append(...header.childNodes)
+      const grid=el('div','report-blocks')
+      const card=article(view+'-'+day,head,grid)
+      if(day==='total')card.classList.add('report-total')
+      if(campaigns){
+        // A row group is one metric. Keep the report's order, totals and missing values.
+        for(const body of groups){
+          const rows=el('div','campaign-values')
+          for(const row of body.rows){
+            const name=row.querySelector('[scope=row]').textContent
+            rows.append(metric(name,row.querySelectorAll('td')[i].textContent))
+          }
+          grid.append(expandable(rows,body.querySelector('[scope=rowgroup]').textContent))
+        }
+      }else for(const body of groups){
+        const heading=body.querySelector('.promotion-product-row th')
+        const name=heading&&[heading.querySelector('strong'),heading.querySelector('small')].map(n=>n?.textContent.trim()).filter(Boolean).join(' · ')
+        const cells=el('div','report-grid'),extras=el('div','report-grid')
+        const note=body.querySelector('.promotion-notes-row')?.cells[i+1]?.querySelector('button')
+        for(const row of body.rows){
+          if(row.matches('.promotion-product-row,.promotion-notes-row'))continue
+          const label=row.cells[0].textContent
+          const primary=/^(Показы|Клики|Добавили в корзину|Заказы из рекламы|Заказы других вариантов|ДРР|Расход с НДС|Продажи из рекламы)$/.test(label)
+          const target=name||primary?cells:extras
+          target.append(metric(label,row.cells[i+1].textContent))
+        }
+        if(note)cells.append(note)
+        if(!cells.childElementCount&&!extras.childElementCount)continue
+        const part=el('div')
+        if(products)part.dataset.promotionRows=body.dataset.promotionRows
+        part.append(name?expandable(cells,name):cells)
+        if(extras.childElementCount)part.append(expandable(extras))
+        grid.append(part)
+      }
+      paintUpdate(card,states.get(root)?.get(day))
+      // Preserve source column indices. Show newest dates first and the period total last.
+      if(day==='total')list.append(card)
+      else list.prepend(card)
+    }
+    table.replaceWith(list)
+  }
+  reopen(template.content)
+  root.dataset.reportCards=''
+  root.replaceChildren(template.content)
+  position?.()
+}
+
+export async function refreshCard(button,run){
+  const card=button.closest('article'),results=card.closest('[data-report-cards]')
+  const key=card.dataset.key,top=card.getBoundingClientRect().top
+  // The tab panel itself is re-created during each redraw.
+  let moved=false
+  const leave=()=>{moved=true}
+  for(const e of ['touchmove','wheel','pointerdown','keydown'])window.addEventListener(e,leave,{passive:true})
+  try{await run()}finally{
+    for(const e of ['touchmove','wheel','pointerdown','keydown'])window.removeEventListener(e,leave)
+    if(!moved&&results.isConnected)restore(results,key,top,true)
+  }
+}
+export function accrualCards(table,periods=[]){
+  const root=table.parentElement
+  const position=keepPosition(root),reopen=rememberOpen(root)
+  const list=el('div','report-list')
+  list.classList.add('money-list')
+  const peak=Math.max(1,...periods.map(p=>Math.abs(p.total)))
+  const headers=[...table.tHead.rows[0].cells]
+  for(let i=headers.length-1;i>0;i--){
+    const head=el('header','report-heading')
+    const [title,coverage]=headers[i].childNodes
+    head.append(el('strong','',title.textContent))
+    if(coverage)head.append(coverage)
+    const block=el('div','report-blocks')
+    const card=article('money-'+head.firstChild.textContent,head,block)
+    if(i===headers.length-1)card.classList.add('report-total')
+    let items
+    for(const row of table.tBodies[0].rows){
+      const label=row.cells[0].textContent.replace(/^[⌄›]/,'')
+      const value=row.cells[i].textContent
+      if(row.hasAttribute('data-analytics-detail'))items.append(metric(label,value))
+      else if(row.querySelector('[data-analytics-group]')){
+        items=el('div','report-grid')
+        const section=expandable(items,label)
+        section.firstChild.append(el('b','',value))
+        block.append(section)
+      }else block.append(metric(label,value))
+    }
+    const period=periods[i-1]
+    if(period?.loaded){
+      const track=el('div','money-track'+(period.total<0?' negative':''))
+      track.setAttribute('aria-hidden','true')
+      const bar=el('i')
+      bar.style.width=Math.abs(period.total)/peak*100+'%'
+      track.append(bar)
+      block.lastElementChild?.append(track)
+    }
+    list.append(card)
+  }
+  reopen(list)
+  table.hidden=true
+  root.querySelector('.report-list')?.remove()
+  root.append(list)
+  position?.()
+}
+
+export function horizontalOrders(chart,items,averages,period){
+  chart.replaceChildren()
+  if(!items.length){chart.textContent='Загрузите заказы, чтобы увидеть динамику';return}
+  const peak=Math.max(1,...items.map(d=>d.wb+d.ozon))
+  const averagePeak=Math.max(1,...averages.map(d=>d.average))
+  const heading=el('header','bar-head')
+  heading.append(el('strong','','Динамика заказов'),el('b','',items.reduce((sum,d)=>sum+d.wb+d.ozon,0)+' шт.'))
+  const legend=el('div','bar-legend')
+  legend.append(el('span','wb','WB'),el('span','oz','Ozon'),el('span','','Всего'),el('span','avg','Ср. 5 дн.'))
+  chart.append(heading,legend)
+  for(let i=items.length-1;i>=0;i--){
+    const d=items[i],v=averages[i]?.average??0
+    const name=period==='months'?d.day.slice(5,7)+'.'+d.day.slice(2,4):d.day.slice(5).split('-').reverse().join('.')
+    const row=el('div','h-order'),track=el('span','h-track')
+    row.title=d.day
+    for(const m of ['wb','ozon']){
+      const bar=el('i',m)
+      bar.style.width=d[m]/peak*100+'%'
+      track.append(bar)
+    }
+    const avg=el('span','h-average',v.toLocaleString('ru-RU'))
+    avg.style.setProperty('--avg',v/averagePeak*100+'%')
+    row.append(el('time','',name),track,el('span','wb',d.wb),el('span','oz',d.ozon),el('b','',d.wb+d.ozon),avg)
+    chart.append(row)
+  }
+  chart.append(el('small','','Новые заказы до вычета возвратов. Среднее за 5 дней — на конец периода.'))
+}
+
+export function todayList(db,keys){
+  const box=el('section','today-list')
+  const content=el('div')
+  const back=el('button','queue-button','Все продажи')
+  back.onclick=()=>Android.allSales()
+  box.append(back,content)
+  box.hidden=true
+  document.getElementById('sales-workspace').before(box)
+  return (visible)=>{
+    box.hidden=!visible
+    if(!visible)return
+    const day=dayKey(new Date()),orders=createdOrders(db,day)
+    const complete=completeToday(db,keys,day)
+    content.replaceChildren(el('h2','','Созданы сегодня · '+orders.length))
+    content.append(el('p','',day.split('-').reverse().join('.')+' · Москва'+(complete?'':' · Неполные данные')))
+    if(!orders.length)content.append(el('p','report-card',complete?'Сегодня заказов пока нет':'Пока нет загруженных заказов за сегодня'))
+    const catalogue=new Map(db.products.map(p=>[p.sku,p]))
+    for(const {date,rows} of orders){
+      const first=rows[0],wb=first.source.startsWith('wb')
+      const card=el('article','report-card')
+      const head=el('header','report-heading')
+      head.append(el('b',wb?'wb':'oz',(wb?'Wildberries':'Ozon')+' · '+first.source.split('-')[1].toUpperCase()),
+        el('time','',date.toLocaleTimeString('ru-RU',{timeZone:'Europe/Moscow',hour:'2-digit',minute:'2-digit'})))
+      card.append(head,el('small','','№ '+first.orderId+' · '+first.status))
+      for(const row of rows){
+        const product=catalogue.get(row.sku)
+        const line=el('div','today-item')
+        const image=product?.imageUrl||row.imageUrl
+        if(image?.startsWith('https://')){
+          const img=el('img');img.loading='lazy';img.src=image;img.alt='';img.onerror=()=>img.remove();line.append(img)
+        }
+        const text=el('div')
+        text.append(el('strong','',product?.name||row.name||row.sku),el('small','',row.sku))
+        line.append(text,el('b','',row.quantity+' шт.'))
+        card.append(line)
+      }
+      const open=el('button','open-order','Открыть заказ')
+      open.onclick=()=>Android.openOrder(first.source+':'+first.orderId)
+      card.append(open)
+      content.append(card)
+    }
+    content.append(el('small','','Учитываются только заказы с известной датой создания, включая отменённые.'))
+  }
+}
+export function createdOrders(db,day){
+  const map=new Map()
+  for(const snapshot of db.orderSnapshots)for(const row of snapshot.rows){
+    if(!row.orderedAt||row.dateLabel==='Начало обработки')continue
+    const date=new Date(/(Z|[+-]\d\d:\d\d)$/.test(row.orderedAt)?row.orderedAt:row.orderedAt+'+03:00')
+    if(!Number.isFinite(date.getTime())||dayKey(date)!==day)continue
+    const key=row.source+':'+row.orderId
+    if(!map.has(key))map.set(key,{date,rows:[]})
+    map.get(key).rows.push(row)
+  }
+  return [...map.values()].sort((a,b)=>b.date-a.date)
+}
+export function completeToday(db,keys,day){
+  const expected=[...(keys.wbToken?['wb-fbs','wb-fbw']:[]),...(keys.ozonKey?['ozon-fbs','ozon-fbo']:[])]
+  return !!expected.length&&expected.every(source=>db.orderSnapshots.some(s=>s.source===source&&s.to>=day&&s.from<=day))
+}
+
+// Secondary reports retain their original controls and event handlers.
+export function watchReports(root){
+  new MutationObserver(()=>{
+    for(const table of root.querySelectorAll('table:not([hidden])')){
+      if(!table.tHead||table.closest('[hidden]')||table.dataset.promotionTable)continue
+      const labels=[...table.tHead.rows[table.tHead.rows.length-1].cells].map(c=>c.textContent.trim())
+      if(!labels.length)continue
+      table.classList.add('mobile-results')
+      for(const body of table.tBodies)for(const row of body.rows){
+        let col=0
+        for(const cell of row.cells){
+          if(cell.tagName==='TD'&&cell.colSpan===1&&labels[col]&&cell.dataset.caption!==labels[col])cell.dataset.caption=labels[col]
+          col+=cell.colSpan
+        }
+      }
+    }
+  }).observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']})
+}
+
+// Results belong to the current report instance. Keep them through redraws, never through an account switch.
+const states=new WeakMap()
+function paintUpdate(card,feedback){
+  const button=card.querySelector('[data-refresh-performance-day]')
+  if(!button)return
+  let node=card.querySelector('.refresh-result')
+  if(!feedback){node?.remove();button.setAttribute('aria-busy','false');return}
+  if(!node){
+    node=el('div','refresh-result')
+    node.setAttribute('role','status')
+    card.firstElementChild.after(node)
+  }
+  node.dataset.state=feedback.kind
+  node.textContent=feedback.caption
+  button.setAttribute('aria-busy',String(feedback.kind==='loading'))
+}
+export function reportFeedback(results,status,day,kind,detail=''){
+  const clear=kind==='success'||kind==='stopped'
+  const prefix={loading:'Обновляем…',partial:'Обновлено частично',empty:'Новых данных нет',error:'Не обновлено'}
+  const buttons=[...results.querySelectorAll('[data-refresh-performance-day]')]
+  const inline=day&&buttons.some(b=>b.dataset.refreshPerformanceDay===day&&!b.closest('[hidden]'))
+  const caption=prefix[kind]+(detail?' — '+detail:'')
+  if(clear||inline){
+    status.hidden=true
+    status.textContent=''
+  }else if(kind!=='loading'){
+    status.hidden=false
+    status.textContent=detail?caption:status.textContent||caption
+  }
+  if(clear)delete status.dataset.state
+  else status.dataset.state=kind
+  if(!states.has(results))states.set(results,new Map())
+  const map=states.get(results)
+  if(!day)map.clear()
+  else if(clear)map.delete(day)
+  else map.set(day,{kind,caption})
+  for(const button of buttons){
+    const date=button.dataset.refreshPerformanceDay
+    if(!day||date===day)paintUpdate(button.closest('article'),map.get(date))
+  }
+}
+
+export function weeklyReport(){
+  const section=el('section','today-list week-list')
+  section.hidden=true
+  const back=el('button','queue-button','Все продажи')
+  back.onclick=()=>Android.allSales()
+  const content=el('div')
+  section.append(back,el('h2','','Заказы и корзина · WB + Ozon'),content)
+  document.getElementById('sales-workspace').before(section)
+  return data=>{
+    section.hidden=!data
+    if(!data)return
+    const {dates,orderBars,bars,reason,partial}=data
+    content.replaceChildren(el('small','','7 дней · время московское'))
+    if(data.campaignMode)content.append(el('p','report-card','Корзина · все товары WB и рекламные кампании Ozon из «Поиска и продвижения». Органические добавления Ozon сюда не входят.'))
+    if(reason?.includes('нужен Performance'))content.append(el('p','report-card','Для корзины Ozon подключите Ozon Performance в настройках. Вставьте набор ключей из «Мастерской» с доступом к рекламе.'))
+    if(partial)content.append(el('p','report-card',(reason?reason+'. ':'')+'Данные неполные. Прочерк означает, что нет данных для расчёта.'))
+    for(let i=dates.length-1;i>=0;i--){
+      const day=dates[i]
+      const card=el('article','report-card')
+      const head=el('header','report-heading')
+      const date=day.split('-').reverse().join('.')
+      head.append(el('strong','',i===6?'Сегодня · '+date:date))
+      const cells=el('div','report-grid')
+      cells.append(metric('Заказы',orderBars[i]??'—'),metric('Добавили в корзину',bars[i]??'—'))
+      card.append(head,cells)
+      content.append(card)
+    }
+    content.append(el('small','',data.campaignMode?'Заказы по всем товарам до вычета возвратов.':'Заказы до вычета возвратов. Добавления в корзину по всем товарам из воронки продаж.'))
+  }
+}

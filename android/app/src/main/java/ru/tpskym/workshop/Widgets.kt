@@ -1,0 +1,340 @@
+package ru.tpskym.workshop
+
+import android.app.PendingIntent
+import android.appwidget.*
+import android.content.*
+import android.graphics.*
+import android.os.*
+import android.util.AtomicFile
+import android.widget.RemoteViews
+import android.view.View
+import androidx.work.*
+import org.json.JSONObject
+import java.io.File
+import java.time.*
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+private val zone=ZoneId.of("Europe/Moscow")
+private val widgetTypes=listOf(Advertising::class.java,Sales::class.java,Wildberries::class.java,Ozon::class.java,
+    Trend::class.java,WbTrend::class.java,OzonTrend::class.java,Rolling::class.java,WbRolling::class.java,OzonRolling::class.java,TodayOrders::class.java,
+    CartTrend::class.java,CombinedTrend::class.java,OzonPromotion::class.java,TodayFinance::class.java,CurrentFinance::class.java,PreviousFinance::class.java)
+private val layouts=listOf(R.layout.preview_ads,R.layout.preview_sales,R.layout.preview_wb,R.layout.preview_ozon,
+        R.layout.preview_trend,R.layout.preview_wb_trend,R.layout.preview_ozon_trend,R.layout.preview_rolling,
+        R.layout.preview_wb_rolling,R.layout.preview_ozon_rolling,R.layout.preview_today,
+        R.layout.preview_cart,R.layout.preview_combined,R.layout.preview_promotion,R.layout.preview_finance,
+        R.layout.preview_finance_current,R.layout.preview_finance_previous)
+private fun Workshop.registerPreviews(){
+    if(Build.VERSION.SDK_INT<35)return
+    val prefs=getSharedPreferences("previews",Context.MODE_PRIVATE)
+    val manager=AppWidgetManager.getInstance(this)
+    widgetTypes.forEachIndexed { index,type ->
+        if(prefs.getInt(type.name,0)!=BuildConfig.VERSION_CODE)runCatching {
+            if(manager.setWidgetPreview(ComponentName(this,type),AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN,
+                RemoteViews(packageName,layouts[index])))prefs.edit().putInt(type.name,BuildConfig.VERSION_CODE).apply()
+        }
+    }
+}
+internal fun Context.hasCartWidgets():Boolean {
+    val manager=AppWidgetManager.getInstance(this)
+    return listOf(CartTrend::class.java,CombinedTrend::class.java).any{
+        manager.getAppWidgetIds(ComponentName(this,it)).isNotEmpty()
+    }
+}
+internal fun Context.hasFinanceWidgets():Boolean =
+    widgetTypes.drop(14).any { AppWidgetManager.getInstance(this).getAppWidgetIds(ComponentName(this,it)).isNotEmpty() }
+internal fun Context.hasWidgets():Boolean {
+    val manager=AppWidgetManager.getInstance(this)
+    return widgetTypes.any{manager.getAppWidgetIds(ComponentName(this,it)).isNotEmpty()}
+}
+internal fun Workshop.schedule(){
+    Thread { registerPreviews();refreshWidgets() }.start()
+    val wm=WorkManager.getInstance(this)
+    val net=Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+    wm.enqueueUniquePeriodicWork("reports",ExistingPeriodicWorkPolicy.KEEP,
+        PeriodicWorkRequestBuilder<ReportWorker>(15,TimeUnit.MINUTES).setConstraints(net).build())
+    wm.enqueueUniquePeriodicWork("releases",ExistingPeriodicWorkPolicy.KEEP,
+        PeriodicWorkRequestBuilder<UpdateWorker>(24,TimeUnit.HOURS).setConstraints(net).build())
+}
+internal fun refreshAction(c:Context,type:Class<*>,id:Int):PendingIntent =
+    PendingIntent.getBroadcast(c,id,Intent(c,type).setAction("workshop.refresh")
+        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,id),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+private fun beginFeedback(app:Workshop,id:Int,token:String):Boolean {
+    if(!WidgetFeedback.begin(id,token,System.currentTimeMillis(),android.os.SystemClock.uptimeMillis()))return false
+    app.refreshWidgets(id)
+    Handler(Looper.getMainLooper()).postDelayed({
+        if(WidgetFeedback.finish(id,token,"Таймаут"))app.refreshWidgets(id)
+    },TimeUnit.MINUTES.toMillis(7))
+    return true
+}
+private fun endFeedback(app:Workshop,id:Int,token:String,problem:String){
+    Handler(Looper.getMainLooper()).postAtTime({
+        if(WidgetFeedback.finish(id,token,problem))app.refreshWidgets(id)
+    },WidgetFeedback.state(id).visibleSince+950)
+}
+internal class ReportRun(val diagnostic:Boolean=false,val scope:String="") {
+    val done=CountDownLatch(1)
+    @Volatile var orderResult:String?=null
+    @Volatile var retrySeconds=0
+    fun finish(delay:Int){retrySeconds=delay;done.countDown()}
+}
+class ReportWorker(context:Context,params:WorkerParameters):Worker(context,params) {
+    override fun doWork():Result {
+        val app=applicationContext as Workshop
+        val manual=inputData.getBoolean("manual",false)
+        val backup=inputData.getBoolean("backup",false)
+        if((backup||manual) && inputData.getString("account")!=app.keys.space)return Result.success()
+        val space=app.keys.space
+        val retrySpace=inputData.getString("retrySpace")
+        if(retrySpace!=null && retrySpace!=space)return Result.success()
+        // Existing periodic requests from 1.3.4 carry no custom tags.
+        val scheduled=retrySpace==null&&!manual&&!inputData.getBoolean("initial",false)
+        val widget=inputData.getInt("widget",0)
+        val token=inputData.getString("token")?:id.toString()
+        val scope=inputData.getString("scope")?:if(inputData.getBoolean("financeOnly",false))"finance" else ""
+        if(widget!=0){
+            val provider=AppWidgetManager.getInstance(app).getAppWidgetInfo(widget)?.provider?:return Result.success()
+            val index=widgetTypes.indexOfFirst{ComponentName(app,it)==provider}
+            if(index<0||widgetScope(index)!=scope)return Result.success()
+        }
+        if(manual)beginFeedback(app,widget,token)
+        var problem=""
+        val main=Handler(Looper.getMainLooper())
+        val run=ReportRun(scope=scope)
+        fun retryAfter(seconds:Int) {
+            // One network-constrained retry per cycle, never a self-rescheduling chain.
+            if(retrySpace!=null || seconds !in 1..899 || isStopped || app.keys.space!=space)return
+            WorkManager.getInstance(app).enqueueUniqueWork("reports-retry-$space-$scope-$widget",ExistingWorkPolicy.KEEP,
+                OneTimeWorkRequestBuilder<ReportWorker>()
+                    .setInputData(workDataOf("retrySpace" to space,"scope" to scope,"widget" to widget,"token" to token))
+                    .setInitialDelay(seconds.toLong(),TimeUnit.SECONDS)
+                    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                    .build())
+        }
+        try {
+            if(!app.keys.ready || (!app.hasWidgets() && !OrderNotice.enabled(app)))return Result.success()
+            if(scope.isEmpty())app.refreshWidgets()
+            val cm=app.getSystemService(android.net.ConnectivityManager::class.java)
+            // The connectivity callback can arrive just before the new route becomes usable.
+            if(retrySpace!=null){
+                val deadline=android.os.SystemClock.elapsedRealtime()+5000L
+                do {
+                    if(isStopped || app.keys.space!=space)return Result.success()
+                    Thread.sleep(500)
+                } while(cm.activeNetwork==null && android.os.SystemClock.elapsedRealtime()<deadline)
+            }
+            val first=LocalDate.now(zone).dayOfMonth==1
+            val local=scope=="previous"&&!first||scope=="current"&&first
+            if(!local&&cm.activeNetwork==null){
+                problem="Нет сети"
+                if(retrySpace!=null && runAttemptCount==0)return Result.retry()
+                retryAfter(1)
+                return Result.success()
+            }
+            if(scheduled && !OrderWake.claim(app,space,backup))return Result.success()
+            main.post {
+                if(isStopped || app.keys.space!=space)run.finish(0)
+                else app.reports().sync(run)
+            }
+            if(run.done.await(6,TimeUnit.MINUTES)){
+                if(retrySpace!=null)WidgetFeedback.recovered(widget,token)
+                retryAfter(run.retrySeconds)
+            }
+            else {
+                problem="Таймаут"
+                if(scope.isEmpty()&&app.keys.space==space)OrderChecks.record(app,space,"Истекло время проверки")
+                retryAfter(65)
+            }
+            return Result.success()
+        } finally {
+            main.post { app.engine?.forget(run) }
+            if(app.keys.space==space){
+                if(manual)endFeedback(app,widget,token,problem)
+                else if(scope.isNotEmpty())app.refreshWidgets(widget)
+            }
+        }
+    }
+}
+private fun file(app:Context,space:String)=AtomicFile(File(app.noBackupFilesDir,"widget-$space.json"))
+@Synchronized internal fun saveSnapshot(app:Workshop,space:String,value:String,scoped:Boolean=false) {
+    if(space!=app.keys.space)return
+    WidgetFeedback.writeFailed=runCatching{file(app,space).replace(value.toByteArray())}.isFailure
+    if(!scoped)app.refreshWidgets()
+}
+@Synchronized internal fun Workshop.refreshWidgets(only:Int=0){
+    val manager=AppWidgetManager.getInstance(this)
+    val data=runCatching{JSONObject(String(file(this,keys.space).readFully()))}.getOrElse{JSONObject()}
+    widgetTypes.forEachIndexed{index,type->
+        val ids=manager.getAppWidgetIds(ComponentName(this,type))
+        for(id in ids)if(only==0||only==id)manager.updateAppWidget(id,widgetView(this,index,data,id))
+    }
+}
+private class Graph(val image:Int,val amounts:IntArray,val dates:IntArray,val sum:Int?=null)
+private val mainGraph=Graph(R.id.graph,
+    intArrayOf(R.id.amount0,R.id.amount1,R.id.amount2,R.id.amount3,R.id.amount4,R.id.amount5,R.id.amount6),
+    intArrayOf(R.id.date0,R.id.date1,R.id.date2,R.id.date3,R.id.date4,R.id.date5,R.id.date6))
+private val ordersGraph=Graph(R.id.ordersgraph,
+    intArrayOf(R.id.ordersamount0,R.id.ordersamount1,R.id.ordersamount2,R.id.ordersamount3,R.id.ordersamount4,R.id.ordersamount5,R.id.ordersamount6),
+    intArrayOf(R.id.ordersdate0,R.id.ordersdate1,R.id.ordersdate2,R.id.ordersdate3,R.id.ordersdate4,R.id.ordersdate5,R.id.ordersdate6),R.id.ordersSum)
+private val cartGraph=Graph(R.id.cartgraph,
+    intArrayOf(R.id.cartamount0,R.id.cartamount1,R.id.cartamount2,R.id.cartamount3,R.id.cartamount4,R.id.cartamount5,R.id.cartamount6),
+    intArrayOf(R.id.cartdate0,R.id.cartdate1,R.id.cartdate2,R.id.cartdate3,R.id.cartdate4,R.id.cartdate5,R.id.cartdate6),R.id.cartSum)
+private fun RemoteViews.plot(d:JSONObject,rolling:Boolean,color:Int,graph:Graph=mainGraph,seriesKey:String=if(rolling)"smooth" else "bars"){
+    val series=d.optJSONArray(seriesKey)
+    val last=runCatching{LocalDate.parse(d.getString("day"))}.getOrElse { LocalDate.now(zone) }
+    val values=List(7){i->series?.optDouble(series.length()-7+i,Double.NaN)?.takeIf{it.isFinite()}}
+    val bmp=Bitmap.createBitmap(672,80,Bitmap.Config.ARGB_8888)
+    val canvas=Canvas(bmp).apply { scale(2f,2f) }
+    val brush=Paint(Paint.ANTI_ALIAS_FLAG).apply{this.color=color}
+    val scale=36f/(values.filterNotNull().maxOrNull()?.toFloat()?.takeIf{it>0}?:1f)
+    val fmt=DateTimeFormatter.ofPattern("dd.MM")
+    values.forEachIndexed{i,v->
+        val day=last.minusDays(6L-i)
+        val label=when{
+            v==null->"—"
+            rolling->String.format(java.util.Locale.forLanguageTag("ru"),"%.1f",v)
+            else->v.toLong().toString()
+        }
+        setTextViewText(graph.amounts[i],label)
+        setTextViewText(graph.dates[i],day.format(fmt))
+        if(v!=null && v>0){
+            val x=14f+i*48
+            brush.alpha=if(i==6)255 else 184
+            val height=(v.toFloat()*scale).coerceAtLeast(1f)
+            canvas.drawRoundRect(x,38f-height,x+20f,38f,10f,minOf(10f,height/2f),brush)
+        }
+    }
+    setImageViewBitmap(graph.image,bmp)
+    graph.sum?.let{ id->
+        val sum=if(values.all{it!=null})values.filterNotNull().sum().toLong().toString() else "—"
+        setTextViewText(id,"$sum за 7 дней")
+    }
+}
+internal fun widgetView(c:Context,index:Int,db:JSONObject,widgetId:Int=0):RemoteViews {
+    if(index>=15)return financeMonthView(c,db,index==16,widgetId,LocalDate.now(zone))
+    val finance=index==14
+    val promotion=index==13
+    val ad=index==0 || promotion
+    val cart=index==11
+    val combined=index==12
+    val part=if(cart||combined||finance)0 else (index-1).coerceAtLeast(0)%3
+    val rolling=index in 7..9
+    val created=index==10
+    val chart=index in 4..9
+    val section=when {
+        finance->"finance"
+        combined->"combined"
+        cart->"cart"
+        created->"created"
+        ad->"ads"
+        else->listOf("all","wb","ozon")[part]
+    }
+    val d=db.optJSONObject(section)?:JSONObject()
+    val today=LocalDate.now(zone)
+    val expected=if(finance)today.minusDays(1) else today
+    val current=d.optString("day")==expected.toString() && (!finance || d.optInt("taxRate")==4)
+    val stamp=d.optLong("stamp",0)
+    val view=RemoteViews(c.packageName,layouts[index])
+    val theme=if(ad||cart)3 else part
+    val accent=listOf(0xffc9f49d,0xffe7c5ff,0xffb6dbff,0xff91f0e3)[theme].toInt()
+    val feedback=WidgetFeedback.state(widgetId)
+    val loading=feedback.loading
+    val manual=feedback.start
+    view.setViewVisibility(R.id.loading,if(loading)View.VISIBLE else View.GONE)
+    view.setViewVisibility(R.id.refresh,if(loading)View.GONE else View.VISIBLE)
+    val keys=(c.applicationContext as Workshop).keys
+    val connected=when{
+        ad->keys.adsId.isNotBlank()
+        created || part==0->keys.wb.isNotBlank() || keys.client.isNotBlank()
+        part==1->keys.wb.isNotBlank()
+        else->keys.client.isNotBlank()
+    }
+    val updated=widgetStatus(loading,connected,stamp,current,d.optBoolean("partial"),
+        d.optBoolean("failed"),d.optString("reason",""),manual,feedback.problem,WidgetFeedback.writeFailed)
+    view.setTextViewText(R.id.fresh,if(finance && !current && !loading && connected && feedback.problem.isBlank())"Ждём отчёт за вчера" else updated)
+    if(finance){
+        val label=d.optString("costLabel","").takeIf{current && it.isNotBlank()}?:"Себестоимость выкупов"
+        view.setTextViewText(R.id.n5,label)
+    }
+    val fields=when {
+        finance->listOf("wbCredit","wbHeld","ozonCredit","ozonHeld","cost","tax","net")
+        promotion->promotionFields
+        combined->emptyList()
+        cart->listOf("today","yesterday","avg","total","peak")
+        created->listOf("total","wb","ozon")
+        ad->listOf("views","cart","orders","modelOrders","ratio")
+        else->listOf("today","rank","avg","total","rolling")
+    }
+    val cells=listOf(R.id.c1,R.id.c2,R.id.c3,R.id.c4,R.id.c5,R.id.c6,R.id.c7,R.id.c8)
+    fields.forEachIndexed { i,k->
+        val text=if(finance)promotionValue("sales",if(current && !d.isNull(k))d.optDouble(k)/100.0 else null)
+            else if(promotion)promotionValue(k,if(current && !d.isNull(k))d.optDouble(k) else null)
+            else if(d.isNull(k)||(!current&&(created||cart||ad||i==0||i==1||i==4))) "—" else d.getString(k).replace('.',',')+if(k=="ratio")"%" else ""
+        val label=if(k=="rank" && text!="—")text+"/"+d.optInt("days") else text
+        view.setTextViewText(cells[i],label)
+    }
+    val cartColor=0xff89e8e1.toInt()
+    if(chart)view.plot(d,rolling,accent)
+    val campaignMode=d.optBoolean("campaignMode")
+    if(cart){
+        view.setTextViewText(R.id.title,if(campaignMode)"Корзина · Ozon из рекламы" else "В корзину по дням")
+        view.plot(d,false,cartColor)
+    }
+    if(combined){
+        view.setTextViewText(R.id.cartLabel,if(campaignMode)"Корзина · WB + реклама Ozon" else "Добавили в корзину")
+        view.plot(d,false,accent,ordersGraph,"orderBars")
+        view.plot(d,false,cartColor,cartGraph)
+    }
+    val action=when {
+        finance->"workshop.finance"
+        cart||combined->"workshop.week"
+        created->"workshop.today"
+        ad->"workshop.ads"
+        else->"workshop.sales"
+    }
+    val intent=Intent(c,MainActivity::class.java).setAction(action)
+    view.setOnClickPendingIntent(R.id.card,PendingIntent.getActivity(c,index,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+    view.setOnClickPendingIntent(R.id.refresh,refreshAction(c,widgetTypes[index],widgetId))
+    return view
+}
+open class Dashboard:AppWidgetProvider(){
+    private fun refresh(c:Context,widget:Int){
+        val app=c.applicationContext as Workshop
+        val manual=widget!=0
+        val scope=widgetScope(widgetTypes.indexOf(javaClass))
+        val work=OneTimeWorkRequestBuilder<ReportWorker>()
+            .setInputData(workDataOf("manual" to manual,"initial" to !manual,"scope" to scope,
+                "account" to app.keys.space,"widget" to widget)).build()
+        if(manual){
+            if(AppWidgetManager.getInstance(c).getAppWidgetInfo(widget)?.provider!=ComponentName(c,javaClass))return
+            if(!beginFeedback(app,widget,work.id.toString()))return
+        }else app.refreshWidgets()
+        val key=if(manual)"manual-$widget" else "initial-$scope"
+        WorkManager.getInstance(c).enqueueUniqueWork(key+"-"+app.keys.space,ExistingWorkPolicy.KEEP,work)
+    }
+    override fun onUpdate(c:Context,m:AppWidgetManager,ids:IntArray){refresh(c,0)}
+    override fun onDeleted(c:Context,ids:IntArray){ids.forEach{WidgetFeedback.remove(it)}}
+    override fun onReceive(c:Context,i:Intent){
+        if(i.action!="workshop.refresh")return super.onReceive(c,i)
+        val id=i.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,0)
+        if(id!=0)refresh(c,id) else (c.applicationContext as Workshop).refreshWidgets()
+    }
+}
+class Advertising:Dashboard()
+class Sales:Dashboard()
+class Wildberries:Dashboard()
+class Ozon:Dashboard()
+class Trend:Dashboard()
+class WbTrend:Dashboard()
+class OzonTrend:Dashboard()
+class Rolling:Dashboard()
+class WbRolling:Dashboard()
+class OzonRolling:Dashboard()
+
+class TodayOrders:Dashboard()
+class CartTrend:Dashboard()
+class CombinedTrend:Dashboard()
+class OzonPromotion:Dashboard()
+class TodayFinance:Dashboard()

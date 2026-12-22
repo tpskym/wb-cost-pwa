@@ -1,0 +1,4 @@
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="260dp" android:minHeight="288dp" android:targetCellWidth="4" android:targetCellHeight="4"
+    android:initialLayout="@layout/widget" android:previewImage="@drawable/preview_finance_previous" android:previewLayout="@layout/preview_finance_previous"
+    android:updatePeriodMillis="0" android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"/>

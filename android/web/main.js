@@ -1,0 +1,463 @@
+import {profitPage} from './profit.js'
+import {orderPages} from './inbox.js'
+import {mainPhoto} from 'pwa/marketplace-metrics.js'
+import {shiftDay} from 'pwa/ozon-promotion.js'
+import {syncCart,campaignCarts} from './cart.js'
+import {orderAlerts} from './alerts.js'
+import {mountHistory} from './history.js'
+import {historyLoader} from './backfill.js'
+import {mountAnalyticsWorkspace} from 'pwa/ozon-analytics-ui.js'
+import {financePage} from './finance-history.js'
+import {financeDay,monthRange,wbBuyouts,readCosts} from './finance.js'
+import {orderRequest,mountMarketplaceOrders} from 'pwa/marketplace-orders.js'
+import {marketRequest,readAllWBCards} from 'pwa/marketplace-api.js'
+import {installSkuCopy} from 'pwa/sku-copy.js'
+import {dayKey} from 'pwa/ozon-analytics.js'
+import {snapshot,widgetResult,widgetRetrySeconds,recentWidgetSource} from './widgets.js'
+import {nativeFetch,adsRequest} from './network.js'
+
+import {weeklyReport,reportFeedback,promotionCards,refreshCard,accrualCards,horizontalOrders,todayList,watchReports} from './cards.js'
+Object.assign(window,{reportFeedback,promotionCards,refreshCard,accrualCards,horizontalOrders})
+const byId=id=>document.getElementById(id)
+const sales=byId('sales-workspace'), analytics=byId('analytics-workspace'),notice=byId('notice')
+function message(text,loading=false){notice.dataset.state=loading?'loading':'error';notice.hidden=!text;notice.textContent=text}
+window.addEventListener('error',()=>message('Не удалось показать отчёт. Перезапустите приложение или обновите Android System WebView.'))
+const keys=JSON.parse(Android.config())
+window.fetch=nativeFetch
+window.mobileAds={id:keys.adsId,secret:keys.adsId?'native':''}
+window.adsRequest=adsRequest
+const db={products:[],ozonPromotion:{products:[]},orderSnapshots:[],...JSON.parse(Android.read())}
+const firstWatch=!db.alertsSince
+const alerts=orderAlerts(db,keys)
+if(firstWatch&&!Android.save(JSON.stringify(db)))message('Не удалось сохранить дату начала наблюдения за заказами')
+const showCreated=todayList(db,keys)
+const showWeek=weeklyReport()
+let todayOnly=false,weekOnly=false
+watchReports(analytics)
+const profit=profitPage(db,keys,job=>historyQueue.enqueue(job))
+const finances=financePage(db,keys,job=>historyQueue.enqueue(job),refresh)
+function refresh(){
+  const data=snapshot(db,keys)
+  finances.draw(data)
+  profit.draw()
+  if(weekOnly)showWeek(data.combined)
+  Android.snapshot(JSON.stringify(data))
+}
+Object.assign(window,{widgetResult,widgetSettled:refresh})
+function save(checked){
+  const rollback=alerts.prepare()
+  if(!Android.save(JSON.stringify(db))){rollback();message('Не удалось сохранить данные на телефоне');return false}
+  alerts.saved(checked)
+  if(todayOnly)showCreated(true)
+  if(checked)orderScreens.update()
+  refresh()
+  analytics.querySelector('[data-analytics-report-panel="product-orders"]')?.mobileDraw?.()
+  return true
+}
+function commitAds(next,fresh){
+  const before=db.adsStamp,wasPartial=db.adsPartial
+  if(fresh){widgetResult('ads');db.adsStamp=Date.now();db.adsPartial=fresh.partial}
+  if(commit('ozonPromotion',next))return true
+  db.adsStamp=before;db.adsPartial=wasPartial
+  return false
+}
+function commit(key,value,checked){
+  const old=db[key]
+  db[key]=value
+  if(save(checked))return true
+  db[key]=old
+  return false
+}
+function costList(text,apply=false){
+  if(text==null)return [db.unitCosts?.items?.length??0,db.unitCosts?.stamp??0]
+  let next
+  try{next=readCosts(text)}catch{return [0,0]}
+  if(apply&&!commit('unitCosts',next))return [-1,0]
+  return [next.items.length,next.stamp]
+}
+// Extend only the sales request, leaving order dates and notification filters alone.
+let salesFrom=''
+window.financeSalesFilter=filter=>salesFrom && filter.dateFrom>salesFrom?
+  {...filter,dateFrom:salesFrom}:filter
+window.recordSales=(sales,filter)=>{
+  // Hold the same Moscow date across requests that cross midnight.
+  const day=salesFrom.slice(0,10)||financeDay()
+  if(filter.dateFrom>day+'T00:00:00.000')return
+  const report=wbBuyouts(sales,day,day,db.wbBuyouts)
+  if(!report){widgetResult('wb-buyouts',Error('empty'));return}
+  widgetResult('wb-buyouts')
+  if(!commit('wbBuyouts',report))widgetResult('wb-buyouts',Error('storage'))
+}
+window.hydrate=root=>{
+  for(const node of root.querySelectorAll('[data-product-image],[data-stored-photo-product],[data-stored-photo-sku]')){
+    const item=db.products.find(p=>p.id===(node.dataset.productImage||node.dataset.storedPhotoProduct)||p.sku===node.dataset.storedPhotoSku)
+    const src=item?.imageUrl||node.dataset.marketplacePhotoUrl
+    if(!src||!src.startsWith('https://'))continue
+    const img=node.tagName==='IMG'?node:document.createElement('img')
+    if(node!==img){img.className='table-product-photo';node.replaceChildren(img)}
+    img.loading='lazy';img.src=src;img.hidden=false;img.onerror=()=>{img.hidden=true}
+  }
+}
+installSkuCopy(document,{writeClipboard:sku=>{
+  if(!Android.copySku(sku))throw Error('Не удалось скопировать артикул')
+}})
+const common={database:db,getCredentials:()=>keys,getProducts:()=>db.products,getSelectedProductId:()=>'',
+  hydrateProductImages:window.hydrate,onOpenApi:()=>Android.settings(),save}
+const state={promotion:{tab:'daily'}}
+let disposeAnalytics,loadingCatalogue,syncing
+const commitDay=(clientId,day)=>{
+        if(day.date===financeDay())widgetResult('ozon-money')
+        const accounts=db.ozonAnalytics?.accounts??[]
+        const previous=accounts.find(a=>a.clientId===clientId)?.days??[]
+        return commit('ozonAnalytics',{accounts:[...accounts.filter(a=>a.clientId!==clientId),
+          {clientId,days:[...previous.filter(d=>d.date!==day.date),day]}]})
+      }
+const commitWbDays=(seller,dates,loaded)=>{
+        const received=new Set(loaded.map(d=>d.date))
+        if(received.has(financeDay()))widgetResult('wb-money')
+        const accounts=db.wbAnalytics?.accounts??{}
+        return commit('wbAnalytics',{accounts:{...accounts,[seller]:[...(accounts[seller]??[]).filter(d=>!received.has(d.date)),...loaded]}})
+}
+function show(tab,report,openDaily=false,month=0){
+  document.querySelector('dialog.product-sheet[open]')?.close()
+  const reports=tab===1
+  todayOnly=!reports&&report==='today'
+  weekOnly=!reports&&report==='week'
+  showWeek(weekOnly?snapshot(db,keys).combined:null)
+  const detail=report?.startsWith('order:')||['today','orders','inbox','week'].includes(report)
+  const page=reports?'analytics':detail?report:'sales'
+  // Background notices remain accessible below sales, without displacing the chart.
+  const job=document.querySelector('.history-job')
+  if(page==='sales')sales.querySelector('.orders-analytics').after(notice,job)
+  else if(page==='inbox'||page.startsWith('order:'))document.querySelector('.order-pages').after(notice,job)
+  else document.body.prepend(notice,job)
+  showCreated(todayOnly)
+  sales.hidden=reports||todayOnly||weekOnly||page==='inbox'||page.startsWith('order:')
+  const finance=reports&&report==='finance'
+  const daily=reports&&report==='profit'
+  profit.page.hidden=!daily
+  analytics.hidden=!reports||finance||daily
+  finances.page.hidden=!finance
+  if(orderScreens.show(page)||todayOnly||weekOnly)return
+  if(daily){profit.draw();window.scrollTo(0,0);return}
+  if(finance){finances.draw(snapshot(db,keys));window.scrollTo(0,0);return}
+  if(!reports){sales.mobileDraw?.();return}
+  if(!disposeAnalytics){
+    state.report=report
+    disposeAnalytics=mountAnalyticsWorkspace({...common,root:analytics,state,
+      saveOrders:save,savePrices:save,getState:()=>db.ozonAnalytics,getWbState:()=>db.wbAnalytics,
+      getPromotion:()=>db.ozonPromotion,savePromotion:commitAds,
+      commitDay,commitWbDays})
+    // Android owns selection in the Compose header. Keep the module's internal
+    // buttons for switching panels without remounting or losing filters.
+    analytics.querySelector('.analytics-report-picker')?.remove()
+  }else if(report!==state.report)analytics.querySelector('[data-analytics-report="'+CSS.escape(report)+'"]')?.click()
+  if(openDaily && report==='accruals'){
+    const form=analytics.querySelector('.ozon-analytics form')
+    const today=dayKey(new Date())
+    const range=month?monthRange(today,month===2):null
+    form.elements.from.max=form.elements.to.max=today
+    form.elements.from.value=range?.from??financeDay(today)
+    form.elements.to.value=range?.dates.length?range.to:form.elements.from.value
+    analytics.querySelector('[data-analytics-market="all"]')?.click()
+    analytics.querySelector('[data-analytics-mode="days"]')?.click()
+    form.elements.from.onchange()
+    window.scrollTo(0,0)
+  }
+  if(openDaily && report==='promotion' && state.promotion.tab!=='daily')analytics.querySelector('[data-promotion-tab="daily"]')?.click()
+}
+function catalogue(){
+  if(loadingCatalogue)return loadingCatalogue
+  message('Обновляем каталог…',true)
+  const call=market=>(method,body)=>marketRequest(market,method,keys,body)
+  const entries=new Map(db.products.map(p=>[p.sku,p]))
+  function add(sku,name,photo,ids=[],market,alternatives=[]){
+    sku=sku?.trim()
+    if(!sku)return
+    const old=entries.get(sku)
+    const photos={...old?.photos}
+    if(market){
+      const urls=[...new Set(alternatives.flat().map(mainPhoto).filter(Boolean))]
+      if(urls.length)photos[market]=urls
+    }
+    entries.set(sku,{photos,id:'article:'+sku,sku,name:name||old?.name||sku,imageUrl:photo||old?.imageUrl,
+      skus:ids.length?ids:old?.skus??[]})
+  }
+  for(const s of db.orderSnapshots)for(const r of s.rows)if(!entries.has(r.sku))add(r.sku,r.name,r.imageUrl)
+  async function wb(){
+    if(!keys.wbToken)return
+    for(const c of await readAllWBCards(call('wb'))){
+      const image=c.photos?.[0]
+      add(c.vendorCode,c.title,mainPhoto(image),[],'wb',[image?.c516x688,image?.c246x328,mainPhoto(image)])
+    }
+  }
+  async function ozon(){
+    if(!keys.ozonKey)return
+    const request=call('ozon'),seen=new Set()
+    let last_id=''
+    do{
+      const data=(await request('list',{filter:{visibility:'ALL'},limit:1000,last_id})).result
+      if(!Array.isArray(data?.items))throw Error()
+      const offers=data.items.map(x=>x.offer_id).filter(Boolean)
+      for(const sku of offers)add(sku)
+      for(let i=0;i<offers.length;i+=100){
+        const info=await request('info',{offer_id:offers.slice(i,i+100),product_id:[],sku:[]})
+        for(const row of info.items??info.result?.items??[]){
+          const skus=[row.sku,...(row.sources??[]).map(s=>s.sku)].filter(Boolean).map(String)
+          const photo=mainPhoto(row.primary_image)||mainPhoto(row.images)
+          add(row.offer_id,row.name,photo,[...new Set(skus)],'ozon',[photo,mainPhoto(row.images)])
+        }
+      }
+      last_id=data.last_id
+      if(!offers.length||!last_id)break
+      if(seen.has(last_id))throw Error()
+      seen.add(last_id)
+    }while(last_id)
+  }
+  loadingCatalogue=Promise.allSettled([wb(),ozon()]).then(result=>{
+    const incomplete=result.some(r=>r.status==='rejected')
+    db.products=[...entries.values()]
+    if(!incomplete)db.catalogueStamp=Date.now()
+    if(!save())return
+    message(incomplete?'Каталог загружен не полностью. Повторите в настройках.':'')
+    sales.mobileDraw?.()
+    function reload(){
+      if(!disposeAnalytics)return
+      if(document.querySelector('dialog[open]') || analytics.contains(document.activeElement) &&
+        document.activeElement.matches('textarea,input') || analytics.querySelector('[aria-busy="true"],[data-analytics-stop]:not([hidden]),[data-price-report-stop]:not([hidden]),[data-clusters-stop]:not([hidden]),[data-funnel-stop]:not([hidden]),[data-load-performance]:disabled')){
+        setTimeout(reload,1000);return
+      }
+      disposeAnalytics();disposeAnalytics=null
+      if(!analytics.hidden)show(1,state.report)
+    }
+    reload()
+  }).finally(()=>{loadingCatalogue=null})
+  return loadingCatalogue
+}
+
+const run=historyLoader({db,keys,commit,commitAds,commitDay,commitWbDays,sales})
+const historyQueue=mountHistory({db,keys,run,save,notice:message,busy:kind=>
+  kind==='sales'?syncing||byId('orders-refresh')?.disabled:kind==='ads'?syncing||analytics.querySelector('[data-load-performance]:disabled'):
+    syncing||(kind==='finance'&&byId('orders-refresh')?.disabled)||analytics.querySelector('#analytics-refresh:disabled')})
+window.showRunningHistory=historyQueue.revealIfRunning
+window.historyQueued=kind=>db.history?.kind===kind&&db.history.parts.length
+async function adsToday(){
+  if(!keys.adsId)return
+  if(historyQueue.running('ads')||analytics.querySelector('[data-load-performance]:disabled'))throw Error('busy')
+  const today=dayKey(new Date())
+  await run('ads',{from:today,to:today},AbortSignal.timeout(120000),()=>{})
+}
+// Today is already fetched by adsToday(). Fill missing older dates once,
+// using the live API for yesterday and grouped exports for older days.
+async function campaignWeek(week,live){
+  let issue
+  try{await live}catch(error){
+    if(error.message!=='partial'||error.status===429)throw error
+    issue=error
+  }
+  if(historyQueue.running('ads')||analytics.querySelector('[data-load-performance]:disabled'))throw Error('busy')
+  const today=week[6],dayBefore=week[5]
+  const state=db.cartArchive?.day===today?db.cartArchive:{day:today}
+  const checkpoint=()=>{if(!commit('cartArchive',state))throw Error('storage')}
+  const signal=AbortSignal.timeout(115000)
+  // A cached row from 23:40 is not a final daily total.
+  if(!state.yesterday){
+    const part=state.previous??={from:dayBefore,to:dayBefore}
+    try{
+      await run('ads',part,signal,checkpoint)
+      state.yesterday=true
+      delete state.previous
+    }catch(error){
+      if(error.status===429||error.message!=='partial')throw error
+      issue=error
+    }finally{checkpoint()}
+  }
+  const current=campaignCarts(db,week)
+  const older=week.slice(0,5).filter(d=>current[d]==null)
+  // Even a full set of dates can be missing campaigns. Resume their existing export.
+  if(state.part||(!state.archived&&older.length)){
+    if(Date.now()-state.attempt<1800000)throw issue??Error('partial')
+    const part=state.part??={from:older[0],to:older.at(-1)}
+    try{
+      await run('ads',part,signal,checkpoint)
+      delete state.part
+      state.archived=true
+    }catch(error){state.attempt=Date.now();throw error}
+    finally{checkpoint()}
+  }
+  if(issue)throw issue
+}
+// Scheduled checks don't depend on a mounted, idle sales screen. Fetch all
+// connected schemes independently and merge each result into the latest snapshot.
+let salesDirty=false
+function resumeOrders(){
+  if(!salesDirty)return
+  salesDirty=false
+  sales.mobileDraw?.()
+}
+async function backgroundOrders(withFinance,scope,requested){
+  const today=dayKey(new Date()),first=shiftDay(today,-89)
+  const sources=requested??['wb-fbs','wb-fbw','ozon-fbs','ozon-fbo'].filter(id=>id.startsWith('wb')?keys.wbToken:keys.ozonKey)
+  if(!sources.length)return
+  const button=byId('orders-refresh')
+  if(button.disabled){
+    for(const source of sources)widgetResult(source,Error('busy'))
+    if(!scope)Android.orderCheck?.(0,sources.length)
+    return
+  }
+  button.disabled=true
+  let completed=0
+  try{
+    await Promise.all(sources.map(async source=>{
+      const saved=db.orderSnapshots.find(s=>s.source===source)
+      let last=scope==='today'?today:saved?.resumeFrom||saved?.to||shiftDay(today,scope==='combined'?-6:-29)
+      if(scope==='combined'){
+        const week=shiftDay(today,-6)
+        if(last<week||!saved||saved.from>week)last=week
+      }
+      // Include yesterday in the shared WB feed to avoid a second rate-limited sales call.
+      if(withFinance && source==='wb-fbw' && last>=today)last=financeDay(today)
+      const pending=new Set(db.orderOutbox.filter(o=>o.source===source).map(o=>o.id))
+      if(!scope&&pending.size)for(const r of saved?.rows??[]){
+        if(!pending.has(r.orderId)||!r.orderedAt)continue
+        const date=r.orderedAt.slice(0,10)
+        if(date<last)last=date
+      }
+      const from=last<first?first:last>today?today:last
+      try{
+        await run('sales',{source,from,to:today,background:true,ordersOnly:!!scope,narrow:scope==='today'||scope==='combined'},AbortSignal.timeout(105000))
+        salesDirty=true
+        widgetResult(source)
+        completed++
+      }catch(error){widgetResult(source,error)}
+    }))
+  }finally{
+    button.disabled=false
+    if(!scope)Android.orderCheck?.(completed,sources.length)
+    if(!Android.inBackground?.())resumeOrders()
+  }
+}
+async function pollOrders(){
+  if(!keys.ozonKey&&!keys.wbToken)return
+  // Do not race a historical merge or lose a check because a chunk is in flight.
+  const button=byId('orders-refresh')
+  const until=Date.now()+220000
+  while(historyQueue.running('sales')||button.disabled){
+    if(Date.now()>until)throw Error('Загрузка ещё не завершена')
+    await new Promise(resolve=>setTimeout(resolve,300))
+  }
+  return button.onclick(true)
+}
+// Monthly history is filled only by the explicit finance queue. All widgets
+// share a single yesterday refresh regardless of which months are on screen.
+async function syncFinance(orders,started,yesterday,needed){
+  // Let the current history step finish first. The queue checks syncing
+  // before beginning the next step, so the widget cannot be starved.
+  while(historyQueue.running('money')||historyQueue.running('finance')||byId('analytics-refresh')?.disabled){
+    if(Date.now()-started>150000){
+      if(keys.wbToken)widgetResult('wb-money',Error('busy'))
+      if(keys.ozonKey)widgetResult('ozon-money',Error('busy'))
+      return
+    }
+    await new Promise(resolve=>setTimeout(resolve,300))
+  }
+  const sources=[keys.wbToken&&'wb',keys.ozonKey&&'ozon'].filter(Boolean)
+  const loads=sources.filter(source=>needed(source+'-money')).map(async source=>{
+    const id=source+'-money'
+    try{
+      await run('money',{source,from:yesterday,to:yesterday},AbortSignal.timeout(155000))
+      widgetResult(id)
+    }catch(error){widgetResult(id,error)}
+  })
+  if(keys.wbToken)loads.push(orders.catch(()=>{}).then(async()=>{
+    const recent=db.wbBuyouts?.days?.find(d=>d.day===yesterday)
+    if(Date.parse(recent?.updatedAt)>started-61000 && recent.items?.every(i=>Number.isSafeInteger(i.paid))){
+      widgetResult('wb-buyouts')
+      return
+    }
+    try{
+      const filter={dateFrom:yesterday+'T00:00:00.000',flag:0}
+      const rows=await orderRequest('wbReportSales',keys,filter)
+      if(!Array.isArray(rows)||rows.length>=80000)throw Error('empty')
+      window.recordSales(rows,filter)
+    }catch(error){widgetResult('wb-buyouts',error)}
+  }))
+  await Promise.all(loads)
+}
+// A manual request is scoped even when the app is visible. Never click the
+// general sales form for a single widget. The scheduler retains its own cycle.
+function sync(worker=false,diagnostic=false,scope=''){
+  if(scope===true)scope='finance'
+  if(!scope)scope=''
+  if(syncing)return syncing
+  const started=Date.now(),today=dayKey(new Date(started))
+  const background=worker&&(diagnostic||Android.inBackground?.())
+  const onlyOrders=!scope&&background&&Android.ordersOnly?.()
+  const yesterday=financeDay(today)
+  const wantsFinance=!scope||scope==='finance'||(scope==='previous'&&today.endsWith('-01'))||
+    (scope==='current'&&!today.endsWith('-01'))
+  const moneyIds=[...(keys.wbToken?['wb-money','wb-buyouts']:[]),...(keys.ozonKey?['ozon-money']:[])]
+  const withFinance=wantsFinance&&!onlyOrders&&Android.financeWidgets?.()&&
+    (!scope||!moneyIds.every(id=>recentWidgetSource(id,started)))
+  const wantsOrders=!scope||['sales','wb','ozon','today','combined'].includes(scope)
+  const wantsCart=!onlyOrders&&(!scope||scope==='cart'||scope==='combined')
+  const wantsAds=!onlyOrders&&(!scope||scope==='ads')
+  const orderIds=['wb-fbs','wb-fbw','ozon-fbs','ozon-fbo'].filter(id=>
+    id.startsWith('wb')?scope!=='ozon'&&keys.wbToken:scope!=='wb'&&keys.ozonKey)
+  const needed=id=>!scope||!recentWidgetSource(id,started)
+  const relevant=[...(wantsOrders?orderIds:[]),...(wantsCart?['wb-cart','ozon-cart']:[]),
+    ...(wantsAds?['ads']:[]),...(withFinance?moneyIds:[])]
+  salesFrom=withFinance?yesterday+'T00:00:00.000':''
+  const needsOrders=id=>{
+    if(needed(id)||scope==='today')return needed(id)
+    const saved=db.orderSnapshots.find(s=>s.source===id)
+    return !!saved?.resumeFrom&&(scope!=='combined'||saved.from>shiftDay(today,-6))
+  }
+  const orders=!wantsOrders?Promise.resolve():scope||background?
+    backgroundOrders(withFinance,scope,orderIds.filter(needsOrders)):pollOrders()
+  // The cart only needs Performance when the seller API cannot provide carts.
+  let live
+  const ads=()=>live??=(needed('ads')?adsToday():Promise.resolve())
+  const advertising=wantsAds?ads():null
+  const cart=wantsCart?syncCart(db,keys,commit,widgetResult,week=>campaignWeek(week,ads()),
+    ['wb','ozon'].filter(m=>needed(m+'-cart'))):null
+  const money=withFinance?syncFinance(orders,started,yesterday,needed):null
+  syncing=Promise.allSettled([orders,advertising,cart,money]).then(results=>{
+    if(results[0].status==='rejected')for(const id of orderIds)widgetResult(id,results[0].reason)
+    if(results[1].status==='rejected'&&results[1].reason.message!=='partial')widgetResult('ads',results[1].reason)
+    refresh()
+    if(wantsOrders)return alerts.drain()
+  }).finally(()=>{
+    salesFrom='';syncing=null
+    Android.finished(started,widgetRetrySeconds(relevant),scope)
+  })
+  return syncing
+}
+mountMarketplaceOrders({...common,root:sales})
+// Keep the chart and its period controls together above the sales summaries.
+sales.querySelector('.orders-chart-grid').after(byId('orders-statistics'))
+sales.querySelector('.table-browser').prepend(sales.querySelector('.orders-analytics'))
+const rail=sales.querySelector('.table-filter-rail')
+const options=document.createElement('details')
+options.className='order-options'
+options.innerHTML='<summary>Поиск и фильтры</summary>'
+options.append(rail)
+const reloadOrders=rail.querySelector('#orders-refresh')
+reloadOrders.textContent='Обновить заказы'
+const toolbar=document.createElement('div')
+toolbar.className='mobile-toolbar'
+toolbar.append(reloadOrders,options)
+byId('orders-attention').before(toolbar,byId('orders-progress'))
+byId('orders-from').closest('label').firstChild.textContent='Загрузить с даты'
+options.querySelector('#orders-from').closest('label').parentElement.after(Object.assign(document.createElement('div'),{innerHTML:
+  '<button class="queue-button" type="button" data-queue-history="sales">Догрузить заказы в фоне</button>'}))
+const orderScreens=orderPages(db,sales)
+function testNotice(){
+  const item=db.products.find(p=>p.imageUrl)
+  Android.testNotice(JSON.stringify({sku:item?.sku||'Пример',name:item?.name||'Проверка уведомлений',
+    imageUrl:item?.imageUrl,photos:[item?.photos?.wb,item?.photos?.ozon].flat().filter(Boolean),quantity:1}))
+}
+window.mobile={costList,show,catalogue,sync,testNotice,resumeOrders,delivered:(id,ok)=>{alerts.delivered(id,ok);if(ok)orderScreens.update()},...historyQueue}
+if(!Android.scopedRefresh?.()&&(!db.catalogueStamp||Date.now()-db.catalogueStamp>86400000))catalogue()
+if(!Android.scopedRefresh?.()&&!Android.inBackground?.()&&(!db.history?.parts.length||db.history.paused)&&(!db.orderSnapshots.length||db.orderSnapshots.some(s=>Date.now()-Date.parse(s.updatedAt)>900000)))sync()
+else refresh()

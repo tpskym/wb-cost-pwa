@@ -1,0 +1,102 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <application android:name=".Workshop" android:label="Мастерская" android:theme="@style/Workshop"
+        android:icon="@drawable/workshop" android:allowBackup="false" android:usesCleartextTraffic="false"
+        android:dataExtractionRules="@xml/no_backup" android:fullBackupContent="false">
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <intent-filter android:label="Себестоимость · Мастерская">
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/json"/>
+                <data android:mimeType="application/octet-stream"/>
+                <data android:mimeType="text/json"/>
+                <data android:mimeType="text/plain"/>
+            </intent-filter>
+        </activity>
+        <receiver android:name=".OrderWake" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+            </intent-filter>
+        </receiver>
+        <receiver android:name=".StopHistory" android:exported="false"/>
+        <receiver android:name=".InstallResult" android:exported="false"/>
+    <receiver android:name=".Advertising" android:exported="false" android:label="Реклама Ozon">
+        <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+        <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_ads"/>
+        </receiver>
+    <receiver android:name=".Sales" android:exported="false" android:label="Заказы · WB + Ozon">
+        <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+        <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_sales"/>
+        </receiver>
+    <receiver android:name=".Wildberries" android:exported="false" android:label="Заказы · WB">
+        <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+        <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_wb"/>
+        </receiver>
+    <receiver android:name=".Ozon" android:exported="false" android:label="Заказы · Ozon">
+        <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+        <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_ozon"/>
+        </receiver>
+    <receiver android:name=".Trend" android:exported="false" android:label="Заказы по дням · WB + Ozon">
+        <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+        <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_trend"/>
+        </receiver>
+    <receiver android:name=".WbTrend" android:exported="false" android:label="Динамика · WB">
+        <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+        <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_wb_trend"/>
+        </receiver>
+    <receiver android:name=".OzonTrend" android:exported="false" android:label="Динамика · Ozon">
+        <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+        <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_ozon_trend"/>
+        </receiver>
+    <receiver android:name=".Rolling" android:exported="false" android:label="Среднее за 5 дней · WB + Ozon">
+        <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+        <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_rolling"/>
+        </receiver>
+    <receiver android:name=".WbRolling" android:exported="false" android:label="Среднее за 5 дней · WB">
+        <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+        <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_wb_rolling"/>
+        </receiver>
+    <receiver android:name=".OzonRolling" android:exported="false" android:label="Среднее за 5 дней · Ozon">
+        <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+        <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_ozon_rolling"/>
+        </receiver>
+    <receiver android:name=".TodayOrders" android:exported="false" android:label="Заказы сегодня">
+        <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+        <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_today"/>
+    </receiver>
+    <receiver android:name=".CartTrend" android:exported="false" android:label="В корзину по дням · WB + Ozon">
+        <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+        <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_cart"/>
+    </receiver>
+    <receiver android:name=".CombinedTrend" android:exported="false" android:label="Заказы и корзина · WB + Ozon">
+        <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+        <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_combined"/>
+    </receiver>
+    <receiver android:name=".OzonPromotion" android:exported="false" android:label="Продвижение Ozon · сегодня">
+        <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+        <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_promotion"/>
+    </receiver>
+    <receiver android:name=".TodayFinance" android:exported="false" android:label="Финансы за вчера · WB и Ozon">
+        <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+        <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_finance"/>
+    </receiver>
+    <receiver android:name=".CurrentFinance" android:exported="false" android:label="Финансы · текущий месяц">
+        <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+        <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_finance_current"/>
+    </receiver>
+    <receiver android:name=".PreviousFinance" android:exported="false" android:label="Финансы · прошлый месяц">
+        <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+        <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_finance_previous"/>
+    </receiver>
+    </application>
+</manifest>

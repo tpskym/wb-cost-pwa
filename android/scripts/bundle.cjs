@@ -1,0 +1,211 @@
+// Bundle the audited web reporting modules locally. No remote scripts or PWA data.
+const fs=require('node:fs'),path=require('node:path')
+const root=path.resolve(__dirname,'..')
+const pwa=fs.existsSync(path.resolve(root,'../daily-finance.js'))?path.dirname(root):path.resolve(root,'../wb-cost-pwa')
+const esbuild=require(path.join(pwa,'node_modules/esbuild'))
+const out=path.join(root,'app/src/main/assets')
+function change(input,match,value) {
+  const result=input.replace(match,value)
+  if(result===input)throw Error('Проверьте новую версию модуля: '+match)
+  return result
+}
+// On mobile the operation block only survives completion when a request failed.
+// Preserve diagnostics per source, including failures within a successful order import.
+function compactStatus(name,s){
+  if(name==='marketplace-orders.js'){
+    // The Android transport shares one deadline for local and server rate limits.
+    s=change(s,"const lastRequest=new Map();","")
+    s=change(s,/ if\(operation.startsWith\('wbReport'\)\)\{const stamp=lastRequest.*?\n/,"")
+    s=change(s,"if(!response.ok)throw Error('API '+marketplace+", "if(!response.ok)throw Object.assign(Error('API '+marketplace+")
+    s=change(s,"+raw.slice(0,2000));","+raw.slice(0,2000)),{status:response.status,retryAfter:response.headers.get('Retry-After')});")
+    s=change(s,"if(await save()===false)throw Error('Не удалось сохранить заказы')",
+      "if(await save({source:id,rows})===false)throw Error('Не удалось сохранить заказы')")
+    s=change(s,'loaded.push({snapshot,refreshed});','window.widgetResult(id);$&')
+    s=change(s,'const saved=database.orderSnapshots.some(old=>old.source===id);','window.widgetResult(id,error);$&')
+    s=change(s,'refreshButton.disabled=false;', '$& window.widgetSettled();')
+    s=change(s,/  const progress=\(id,message\)=>\{[\s\S]*?\n  \};/,
+      "  const progress=(id,message)=>{if(!signal.aborted&&root.isConnected)status.textContent=message};")
+    s=change(s,/      const dates=chartDate\(from\)[\s\S]*?      const reviewNote=/,'      const reviewNote=')
+    s=change(s,/      progress\(id,orderSources\[id\]\+' · загружено '.*?;/,
+      '      if(reviewNote||priceNote)messages.set(id,orderSources[id]+reviewNote+priceNote);')
+    s=change(s,"progress(id,orderSources[id]+' · '+redact","messages.set(id,orderSources[id]+' · '+redact")
+    s=change(s,'refreshButton.disabled=false;',String.raw`$&
+   status.textContent=sources.map(id=>messages.get(id)).filter(Boolean).join('\n');`)
+    s=change(s,"progress([coverage,...errors].join(' · '));","progress(errors.join(' · '));")
+    s=change(s,"refresh.disabled=true;\n  progress(", "refresh.disabled=true;refreshStatus.dataset.state='loading';\n  progress(")
+    s=change(s,'refreshController=undefined;', '$& delete refreshStatus.dataset.state;')
+  }
+  if(name==='ozon-analytics-ui.js'){
+    s=change(s,'messages.push(await load(dates,credentials,signal,progress));','await load(dates,credentials,signal,progress);')
+    s=change(s,/messages\.push\(signal.aborted\?.*?:platforms\[target\]/,'if(!signal.aborted)messages.push(platforms[target]')
+    s=change(s,"[...messages,message].join(' ')","[...messages,message].filter(Boolean).join(' ')")
+  }
+  if(name==='price-profit-report.js'){
+    s=change(s,/messages\.push\(.*?обновлено цен:.*?\);/,'')
+    s=change(s,/if\(signal.aborted\)messages.push\('Загрузка остановлена.'\);\s*else messages.push/,'if(!signal.aborted)messages.push')
+  }
+  if(name==='ozon-cluster-orders.js')s=change(s,'target.textContent=`Загружены ${label}.`;',"target.textContent='';")
+  if(name==='ozon-cluster-orders.js'||name==='sales-funnel.js')
+    s=change(s,"signal.aborted?'Загрузка остановлена.':redact","signal.aborted?'':redact")
+  if(name==='ozon-promotion-ui.js'){
+    s=change(s,"message('Список запросов сохранён.');","message('');")
+    s=change(s,"message('Доступ к Performance API удалён с устройства.');","message('');")
+  }
+  return s
+}
+function adapt(name,s){
+  if(name==='marketplace-orders.js'){
+    s=change(s,"const sales=checkedWBReport(await request('wbReportSales',filter));", "const salesFilter=window.financeSalesFilter(filter); const sales=period.ordersOnly?[]:checkedWBReport(await request('wbReportSales',salesFilter)); if(!period.ordersOnly)window.recordSales(sales,salesFilter);")
+  }
+  if(name==='sales-funnel.js'){
+    s=change(s,/export function openFunnelProductPicker[\s\S]*?(?=export function mountSalesFunnel)/,
+      "import {openFunnelProductPicker} from 'mobile-picker'; export {openFunnelProductPicker};\n")
+  }
+  if(name==='ozon-cluster-orders.js'){
+    s=change(s,/<label for="ozon-cluster-sku">[\s\S]*?<\/button><\/div>/,
+      `<span>Товар</span><input type="hidden" name="sku" value="\${escape(filters.sku)}">
+       <button type="button" class="ui-select" data-clusters-pick-sku aria-haspopup="dialog">Все товары</button>`)
+    s=change(s,'function draw(){',`function draw(){
+  pickSku.textContent=filters.sku||'Все товары';`)
+    s=change(s,'button:pickSku,products:articleChoices','button:pickSku,allLabel:"Все товары",products:articleChoices')
+  }
+  if(name==='wb-analytics.js'){
+    s=change(s,"throw Error('Не удалось загрузить финансовые отчёты WB.", "if(error.name==='TimeoutError')throw error;throw Error('Не удалось загрузить финансовые отчёты WB.")
+  }
+  if(name==='ozon-analytics-ui.js'){
+    s=change(s,'Таблица начислений','Начисления по периодам')
+    s=change(s,'${accrualChart(periods,market,mode)}','')
+    s=change(s,'table.innerHTML=analyticsTable(periods,sum,mode,collapsed,market);','$& window.accrualCards(table,periods);')
+
+    s=change(s,' selectMarket(market);',' root.mobileDraw=draw; selectMarket(market);')
+    s=change(s,'<button type="button" data-analytics-stop','<button class="queue-button" type="button" data-queue-history="money">Догрузить в фоне</button><button type="button" data-analytics-stop')
+    s=change(s,'if(controller)return;',`if(controller)return;if(window.showRunningHistory('money'))return;`)
+  }
+  if(name==='marketplace-orders.js'){
+    s=change(s,'возвраты: −${stat.returns}', 'возвраты: ${stat.returns?"−"+stat.returns:"0"}')
+    // Place the averages first in every render, including refreshes and scheme changes.
+    s=change(s,'</p>${renderOrderAverage(rows,period)}','</p>')
+    s=change(s,'<div class="orders-period-stats">','${renderOrderAverage(rows,period)}$&')
+    s=change(s,/ function syncChartWindow\(\)\{[\s\S]*? function updateChartPeriods\(\)\{/, `
+ function drawCharts(){
+  const index=Math.round(activeStart()),max=lastStart(),visible=chartVisiblePeriods(dailyPeriods,index);
+  moving.hidden=true;
+  window.horizontalOrders(chart,visible,chartVisiblePeriods(movingPeriods,index),chartPeriod);
+  range.hidden=!visible.length;
+  range.textContent=visible.length?dailyChartHeading(visible,chartPeriod):'';
+  position.max=max;position.step=1;position.value=index;
+  position.parentElement.hidden=!max;
+  earlier.disabled=!index;later.disabled=index===max;
+ }
+ function syncChartWindow(){drawCharts()}
+ function updateChartPeriods(){`)
+    s=change(s,/ function moveChartBy\(delta\)\{[\s\S]*? earlier\.onclick=/,' function moveChartBy(delta){setChartStart(Math.round(activeStart())+delta)}\n earlier.onclick=')
+    s=change(s,/ chart\.onclick=event=>\{[\s\S]*? let chartResize;/,' let chartResize;')
+
+    s=change(s,'function mergeOrderRows(', 'export function mergeOrderRows(')
+    s=change(s,"const clickedAt=now(),to=dayKey(clickedAt)", "if(window.showRunningHistory('sales'))return;const clickedAt=now(),to=dayKey(clickedAt)")
+    s=change(s,"Object.entries(orderSources).filter(([id])=>selected==='all'||selected===id)",
+      "Object.entries(orderSources).filter(([id])=>(selected==='all'||selected===id)&&(id.startsWith('wb')?getCredentials().wbToken:getCredentials().ozonKey))")
+    s=change(s,'const first=keys[0]??coverage?.from;', 'const first=[keys[0],coverage?.from].filter(Boolean).sort()[0];')
+    s=change(s,'orderRefreshRange(saved,id,firstFrom,to,earliest){','orderRefreshRange(saved,id,firstFrom,to,earliest,manual){')
+    s=change(s,"if(resume&&id==='wb-fbw'", "if(manual && validDay(firstFrom) && firstFrom>=earliest && firstFrom<saved?.from)from=firstFrom; if(resume&&id==='wb-fbw'")
+    s=change(s,'...orderRefreshRange(saved,id,firstFrom,to,earliest)', '...orderRefreshRange(saved,id,firstFrom,to,earliest,background!==true)')
+    s=change(s,'loadOrderSource(id,period,requestOrderSource', "loadOrderSource(id,{...period,known:id==='wb-fbw'?new Set(saved?.rows.map(r=>r.id)):null},requestOrderSource")
+    s=change(s,"rows.filter(row=>inPeriod(row.orderedAt||row.eventAt))","rows.filter(row=>inPeriod(row.orderedAt||row.eventAt)||period.known?.has(row.id))")
+    s=change(s,'return ()=>refreshController?.abort();','root.mobileDraw=draw; return ()=>refreshController?.abort();')
+    s=change(s,'${orderPrintActions(row.sku,product)}</span></div>','</span></div><button type="button" class="open-order" data-open-order="${escape(row.source+":"+row.orderId)}">Открыть заказ</button>')
+    s=change(s,/function orderPrintActions[\s\S]*?export function renderOrderTables/,'export function renderOrderTables')
+    s=change(s,/\s*\/\/ Check the local files[\s\S]*?database.orderSnapshots\?\?=/,'\n function bindOrderModels(){}\n database.orderSnapshots??=')
+    s=change(s,/const productOrdersMetrics=\[[\s\S]*?\n\];/,"const productOrdersMetrics=[['revenue','missingRevenue','Сумма заказов']];")
+    s=change(s,/const wbPriceNote=.*?;/,"const wbPriceNote='';")
+    s=s.replace('total.missingRevenue||total.missingCost||total.missingProfit','total.missingRevenue')
+      .replace(' Прибыль рассчитана при условии выкупа по параметрам карточки.','')
+      .replace(' В прибыли возвраты и отмены учитываются как две доставки.','')
+    s=change(s,/function renderOrderMoney[\s\S]*?function sharedOrderPeriod/, `function renderOrderMoney(m){
+      if(!m)return ''
+      const value=m.missingRevenue&&m.missingRevenue===m.saleLines?'Нет данных':productOrdersRubles.format(m.revenue)
+      return '<dl class="orders-period-money"><div><dt>Сумма заказов</dt><dd>'+value+'</dd><small>'+(m.missingRevenue?'Без цены · '+m.missingRevenue:'')+'</small></div></dl>'
+    }
+    function sharedOrderPeriod`)
+    s=change(s,"refreshButton.onclick=async()=>{","refreshButton.onclick=async(background=false)=>{")
+    s=change(s,"const selection=$('#orders-source').value;","const selection=background===true?'all':$('#orders-source').value;")
+    s=change(s,"const sources=selection==='all'?Object.keys(orderSources):[selection];",
+      "const sources=(selection==='all'?Object.keys(orderSources):[selection]).filter(s=>s.startsWith('wb')?getCredentials().wbToken:getCredentials().ozonKey); if(!sources.length){status.textContent='Подключите площадку в настройках';return}")
+    s=s.replace('if(!requester&&!signal.aborted','if(background!==true&&!requester&&!signal.aborted')
+    s=change(s,'const refreshButton=',"root.mobileDraw=draw; const refreshButton=")
+  }
+  if(name==='price-profit-report.js'){
+    s=change(s,/function marketCell[\s\S]*?export function mountPriceProfitReport/, `function marketCell(market,scheme,{price,note}){
+      return '<td class="price-profit-market" data-label="'+market.name+' · '+scheme+'"><small>'+market.priceLabel+'</small><strong>'+shown(price,money)+'</strong><small>'+escape(note)+'</small></td>'
+    }
+    export function mountPriceProfitReport`)
+    s=s.replace(/<p class="analytics-coverage">Прибыль.*?<\/p>/,'').replace('Добавьте товары с артикулами в «Себестоимость».','Обновите список товаров в настройках.')
+      .replace('const figures=unique?calculateProfit(product,inputs):[{},{}];','const figures=[{},{}];')
+  }
+  if(name==='ozon-performance.js'){
+    s=change(s,'allowArchiveFallback=true','onlyCampaigns,allowArchiveFallback=true')
+    s=change(s,'const candidates=clickCampaigns.filter(c=>{','const candidates=clickCampaigns.filter(c=>{if(onlyCampaigns&&!onlyCampaigns.includes(String(c.id)))return false;')
+
+    s=change(s,/async function checkPerformanceConnection[\s\S]*?function transientFailure/, "async function checkPerformanceConnection(){return null}\nfunction transientFailure")
+    s=change(s,/export function performanceCredentials[\s\S]*?const performanceStages=/,`export function performanceCredentials(){return window.mobileAds}
+    export function savePerformanceCredentials(){throw Error("Используйте настройки Android")}
+    const performanceStages=`)
+    s=change(s,/function sendPerformanceRequest[\s\S]*?async function checkPerformanceConnection/,`function sendPerformanceRequest(win,op,body,token,signal){return window.adsRequest(op,body,signal)}
+    async function checkPerformanceConnection`)
+    s=change(s,'Расширение не получило ответ Ozon. Проверьте подключение и доступ расширения к api-performance.ozon.ru.','Ozon Performance не ответил. Проверьте подключение к сети.')
+  }
+  if(name==='ozon-promotion-ui.js'){
+    s=change(s,/<svg aria-hidden="true" viewBox="0 0 \$\{days\.length\} 100"[\s\S]*?<\/svg>/,'')
+    s=change(s,'class="promotion-cart-point"','class="cart-column"')
+    s=change(s,/dailyResults\.innerHTML=(dailyMarkup\(productGroups,.*?\));/,'window.promotionCards(dailyResults,$1);')
+    s=change(s,'function message(text){status.textContent=text;', 'function message(text){delete status.dataset.state;status.textContent=text;')
+    s=change(s,'const run=async(text,task)=>{', "const run=async(text,task,refreshDay=null)=>{")
+    s=change(s,'message(text);draw();',`message(text);
+  window.reportFeedback(dailyResults,status,refreshDay??'', 'loading');
+  draw();`)
+    s=change(s,'catch(error){if(!disposed)message(redact(error.message,credentials));}',`catch(error){if(!disposed){
+      message(redact(error.message,credentials));
+      window.reportFeedback(dailyResults,status,refreshDay??'',signal.aborted&&signal.reason?.name==='AbortError'?'stopped':'error',status.textContent);
+    }}`)
+    s=change(s,"if(data)state.queries={key,data};\n  message('');",`if(data)state.queries={key,data};
+  message(data?'':'Ozon не предоставил данные по запросам.');
+  window.reportFeedback(dailyResults,status,'',data?'success':'empty');`)
+    s=change(s,"  }).finally(()=>{\n   if(incremental&&loadSignal",`   window.reportFeedback(dailyResults,status,day,
+     !reports.size?'empty':problem?'partial':'success',
+     !reports.size?'Ozon не вернул статистику за этот период':problem?'Получены не все кампании':'');
+  },day).finally(()=>{
+   if(incremental&&loadSignal`)
+    s=change(s,'await fetchPerformance({day});','await window.refreshCard(refresh,()=>fetchPerformance({day}));')
+
+    s=change(s,'<button type="button" data-refresh-performance-last','<button type="button" class="queue-button" data-queue-history="ads">Догрузить в фоне</button><button type="button" data-refresh-performance-last')
+    s=change(s,'if(syncDailyToday())draw();',`if(window.showRunningHistory('ads'))return;if(syncDailyToday())draw();`)
+    s=change(s,'return fetchPerformance({incremental:true});',`if(!window.historyQueued?.('ads'))return fetchPerformance({incremental:true,latest:true});`)
+
+    s=change(s,"Укажите артикул хотя бы для одного товара в «Себестоимости».","Обновите каталог товаров в настройках.")
+    s=change(s,"async function saveRecords(updates,history=getPromotion().campaignHistory)", "async function saveRecords(updates,history=getPromotion().campaignHistory,fresh)")
+    s=change(s,"...(history?{campaignHistory:history}:{})})===false","...(history?{campaignHistory:history}:{})},fresh)===false")
+    s=change(s,"await saveRecords(updates,history)", "await saveRecords(updates,history,report.rows.some(r=>r.day===dayKey(now()))?{partial:!!(report.limited||report.lookup.unavailable.length)}:null)")
+    s=change(s,/    <p>Установите <a[\s\S]*?<form data-performance-credentials>/,'    <p>Добавьте ключи в настройках приложения.</p><form data-performance-credentials hidden>')
+    s=change(s,"message('Укажите доступ к Ozon Performance API.');","message('Укажите доступ к Ozon Performance API.');window.reportFeedback(dailyResults,status,day,'error',status.textContent);")
+    s=change(s,'function mergeDailyReport(','export function mergeDailyReport(')
+    s=change(s,'function maybeLoadActive(){','root.mobileDraw=draw; function maybeLoadActive(){')
+  }
+  if(name==='marketplace-metrics.js'){
+    s=change(s,/export function bindTablePhotos[\s\S]*?export async function enrichRowPhotos/,`export function bindTablePhotos(root,database){window.hydrate(root)}
+    export async function enrichRowPhotos`)
+  }
+  return compactStatus(name,s).replaceAll('Цены и прибыль','Цены').replaceAll('из «Себестоимости»','из каталога')
+}
+async function run(){
+ fs.mkdirSync(out,{recursive:true})
+ await esbuild.build({entryPoints:[path.join(root,'web/main.js')],bundle:true,format:'iife',target:'chrome105',charset:'utf8',
+   legalComments:'inline',outfile:path.join(out,'reports.js'),plugins:[{name:'android',setup(build){
+    build.onResolve({filter:/^mobile-picker$/},()=>({path:path.join(root,'web/product-picker.js')}))
+    build.onResolve({filter:/^pwa\//},args=>({path:path.join(pwa,args.path.substring(4))}))
+    build.onResolve({filter:/\.js\?v=/},args=>({path:path.resolve(args.resolveDir,args.path.split('?')[0])}))
+    build.onLoad({filter:/\.js$/},args=>path.dirname(args.path)===pwa?{contents:adapt(path.basename(args.path),fs.readFileSync(args.path,'utf8')),loader:'js'}:undefined)
+   }}]})
+ fs.copyFileSync(path.join(root,'web/index.html'),path.join(out,'index.html'))
+ fs.writeFileSync(path.join(out,'reports.css'),fs.readFileSync(path.join(pwa,'style.css'),'utf8')+'\n'+fs.readFileSync(path.join(root,'web/mobile.css'),'utf8'))
+}
+run().catch(e=>{console.error(e);process.exitCode=1})
