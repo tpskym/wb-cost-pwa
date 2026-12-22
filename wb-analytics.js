@@ -24,6 +24,25 @@ const reportFields=[
 const uuid=/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const endpoint='https://finance-api.wildberries.ru/api/finance/v1/sales-reports/list';
 
+const paymentLabels=new Set(reportFields.filter(([,,field])=>field==='deductionSum'||field==='penaltySum').map(([,label])=>label));
+
+// Keep the official report intact. Older backups only contain net rows per day.
+export function wbEarningsDay(day){
+ let excluded=0;
+ const rows=day.rows?.map(row=>{
+  if(row.group!=='deductions'||!paymentLabels.has(row.label))return row;
+  const payment=day.sellerPayments?.[row.label]??Math.max(0,row.amount);
+  if(!Number.isSafeInteger(payment)||payment<=0)return row;
+  excluded+=payment;
+  return {...row,amount:row.amount-payment};
+ });
+ if(!excluded)return day;
+ const result={...day,total:day.total-excluded,rows};
+ delete result.sellerPayments;
+ if(Number.isSafeInteger(day.credited))result.credited-=excluded;
+ return result;
+}
+
 export function wbSellerId(token){
  if(!token)return '';
  try{
@@ -153,6 +172,11 @@ export async function loadWbAccrualDays(dates,request,{signal,onProgress=()=>{},
   const difference=total-rows.reduce((sum,[,,amount])=>sum+amount,0);
   if(difference)rows.push(['adjustments','Разница до официального итога WB',difference]);
   for(const [group,label,amount] of rows){
+   // Record before daily aggregation so a payment cannot hide a real fine.
+   if(amount>0&&paymentLabels.has(label)){
+    day.sellerPayments??={};
+    day.sellerPayments[label]=(day.sellerPayments[label]??0)+amount;
+   }
    const row=day.rows.get(label)??{group,label,amount:0};
    row.amount+=amount;
    day.rows.set(label,row);

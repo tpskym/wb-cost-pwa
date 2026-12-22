@@ -5,7 +5,7 @@ import {mountOzonClusterOrders} from './ozon-cluster-orders.js?v=0.2.529';
 import {loadWarehouseStocks} from './warehouse-stocks.js?v=0.2.474';
 import {mountSalesFunnel} from './sales-funnel.js?v=0.2.485';
 import {mountOzonPromotion} from './ozon-promotion-ui.js?v=0.2.525';
-import {loadWbAccrualDays,requestWbFinanceReport,wbAccrualDays,wbAnalyticsGroups,wbSellerId} from './wb-analytics.js?v=0.2.397';
+import {loadWbAccrualDays,requestWbFinanceReport,wbAccrualDays,wbEarningsDay,wbAnalyticsGroups,wbSellerId} from './wb-analytics.js?v=0.2.534';
 import {mountProductOrdersReport} from './marketplace-orders.js?v=0.2.502';
 import {mountPriceProfitReport} from './price-profit-report.js?v=0.2.497';
 
@@ -126,7 +126,7 @@ function analyticsSummary({rows,total},hasDays){
 const platforms={ozon:'Ozon',wb:'WB'};
 const platformGroups=Object.entries(platforms);
 const viewGroups={ozon:analyticsGroups,wb:wbAnalyticsGroups,all:platformGroups};
-const payoutLabels={ozon:'К выплате за период',wb:'Итого к оплате WB',all:'Общий итог к выплате'};
+const payoutLabels={ozon:'К выплате за период',wb:'Итого WB без пополнений',all:'Общий итог без пополнений WB'};
 const headings={ozon:'Начисления Ozon',wb:'Начисления WB',all:'Начисления WB и Ozon'};
 
 function combineAccruals(ozon,wb){
@@ -143,7 +143,7 @@ function payoutSummary(sum,market){
  const value=(amount,available)=>available?money(amount):'—';
  const card=(label,amount,available)=>`<section class="analytics-summary-block"><div class="analytics-summary-heading"><h2>${label}</h2><strong>${value(amount,available)}</strong></div></section>`;
  const rows=market==='all'?
-  platformGroups.map(([key,name])=>card(`${name} · к выплате`,sum.markets[key].total,sum.markets[key].loaded)).join(''):
+  platformGroups.map(([key,name])=>card(key==='wb'?'WB · без пополнений':`${name} · к выплате`,sum.markets[key].total,sum.markets[key].loaded)).join(''):
   card('Продажи за вычетом возвратов',sum.rows.find(row=>row.group==='sales')?.amount??0,sum.loaded)+
   card('К перечислению за товар',sum.rows.filter(row=>['sales','settlement'].includes(row.group)).reduce((n,row)=>n+row.amount,0),sum.loaded);
  return `<div class="analytics-summary">${rows}<div class="analytics-net"><h2>${payoutLabels[market]}</h2><strong>${value(sum.total,sum.loaded)}</strong></div></div>`;
@@ -204,7 +204,7 @@ function accrualChart(periods,market,mode){
  const periodName={days:'по дням',weeks:'по неделям',months:'по месяцам'}[mode];
  const width=Math.max(mode==='weeks'?98:78,...values.map(value=>value.text.length*8+8));
  return `<section class="accrual-chart" aria-labelledby="accrual-chart-title">
-  <h2 id="accrual-chart-title">Начисления к выплате ${periodName}</h2>
+  <h2 id="accrual-chart-title">Начисления ${periodName}</h2>
   <div class="accrual-body">
    <div class="accrual-scale" aria-hidden="true"><div>${axis}</div>${legend}</div>
    <div class="accrual-scroll" tabindex="0" role="region" aria-label="График начислений в рублях">
@@ -263,7 +263,7 @@ export function mountAccrualAnalytics({root,getState,commitDay,getWbState=()=>un
   <div class="analytics-table-scroll" role="region" aria-label="Таблица начислений" tabindex="0"><table class="analytics-table"></table></div>
  </div>
  <details class="analytics-help"><summary>Как считаются данные</summary>
- ${commitWbDays?'<p>Общий итог складывается из суммы к выплате Ozon и «Итого к оплате» ежедневных отчётов WB. Если отчёт одной площадки ещё не загружен, итог включает доступные суммы.</p><p>Для загрузки WB нужен персональный или сервисный токен категории «Финансы». В разрезе WB продажи показаны за вычетом возвратов, а строка «К перечислению за товар» в сводке уже учитывает комиссию и платёжные расходы.</p>':''}<p>Продажи и возвраты складываются из выручки по цене покупателя, баллов за скидки и выплат по программам партнёров. Возвраты вычитаются. К этой сумме прибавляются начисления с их знаком: вознаграждение Ozon, услуги, штрафы и другие операции.</p><p>«К выплате за период» показывает итог операций за выбранные дни по данным Seller API. В кабинете Ozon в сумму также может войти задолженность на начало периода.</p><p>Периоды определяются по дате начисления. Недели начинаются в понедельник, месяцы календарные. Итоги включают загруженные дни.</p><p>Названия услуг берутся из справочника Ozon. Если разбивка не сходится с итогом операции из API, разница видна отдельной строкой. Чтобы учесть изменения Ozon за прошлые дни, снова загрузите период.</p><p>Загруженные дни сохраняются на устройстве и входят в полный бэкап.</p><a href="https://docs.ozon.ru/api/seller/#operation/GetFinanceAccrualByDay" target="_blank" rel="noopener noreferrer">Описание начислений в API Ozon ↗</a></details></section>`;
+ ${commitWbDays?'<p>К сумме Ozon добавляем итог WB без пополнений. В строках WB «Штрафы» и «Прочие удержания и выплаты» учитываем только списания. Если отчёт одной площадки ещё не загружен, итог включает доступные суммы.</p><p>Для загрузки WB нужен персональный или сервисный токен категории «Финансы». В разрезе WB продажи показаны за вычетом возвратов, а строка «К перечислению за товар» в сводке уже учитывает комиссию и платёжные расходы.</p>':''}<p>Продажи и возвраты складываются из выручки по цене покупателя, баллов за скидки и выплат по программам партнёров. Возвраты вычитаются. К этой сумме прибавляются начисления с их знаком: вознаграждение Ozon, услуги, штрафы и другие операции.</p><p>«К выплате за период» показывает итог операций за выбранные дни по данным Seller API. В кабинете Ozon в сумму также может войти задолженность на начало периода.</p><p>Периоды определяются по дате начисления. Недели начинаются в понедельник, месяцы календарные. Итоги включают загруженные дни.</p><p>Названия услуг берутся из справочника Ozon. Если разбивка не сходится с итогом операции из API, разница видна отдельной строкой. Чтобы учесть изменения Ozon за прошлые дни, снова загрузите период.</p><p>Загруженные дни сохраняются на устройстве и входят в полный бэкап.</p><a href="https://docs.ozon.ru/api/seller/#operation/GetFinanceAccrualByDay" target="_blank" rel="noopener noreferrer">Описание начислений в API Ozon ↗</a></details></section>`;
  const form=root.querySelector('form'),from=form.elements.from,to=form.elements.to,status=root.querySelector('.analytics-status'),results=root.querySelector('[data-analytics-results]'),stop=root.querySelector('[data-analytics-stop]');
  const tableLayout=root.querySelector('.analytics-table-layout');
  const tableScroll=tableLayout.querySelector('.analytics-table-scroll');
@@ -322,7 +322,7 @@ export function mountAccrualAnalytics({root,getState,commitDay,getWbState=()=>un
   const {scrollLeft,scrollTop}=tableScroll;
   const datesSet=new Set(dates);
   const ozon=market==='wb'?[]:stateDays().filter(day=>datesSet.has(day.date));
-  const wb=market==='ozon'?[]:wbAccrualDays(getWbState(),wbSellerId(getCredentials().wbToken)).filter(day=>datesSet.has(day.date));
+  const wb=market==='ozon'?[]:wbAccrualDays(getWbState(),wbSellerId(getCredentials().wbToken)).filter(day=>datesSet.has(day.date)).map(wbEarningsDay);
   const dataset=days=>({...aggregateDays(days),loaded:days.length,expected:dates.length});
   let sum,periods;
   if(market==='all'){

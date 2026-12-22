@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
 import {mountAccrualAnalytics} from '../ozon-analytics-ui.js';
-import {loadWbAccrualDays,requestWbFinanceReport,wbAccrualDays} from '../wb-analytics.js';
+import {loadWbAccrualDays,requestWbFinanceReport,wbAccrualDays,wbEarningsDay} from '../wb-analytics.js';
 import {blankProduct} from '../calc.js';
 import {createBackupSnapshot} from '../backup-modes.js';
 
@@ -31,6 +31,23 @@ test('daily WB totals use each official report once and reconcile its breakdown'
  assert.equal(wbAccrualDays(db.wbAnalytics,'another-seller').length,0);
  const [rounding]=await loadWbAccrualDays(dates,async()=>[report(9,{bankPaymentSum:'-1.005'})]);
  assert.equal(rounding.total,-101);
+});
+
+test('WB payments excluded per report without hiding same-day charges or affecting adjustments',async()=>{
+ const [raw]=await loadWbAccrualDays(dates,async()=>[
+  report(1,{penaltySum:-100,additionalPaymentSum:-4,bankPaymentSum:926}),
+  report(2,{penaltySum:5,deductionSum:20,bankPaymentSum:787})
+ ]);
+ const day=wbEarningsDay(raw);
+ assert.equal(raw.total,171300);
+ assert.equal(day.total,160300);
+ assert.equal(day.rows.reduce((sum,r)=>sum+r.amount,0),day.total);
+ assert.deepEqual(day.rows.filter(r=>r.group==='deductions').map(r=>r.amount),[-2000,-500,400]);
+ assert.equal(wbEarningsDay(day),day);
+ const {sellerPayments,...legacy}=raw;
+ const cached=wbEarningsDay(legacy);
+ assert.deepEqual(cached.rows.filter(r=>r.group==='deductions').map(r=>r.amount),[-1000,0,400]);
+ assert.equal(cached.total,161800);
 });
 
 test('WB finance request uses the official finance host and treats 204 as no reports',async()=>{
@@ -110,15 +127,15 @@ test('shared report shows both totals and missing WB days, and uses the same dat
  root.querySelector('#analytics-refresh').click();
  await new Promise(resolve=>setTimeout(resolve,0));
  assert.equal(requests,1);
- assert.match(root.querySelector('.analytics-net').textContent,/1\s020,25/);
- assert.deepEqual([...root.querySelectorAll('.accrual-chart li span.accrual-wb')].map(el=>el.textContent),['820,25\u00a0₽','—']);
+ assert.match(root.querySelector('.analytics-net').textContent,/1\s010,25/);
+ assert.deepEqual([...root.querySelectorAll('.accrual-chart li span.accrual-wb')].map(el=>el.textContent),['810,25\u00a0₽','—']);
  assert.match(root.querySelector('.analytics-coverage').textContent,/Ozon 2\/2 · WB 1\/2 · итоги неполные/);
  const wbRow=root.querySelector('[data-analytics-group="wb"]').closest('tr');
- assert.deepEqual([...wbRow.querySelectorAll('td')].map(cell=>cell.textContent),['820,25\u00a0₽','—','820,25\u00a0₽']);
+ assert.deepEqual([...wbRow.querySelectorAll('td')].map(cell=>cell.textContent),['810,25\u00a0₽','—','810,25\u00a0₽']);
  root.querySelector('[data-analytics-mode="months"]').click();
  assert.match(root.querySelector('thead').textContent,/ноябрь 2026/);
  root.querySelector('[data-analytics-market="wb"]').click();
- assert.match(root.querySelector('.analytics-net').textContent,/820,25/);
+ assert.match(root.querySelector('.analytics-net').textContent,/810,25/);
  assert.equal(root.querySelector('[name="to"]').value,dates[1]);
  root.querySelector('[data-analytics-market="ozon"]').click();
  assert.match(root.querySelector('.analytics-net').textContent,/200,00/);
