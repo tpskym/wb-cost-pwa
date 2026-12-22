@@ -1,4 +1,4 @@
-import {profitReport,financeCoverage,financeUpdates,collectBuyouts,pendingReason} from './daily-finance.js?v=0.2.537';
+import {profitReport,financeCoverage,financeUpdates,collectBuyouts,pendingReason} from './daily-finance.js?v=0.2.539';
 import {accrualLoaders} from './ozon-analytics-ui.js?v=0.2.538';
 import {costItems} from './cost-report.js?v=0.2.535';
 import {orderRequest} from './marketplace-orders.js?v=0.2.537';
@@ -15,7 +15,69 @@ const money=n=>n==null?'—':rub.format(n/100);
 const tone=n=>n<0?'negative':n>0?'positive':'';
 const previousDay=date=>new Date(Date.parse(date)-86400000).toISOString().slice(0,10);
 const firstSalesDay=today=>new Date(Date.parse(today)-89*86400000).toISOString().slice(0,10);
-const cells=row=>fields.map(([id])=>`<td class="${id==='net'||id.endsWith('Net')?tone(row[id]):''}">${money(row[id])}</td>`).join('');
+const shortDate=day=>day.split('-').reverse().join('.');
+const escapeText=value=>String(value).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const quantity=n=>n==null?'—':n+' шт.';
+const addQuantity=(a,b)=>a==null||b==null?null:a+b;
+
+function cells(row){
+ return fields.map(([id])=>{
+  if(id==='cost'&&row.buyouts){
+   const label=row.day?shortDate(row.day):'итог за месяц';
+   const text=row.cost==null?'Подробнее':money(row.cost);
+   return `<td class="profit-cost"><button type="button" data-buyouts="${row.day??'month'}" aria-haspopup="dialog"
+    aria-label="Себестоимость выкупов · ${label} · ${text}">${text}</button></td>`;
+  }
+  return `<td class="${id==='net'||id.endsWith('Net')?tone(row[id]):''}">${money(row[id])}</td>`;
+ }).join('');
+}
+
+function groupBuyouts(buyouts){
+ const groups=new Map();
+ for(const {market,article,sku,quantity,price} of buyouts){
+  // An unidentified line must not get merged with another unknown product.
+  const key=article?'article:'+article:sku?'sku:'+sku:Symbol();
+  const item=groups.get(key)??{article,sku,price,count:0,markets:new Map()};
+  item.count=addQuantity(item.count,quantity);
+  const previous=item.markets.has(market)?item.markets.get(market):0;
+  item.markets.set(market,addQuantity(previous,quantity));
+  groups.set(key,item);
+ }
+ return [...groups.values()].map(item=>{
+  const amount=item.price!=null&&item.count!=null?item.price*item.count:null;
+  return {...item,amount:Number.isSafeInteger(amount)?amount:null};
+ }).sort((a,b)=>(b.amount??-1)-(a.amount??-1));
+}
+
+function showBuyouts(dialog,row,products,period){
+ const names=new Map();
+ for(const product of products){
+  const article=product.sku.trim();
+  if(article)names.set(article,names.has(article)?null:product.name?.trim());
+ }
+ const items=groupBuyouts(row.buyouts);
+ const count=items.reduce((sum,item)=>addQuantity(sum,item.count),0);
+ const lines=items.map(({article,sku,markets,count,price,amount})=>{
+  const name=names.get(article);
+  const title=name||article||(sku?'SKU Ozon '+sku:'Товар без артикула');
+  const split=[...markets].map(([market,n])=>(market==='wb'?'WB':'Ozon')+' · '+quantity(n)).join('  /  ');
+  return `<tr><th scope="row">${escapeText(title)}
+    ${name&&name!==article?`<small>Арт. ${escapeText(article)}</small>`:''}
+    <small>${split}</small></th>
+   <td data-label="Количество">${quantity(count)}</td>
+   <td data-label="За штуку">${price==null?'<span>Не задана</span>':money(price)}</td>
+   <td data-label="Сумма">${money(amount)}</td></tr>`;
+ }).join('');
+ dialog.innerHTML=`<div class="buyout-heading"><div><h2>Себестоимость выкупов</h2><p>${period}</p></div>
+   <button type="button" autofocus>Закрыть</button></div>
+   ${lines?`<div class="buyout-list" tabindex="0" role="region" aria-label="Выкупленные товары">
+    <table><thead><tr><th scope="col">Товар</th><th scope="col">Количество</th><th scope="col">За штуку</th><th scope="col">Сумма</th></tr></thead>
+    <tbody>${lines}</tbody></table></div>`:'<p>За этот период выкупов не было.</p>'}
+   ${row.cost==null?`<p class="buyout-warning">${escapeText(row.costLabel)}</p>`:''}
+   <div class="buyout-total">Итого <span>${quantity(count)}</span><strong>${money(row.cost)}</strong></div>`;
+ dialog.querySelector('button').onclick=()=>dialog.close();
+ dialog.showModal();
+}
 
 export function mountDailyProfit(options){
  const {root,getCredentials,getState,getWbState,database,commitBuyouts,now=()=>new Date(),readSales=orderRequest,wait=wbReportWait}=options;
@@ -31,6 +93,7 @@ export function mountDailyProfit(options){
    <button type="button" data-since>С последнего обновления</button>
    <button type="button" data-load></button><button type="button" data-reload hidden>Обновить весь месяц</button><button type="button" data-stop hidden>Остановить</button></div>
   <p role="status"></p><div data-profit></div>
+  <dialog class="buyout-costs" aria-label="Себестоимость выкупов"></dialog>
   <details><summary>Как считается прибыль</summary>
    <p>Из начислений вычитаем удержания обеих подключённых площадок, себестоимость выкупленных товаров по текущим расчётам и 4% от оплаченной цены выкупов. Пополнения баланса WB в штрафах и прочих удержаниях исключены.</p>
    <p>Дни сохраняются на устройстве. «Обновить вчера» запрашивает вчерашнюю дату заново. «С последнего обновления» загружает недостающие дни по каждому источнику, включая выкупы за дни с уже загруженными начислениями WB. Выкупы WB доступны за последние 90 дней, включая сегодня. Для первого заполнения выберите месяц.</p>
@@ -40,6 +103,7 @@ export function mountDailyProfit(options){
  const month=find('input'),load=find('[data-load]'),stop=find('[data-stop]'),status=find('[role=status]'),view=find('[data-profit]');
  const prev=find('[data-prev]'),current=find('[data-this]'),reload=find('[data-reload]');
  const yesterday=find('[data-yesterday]'),since=find('[data-since]');
+ const dialog=find('.buyout-costs');
  function range(){
   const from=month.value+'-01';
   if(!month.validity.valid||!/^\d{4}-\d{2}$/.test(month.value)||from>today||from<'2022-01-01')return [];
@@ -71,7 +135,7 @@ export function mountDailyProfit(options){
    view.textContent=!sources.length?'Подключите WB или Ozon в разделе «API и доступы».':month.value===today.slice(0,7)?'Первый итог месяца появится завтра.':'Выберите месяц.';
    return;
   }
-  const {rows,totals,covered,coverage}=profitReport(data,keys,dates);
+  const {rows,totals,covered,coverage}=profitReport(data,keys,dates,{includeBuyouts:true});
   const scope=[keys.wbToken?'WB':'',keys.ozonKey?'Ozon':''].filter(Boolean).join(' + ');
   const box=(label,key,count)=>`<div><span>${label} · ${count} из ${rows.length} дн.</span>
     <strong class="${tone(totals[key])}">${totals[key]==null?'Нет итога':(totals[key]<0?'Убыток ':totals[key]>0?'Прибыль ':'Итог ')+money(totals[key])}</strong></div>`;
@@ -80,10 +144,19 @@ export function mountDailyProfit(options){
     ${keys.wbToken&&keys.ozonKey?box('Wildberries','wbNet',coverage.wbNet)+box('Ozon','ozonNet',coverage.ozonNet):''}</div>
    <div class="profit-scroll" tabindex="0" role="region" aria-label="Результаты по дням">
    <table><thead><tr><th scope="col">Дата</th>${fields.map(([,label])=>'<th scope="col">'+label+'</th>').join('')}</tr></thead>
-   <tbody>${rows.map(row=>`<tr><th scope="row">${row.day.split('-').reverse().join('.')}</th>${cells(row)}</tr>`+
+   <tbody>${rows.map(row=>`<tr><th scope="row">${shortDate(row.day)}</th>${cells(row)}</tr>`+
      (row.net==null?`<tr class="profit-missing"><td colspan="${fields.length+1}">${pendingReason(row)}</td></tr>`:'')).join('')}</tbody>
    <tfoot><tr><th scope="row">Итого</th>${cells(totals)}</tr></tfoot></table></div>
+   <p>Нажмите на сумму в столбце «Себестоимость выкупов», чтобы увидеть товары, количество и себестоимость за штуку.</p>
    <p>Итог каждой площадки включает её рассчитанные дни. Общий итог — только дни с полными данными всех подключённых площадок. Данные по вчерашний день включительно, по Москве.</p>`;
+  view.querySelector('.profit-scroll').onclick=event=>{
+   const button=event.target.closest('[data-buyouts]');
+   if(!button)return;
+   const day=button.dataset.buyouts;
+   const row=day==='month'?totals:rows.find(item=>item.day===day);
+   const period=row.day?shortDate(row.day):`${shortDate(dates[0])} – ${shortDate(dates.at(-1))} · учтено ${covered} из ${rows.length} дн.`;
+   showBuyouts(dialog,row,database.products,period);
+  };
  }
  const {loadWb,loadOzon}=accrualLoaders({...options,draw});
  async function sales(dates,keys,signal,progress){

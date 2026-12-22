@@ -219,3 +219,75 @@ test('ПК · если за время ожидания выкупы вышли 
  assert.match(root.querySelector('[role=status]').textContent,/Период выкупов WB изменился/)
  close()
 })
+
+test('ПК · состав себестоимости за день и месяц совпадает с таблицей, объединяет артикулы и учитывает только полные дни',()=>{
+ const {window}=new JSDOM('<main/>'),root=window.document.querySelector('main')
+ window.HTMLDialogElement.prototype.showModal=function(){this.open=true}
+ window.HTMLDialogElement.prototype.close=function(){this.open=false}
+ const product=(sku,name,box)=>{
+  const p=blankProduct()
+  Object.assign(p,{sku,name})
+  Object.assign(p.values,{yield:1,grams:20,kgPrice:1000,box})
+  return p
+ }
+ const a=product('A','Крепёж <A>',4.25),b=product('B','Зажим',2.45)
+ b.listingDrafts={ozon:{mode:'update',loadedId:'B',productURL:'https://www.ozon.ru/product/12345/'}}
+ const dates=[date,next,'2026-11-03','2026-11-04','2026-11-05']
+ const days=dates.map((date,i)=>({...ozon,date,updatedAt:'2026-11-06T09:00:00Z',buyouts:[
+  [{article:'A',quantity:2},{sku:'12345',quantity:1}],
+  [{article:'B',quantity:3}],[],[{article:'A',quantity:10}],[{article:'X',quantity:2}]
+ ][i]}))
+ const wb=dates.filter(d=>d!==dates[3]).map(date=>({date,count:1,total:0,rows:[]}))
+ const database={products:[a,b],wbBuyouts:{[sid]:collectBuyouts([sale,sale,{...sale,saleID:'S2'}],dates.at(-1),dates)}}
+ const [costA,costB]=costItems(database).items.map(p=>p.costKop)
+ const close=mountDailyProfit({root,database,getCredentials:()=>keys,now:()=>new Date('2026-11-06T09:00:00Z'),
+  getWbState:()=>({accounts:{[sid]:wb}}),getState:()=>({accounts:[{clientId:'007',days}]})})
+ const dialog=root.querySelector('dialog')
+ const cents=cell=>Math.round(Number(cell.textContent.replace(/[\s₽]/g,'').replace(',','.'))*100)
+ function open(key){
+  if(dialog.open)dialog.querySelector('button').click()
+  const button=root.querySelector(`[data-buyouts="${key}"]`)
+  button.click()
+  assert.ok(dialog.open)
+  assert.equal(dialog.querySelector('.buyout-total strong').textContent,button.textContent==='Подробнее'?'—':button.textContent)
+  return [...dialog.querySelectorAll('tbody tr')]
+ }
+ const first=open(date)
+ assert.equal(first.length,2)
+ assert.match(first[0].cells[0].textContent,/Крепёж <A>.*Арт\. A.*WB · 2 шт\..*Ozon · 2 шт\./s)
+ assert.equal(first[0].cells[1].textContent,'4 шт.')
+ assert.equal(cents(first[0].cells[2]),costA)
+ assert.equal(cents(first[0].cells[3]),4*costA)
+ assert.match(first[1].cells[0].textContent,/Зажим/)
+ assert.equal(cents(first[1].cells[2]),costB)
+ assert.equal(open(dates[2]).length,0)
+ assert.match(dialog.textContent,/выкупов не было/)
+ assert.equal(open(dates[3])[0].cells[1].textContent,'10 шт.')
+ assert.equal(root.querySelector(`[data-buyouts="${dates[4]}"]`).textContent,'Подробнее')
+ const unknown=open(dates[4])
+ assert.match(unknown[0].textContent,/X.*2 шт\..*Не задана/s)
+ assert.match(dialog.textContent,/Нет себестоимости/)
+ assert.equal(dialog.querySelector('.buyout-total strong').textContent,'—')
+ const month=open('month')
+ assert.match(dialog.textContent,/учтено 3 из 5/)
+ assert.equal(dialog.querySelector('.buyout-total span').textContent,'8 шт.')
+ assert.equal(month.length,2)
+ assert.deepEqual(month.map(row=>row.cells[1].textContent),['4 шт.','4 шт.'])
+ assert.equal(month.reduce((sum,row)=>sum+cents(row.cells[3]),0),4*costA+4*costB)
+ assert.equal(cents(dialog.querySelector('.buyout-total strong')),4*costA+4*costB)
+ dialog.querySelector('button').click()
+ assert.equal(dialog.open,false)
+ close();window.close()
+})
+
+test('Состав выкупов учитывает только подключённые площадки, неоднозначный SKU и неизвестное количество',()=>{
+ const db={wbBuyouts:collectBuyouts([sale],date,[date]),unitCosts:{items:['A','B'].map(article=>({article,costKop:777,ozonSkus:['42']}))},
+  ozonAnalytics:{accounts:[{clientId:'007',days:[{...ozon,buyouts:[{sku:'42',quantity:1},{article:'B',quantity:0}]}]}]}}
+ const details=profitReport(db,{...keys,wbToken:''},[date],{includeBuyouts:true})
+ assert.equal(details.rows[0].cost,null)
+ assert.equal(details.rows[0].buyouts.length,2)
+ assert.equal(details.rows[0].buyouts[0].price,null)
+ assert.equal(details.rows[0].buyouts[1].quantity,null)
+ assert.equal(details.totals.buyouts,undefined)
+ assert.equal(profitReport(db,keys,[date]).rows[0].buyouts,undefined)
+})

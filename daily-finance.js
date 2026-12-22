@@ -40,14 +40,21 @@ function priceList(db){
   for(const p of db.products??[])index(p.skus,p.sku)
   return {prices,lookup}
 }
-function costs({prices,lookup},wb,ozon){
-  let missing=0,cost=0
-  for(const {article,sku,quantity} of [...wb,...ozon]){
-    if(!Number.isSafeInteger(quantity)||quantity<1)return {cost:null,costLabel:'Неизвестно количество выкупов'}
-    const price=prices.get(article||lookup.get(sku))
-    if(price==null)missing+=quantity
-    else cost+=price*quantity
+function costs({prices,lookup},wb,ozon,buyouts){
+  let missing=0,cost=0,unknownQuantity=false
+  for(const [market,items] of [['wb',wb],['ozon',ozon]]){
+    for(const {article,sku,quantity} of items){
+      const resolved=article||lookup.get(sku)
+      const price=prices.get(resolved)
+      const valid=Number.isSafeInteger(quantity)&&quantity>0
+      // Detail and calculation share the same SKU resolution and unit cost in kopecks.
+      buyouts?.push({market,article:resolved,sku,quantity:valid?quantity:null,price:price??null})
+      if(!valid)unknownQuantity=true
+      else if(price==null)missing+=quantity
+      else cost+=price*quantity
+    }
   }
+  if(unknownQuantity)return {cost:null,costLabel:'Неизвестно количество выкупов'}
   if(missing)return {cost:null,costLabel:'Нет себестоимости · '+missing+' шт.'}
   return {cost:Number.isSafeInteger(cost)?cost:null,costLabel:'Себестоимость выкупов'}
 }
@@ -97,7 +104,7 @@ export function financeReports(db,keys){
     sales:new Map(sales.map(r=>[r.day,r]))}
 }
 
-function daily(data,prices,keys,day,status){
+function daily(data,prices,keys,day,status,buyouts){
   const wb=keys.wbToken?data.wb.get(day):null
   const ozon=keys.ozonKey&&closedOzonDay(data.ozon.get(day),day)?data.ozon.get(day):null
   const sales=keys.wbToken?data.sales.get(day):null
@@ -105,8 +112,9 @@ function daily(data,prices,keys,day,status){
   const pending=[keys.wbToken&&wbCredit==null?'WB':'',keys.ozonKey&&ozonCredit==null?'Ozon':''].filter(Boolean)
   const missing=[keys.wbToken&&!sales?'WB':'',keys.ozonKey&&!ozon?.buyouts?'Ozon':''].filter(Boolean)
   const connected=keys.wbToken||keys.ozonKey
-  const value=connected&&!missing.length?costs(prices,sales?.items??[],ozon?.buyouts??[]):
+  const value=connected&&!missing.length?costs(prices,sales?.items??[],ozon?.buyouts??[],buyouts):
     {cost:null,costLabel:connected?'Ждём выкупы · '+missing.join(' + '):'Себестоимость выкупов'}
+  if(buyouts&&connected&&!missing.length)value.buyouts=buyouts
   const tax=connected&&!missing.length?buyoutTax(sales,ozon):null
   const noPrice=!!connected&&!missing.length&&tax==null
   const reason=status.reason||(pending.length?'Ждём отчёт '+pending.join(' + '):noPrice?'Нет цены выкупа':'')
@@ -128,10 +136,10 @@ export function dailyReader(db,keys,status={}){
   return day=>daily(data,prices,keys,day,status)
 }
 
-export function profitReport(db,keys,dates){
+export function profitReport(db,keys,dates,{includeBuyouts=false}={}){
   const prices=priceList(db),data=financeReports(db,keys)
   const rows=dates.map(day=>{
-    const row=daily(data,prices,keys,day,{})
+    const row=daily(data,prices,keys,day,{},includeBuyouts?[]:undefined)
     const wb=keys.wbToken?daily(data,prices,{wbToken:keys.wbToken},day,{}):null
     const ozon=keys.ozonKey?daily(data,prices,{ozonKey:keys.ozonKey},day,{}):null
     // Round the joint tax once, as in the widgets. Assign any residual kopeck
@@ -142,6 +150,7 @@ export function profitReport(db,keys,dates){
   }).reverse()
   const complete=rows.filter(row=>row.net!=null)
   const totals={}
+  if(includeBuyouts&&complete.length)totals.buyouts=complete.flatMap(row=>row.buyouts)
   for(const key of ['wbCredit','wbHeld','ozonCredit','ozonHeld','gross','cost','tax','net']){
     totals[key]=complete.length&&complete.every(row=>row[key]!=null)?
       complete.reduce((sum,row)=>sum+row[key],0):null
