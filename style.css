@@ -1851,6 +1851,11 @@ dialog.buyout-costs{width:min(760px,94vw);max-height:88dvh;overflow:hidden;paddi
 .buyout-total{border-radius:12px;padding:14px 16px;font-weight:650;background:#edf4e7}
 .buyout-total span{margin-left:auto}
 .buyout-total strong{font-size:18px}
+.buyout-credit,.buyout-reload{display:flex;align-items:center;justify-content:space-between;gap:10px 14px;flex-wrap:wrap}
+.buyout-credit{font-weight:600;color:#425845}
+.buyout-credit strong{font-size:17px}
+.buyout-reload button{min-height:44px;font-size:14px}
+.buyout-costs[open]{overflow:auto}
 @media(max-width:680px){
  dialog.buyout-costs{padding:16px}
  .buyout-costs h2{font-size:18px}

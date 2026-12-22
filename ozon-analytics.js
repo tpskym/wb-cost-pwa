@@ -79,13 +79,7 @@ export function summarizeAccruals(date,accruals,types,updatedAt=new Date().toISO
     // With separate discount points the seller dashboard shows the fee before those points are applied.
     const separatePoints=date<effectiveCommissionFrom||bonus!==0;
     const commission=cents(separatePoints?c.sale_commission??c.commission:c.commission??c.sale_commission,true);
-    products.push({price,bonus,partner,commission});
-    if(price>0){
-      const single=accrual.posting.products.length===1;
-      buyouts.push({sku:String(product.sku??(single?accrual.sku:'')??''),
-        article:String(product.offer_id??'').trim(),
-        quantity:Number(product.quantity??(single?accrual.quantity:null))});
-    }
+    products.push({price,bonus,partner,commission,product});
    }
    const delivery=product.delivery;
    if(delivery?.services?.length){
@@ -108,8 +102,16 @@ export function summarizeAccruals(date,accruals,types,updatedAt=new Date().toISO
    const loyalty=product.bonus+product.partner;
    return loyalty===0||(Math.sign(loyalty)===Math.sign(product.price)&&Math.abs(loyalty)<=Math.abs(product.price));
   });
-  for(const {price,bonus,partner,commission} of products){
-   const revenue=priceIncludesLoyalty?price-bonus-partner:price; if(price>0)buyoutRevenue+=revenue;
+  for(const {price,bonus,partner,commission,product} of products){
+   const revenue=priceIncludesLoyalty?price-bonus-partner:price;
+   if(price>0){
+    buyoutRevenue+=revenue;
+    const single=accrual.posting.products.length===1;
+    // The paid amount covers the whole product line, including multiple units.
+    buyouts.push({sku:String(product.sku??(single?accrual.sku:'')??''),
+      article:String(product.offer_id??'').trim(),paid:revenue,
+      quantity:Number(product.quantity??(single?accrual.quantity:null))});
+   }
    const group=revenue+bonus+partner<0?'returns':'sales';
    add(group,group==='returns'?'Возврат выручки':'Выручка',revenue);
    add(group,'Баллы за скидки',bonus);

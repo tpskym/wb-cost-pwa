@@ -43,12 +43,13 @@ function priceList(db){
 function costs({prices,lookup},wb,ozon,buyouts){
   let missing=0,cost=0,unknownQuantity=false
   for(const [market,items] of [['wb',wb],['ozon',ozon]]){
-    for(const {article,sku,quantity} of items){
+    for(const {article,sku,quantity,paid} of items){
       const resolved=article||lookup.get(sku)
       const price=prices.get(resolved)
       const valid=Number.isSafeInteger(quantity)&&quantity>0
       // Detail and calculation share the same SKU resolution and unit cost in kopecks.
-      buyouts?.push({market,article:resolved,sku,quantity:valid?quantity:null,price:price??null})
+      buyouts?.push({market,article:resolved,sku,quantity:valid?quantity:null,price:price??null,
+        paid:Number.isSafeInteger(paid)&&paid>=0?paid:null})
       if(!valid)unknownQuantity=true
       else if(price==null)missing+=quantity
       else cost+=price*quantity
@@ -139,9 +140,21 @@ export function dailyReader(db,keys,status={}){
 export function profitReport(db,keys,dates,{includeBuyouts=false}={}){
   const prices=priceList(db),data=financeReports(db,keys)
   const rows=dates.map(day=>{
-    const row=daily(data,prices,keys,day,{},includeBuyouts?[]:undefined)
-    const wb=keys.wbToken?daily(data,prices,{wbToken:keys.wbToken},day,{}):null
-    const ozon=keys.ozonKey?daily(data,prices,{ozonKey:keys.ozonKey},day,{}):null
+    const row=daily(data,prices,keys,day,{})
+    const wb=keys.wbToken?daily(data,prices,{wbToken:keys.wbToken},day,{},includeBuyouts?[]:undefined):null
+    const ozon=keys.ozonKey?daily(data,prices,{ozonKey:keys.ozonKey},day,{},includeBuyouts?[]:undefined):null
+    if(includeBuyouts){
+      // Older Ozon days retained only the sum of purchases. It identifies
+      // a line's payment unambiguously only if there was exactly one line.
+      const revenue=data.ozon.get(day)?.buyoutRevenue
+      if(ozon?.buyouts?.length===1&&ozon.buyouts[0].paid==null&&Number.isSafeInteger(revenue)&&revenue>=0){
+        ozon.buyouts[0].paid=revenue
+      }
+      row.purchases={wb:wb?.buyouts,ozon:ozon?.buyouts}
+      if((wb||ozon)&&(!wb||wb.buyouts)&&(!ozon||ozon.buyouts)){
+        row.buyouts=[...(wb?.buyouts??[]),...(ozon?.buyouts??[])]
+      }
+    }
     // Round the joint tax once, as in the widgets. Assign any residual kopeck
     // to Ozon so the two results add up exactly on fully reported days.
     const wbNet=wb?.net??null

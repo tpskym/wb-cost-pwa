@@ -21,6 +21,7 @@ const sale={
 };
 test('Ozon keeps buyer revenue when sale_amount is zero and uses the tariff commission with separate points',()=>{
  const day=summarizeAccruals(sale.date,[sale,sale],types);
+ assert.deepEqual(day.buyouts.map(({quantity,paid})=>[quantity,paid]),[[2,8000]]);
  assert.equal(day.total,6000);assert.equal(day.count,1);assert.equal(day.rows.filter(r=>r.group==='sales').reduce((n,r)=>n+r.amount,0),10000);
  assert.equal(day.rows.find(r=>r.label==='Выручка').amount,8000);
  assert.equal(day.rows.find(r=>r.group==='commission').amount,-2000);assert.equal(day.rows.find(r=>r.group==='delivery').amount,-2000);assert.ok(!day.rows.some(r=>r.group==='unclassified'));
@@ -39,6 +40,8 @@ test('loyalty already included in the sale or refund amount is split out once pe
   }}]}
  };
  const day=summarizeAccruals(sale.date,[sale,saleWithLoyalty,refundWithLoyalty],types);
+ assert.deepEqual(day.buyouts.map(item=>item.paid),[8000,8000]);
+ assert.equal(day.buyoutRevenue,16000);
  const amounts=group=>day.rows.filter(row=>row.group===group).map(row=>row.amount);
  assert.deepEqual(amounts('sales'),[16000,3000,1000]);
  assert.deepEqual(amounts('returns'),[-8000,-1500,-500]);
