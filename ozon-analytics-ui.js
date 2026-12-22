@@ -46,7 +46,7 @@ function requestClusterStocks(credentials,{signal,onProgress,queriedSkus,photos}
  return loadWarehouseStocks('ozon-fbo',request,{onProgress,wait:ms=>pause(ms,signal)});
 }
 
-export function mountAnalyticsWorkspace({root,state,database,mountProfit,clusterPlanning=false,profitForRow,calculatePriceProfit,saveOrders,savePrices,getState,commitDay,getWbState,commitWbDays,getCredentials,getProducts,getSelectedProductId,hydrateProductImages,getPromotion,savePromotion,onOpenApi}){
+export function mountAnalyticsWorkspace({root,state,database,mountProfit,clusterPlanning=false,dayRows=false,profitForRow,calculatePriceProfit,saveOrders,savePrices,getState,commitDay,getWbState,commitWbDays,getCredentials,getProducts,getSelectedProductId,hydrateProductImages,getPromotion,savePromotion,onOpenApi}){
  const reports=baseReports.slice();
  if(mountProfit)reports.splice(1,0,['profit','Прибыль по дням']);
  root.innerHTML=`
@@ -64,7 +64,7 @@ export function mountAnalyticsWorkspace({root,state,database,mountProfit,cluster
  const mounted=new Map();
  const mount={
   profit:root=>mountProfit({root,getCredentials,getState,getWbState,commitDay,commitWbDays}),
-  accruals:root=>mountAccrualAnalytics({root,getState,commitDay,getWbState,commitWbDays,getCredentials,onOpenApi}),
+  accruals:root=>mountAccrualAnalytics({root,getState,commitDay,getWbState,commitWbDays,getCredentials,onOpenApi,dayRows}),
   'product-orders':root=>mountProductOrdersReport({root,database,state:state.productOrders??={},profitForRow,save:saveOrders,getCredentials}),
   'price-profit':root=>mountPriceProfitReport({root,database,state:state.priceProfit??={},calculateProfit:calculatePriceProfit,save:savePrices,getCredentials,onOpenApi}),
   clusters:root=>mountOzonClusterOrders({root,planning:clusterPlanning,state:state.clusters??={},database,getCredentials,getProducts,onOpenApi,loadStocks:requestClusterStocks}),
@@ -223,6 +223,133 @@ function accrualChart(periods,market,mode){
  </section>`;
 }
 
+const shortDate=day=>day.split('-').reverse().join('.');
+const detailAmount=(group,label,amount)=>label==='Баллы за скидки'&&['sales','returns'].includes(group)?points(amount)+' б.':money(amount);
+function monthBoundary(value,offset,day=1){
+ const [year,m]=value.split('-').map(Number);
+ return new Date(Date.UTC(year,m-1+offset,day)).toISOString().slice(0,10);
+}
+function monthRange(from,to){
+ if(from===to)return shortDate(from);
+ if(from.endsWith('-01')&&to===monthBoundary(from,1,0)){
+  return new Date(from).toLocaleDateString('ru-RU',{month:'long',year:'numeric',timeZone:'UTC'});
+ }
+ return Number(from.slice(-2))+'–'+dateLabel(to);
+}
+
+function mountMonthPicker(form,today,onChange){
+ const {from,to}=form.elements;
+ const max=today.slice(0,7),min='2022-01';
+ form.insertAdjacentHTML('afterbegin',`<div class="accrual-month">
+  <button type="button" data-prev-month aria-label="Предыдущий месяц" title="Предыдущий месяц">‹</button>
+  <label>Месяц<input type="month" name="month" min="${min}" max="${max}"></label>
+  <button type="button" data-next-month aria-label="Следующий месяц" title="Следующий месяц">›</button>
+ </div>`);
+ const month=form.elements.month,prev=form.querySelector('[data-prev-month]'),next=form.querySelector('[data-next-month]');
+ const end=value=>value===max?today:monthBoundary(value,1,0);
+ function sync(){
+  const start=from.value.slice(0,7),finish=to.value.slice(0,7);
+  month.value=start&&from.value===start+'-01'&&to.value===end(start)?start:'';
+  prev.disabled=!start||start<=min;
+  next.disabled=!finish||finish>=max;
+ }
+ function select(value){
+  if(!value||value<min||value>max||!/^\d{4}-\d{2}$/.test(value)){sync();return;}
+  from.value=value+'-01';
+  to.value=end(value);
+  onChange();
+ }
+ month.onchange=()=>select(month.value);
+ prev.onclick=()=>select(monthBoundary(from.value,-1).slice(0,7));
+ next.onclick=()=>select(monthBoundary(to.value,1).slice(0,7));
+ sync();
+ return {sync,fields:[month,prev,next]};
+}
+
+function showBreakdown(dialog,{source,title,period,coverage,group,entries,amount}){
+ const lines=entries.map(row=>`<div><dt>${esc(row.label)}</dt><dd>${detailAmount(group,row.label,row.amount)}</dd></div>`).join('');
+ dialog.innerHTML=`<p>${platforms[source]} · ${esc(period)}${coverage?' · '+coverage:''}</p><h2>${esc(title)}</h2>
+  <dl>${lines}<div><dt>Итого</dt><dd>${money(amount)}</dd></div></dl>
+  ${group==='other'?'<p>Сюда входят услуги и штрафы, которые не попали в отдельные категории. Начисления и списания по каждой статье суммируются с их знаком.</p>':''}
+  <button type="button" autofocus>Закрыть</button>`;
+ dialog.setAttribute('aria-label',title+' · '+period);
+ dialog.querySelector('button').onclick=()=>dialog.close();
+ dialog.showModal();
+}
+
+// Reuse the same periods as the chart. The combined view retains the source
+// rows under markets, even though its top-level rows contain only group totals.
+function renderDailyAccruals(table,dialog,days,months,sum,market,collapsed){
+ const all=market==='all',details=[];
+ const columns=[];
+ const toggle=(group,title)=>`<button type="button" data-analytics-group="${group}" aria-expanded="${!collapsed.has(group)}"><span aria-hidden="true">${collapsed.has(group)?'+':'−'}</span>${esc(title)}</button>`;
+ if(all)for(const [source,title] of platformGroups){
+  columns.push({source,heading:toggle(source,title),kind:'source'});
+ }
+ for(const [source,name] of all?platformGroups:[[market,platforms[market]]]){
+  if(all&&collapsed.has(source))continue;
+  const rows=(sum.markets?.[source]??sum).rows;
+  for(const [group,title] of viewGroups[source]){
+   const labels=[...new Set([...(source==='ozon'?standardRows[group]||[]:[]),...rows.filter(row=>row.group===group).map(row=>row.label)])];
+   if(!labels.length&&(all||['adjustments','unclassified'].includes(group)))continue;
+   const heading=all?`<small>${name}</small>${esc(title)}`:labels.length?toggle(group,title):esc(title);
+   columns.push({source,group,title,heading,kind:group==='unclassified'?'warning':'category'});
+   if(!all&&!collapsed.has(group))for(const label of labels){
+    columns.push({source,group,label,heading:`<small>${esc(title)}</small>${esc(label)}`,kind:'detail'});
+   }
+  }
+ }
+ const headers=columns.map(({source,heading,kind,group})=>`<th scope="col" class="accrual-${kind}" data-source="${source}" ${group?`data-category="${group}"`:''}>${heading}</th>`).join('');
+ function cells(data,period){
+  const total=data.loaded?money(data.total)+(data.loaded<data.expected?'*':''):'—';
+  return `<td class="accrual-day-total">${total}</td>`+columns.map(({source,group,title,kind,label})=>{
+   const part=data.markets?.[source]??data;
+   let value='—';
+   if(part.loaded){
+    if(!group)value=money(part.total);
+    else{
+     const entries=part.rows.filter(row=>row.group===group);
+     if(kind==='detail')value=detailAmount(group,label,entries.find(row=>row.label===label)?.amount??0);
+     else if(entries.length){
+      const amount=entries.reduce((n,row)=>n+row.amount,0);
+      const coverage=part.expected>1?coverageLabel(part):'';
+      const index=details.push({source,title,period,coverage,group,entries,amount})-1;
+      value=`<button type="button" data-breakdown="${index}" aria-haspopup="dialog" aria-label="${esc(platforms[source]+' · '+title+' · '+period+' · '+money(amount))}">${money(amount)}</button>`;
+     }else value=money(0);
+    }
+   }
+   return `<td class="accrual-${kind}" data-source="${source}">${value}</td>`;
+  }).join('');
+ }
+ const subtotal=(period,title,range=title)=>`<tr class="accrual-subtotal"><th scope="row">${esc(title)}<small>${coverageLabel(period)}</small></th>${cells(period,range)}</tr>`;
+ const rows=days.map((day,i)=>{
+  const coverage=coverageLabel(day,true);
+  const title=shortDate(day.key);
+  let html=`<tr data-day="${day.key}"><th scope="row" title="${coverage}">${title}${day.loaded<day.expected?`<small>${coverage}</small>`:''}</th>${cells(day,title)}</tr>`;
+  const month=day.key.slice(0,7);
+  if(months.length>1&&days[i+1]?.key.slice(0,7)!==month){
+   const summary=months.find(p=>p.key===month);
+   html+=subtotal(summary,monthRange(summary.from,summary.to));
+  }
+  return html;
+ }).join('');
+ const first=days.at(-1).key,last=days[0].key;
+ const totalTitle=months.length>1?'Всего за период':monthRange(first,last);
+ const totalRange=months.length>1?shortDate(first)+' – '+shortDate(last):totalTitle;
+ table.innerHTML=`<caption class="analytics-table-caption">«—» означает отсутствие данных. * Итог по загруженным данным.</caption>
+  <thead><tr><th scope="col">Дата</th><th scope="col">Итого</th>${headers}</tr></thead>
+  <tbody>${rows}</tbody><tfoot>${subtotal(sum,totalTitle,totalRange)}</tfoot>`;
+ table.onclick=event=>{
+  const button=event.target.closest('button');
+  if(!button)return;
+  if(button.hasAttribute('data-breakdown'))return showBreakdown(dialog,details[button.dataset.breakdown]);
+  const group=button.dataset.analyticsGroup;
+  if(collapsed.has(group))collapsed.delete(group);else collapsed.add(group);
+  renderDailyAccruals(table,dialog,days,months,sum,market,collapsed);
+  table.querySelector(`[data-analytics-group="${group}"]`).focus({preventScroll:true});
+ };
+}
+
 function analyticsTable(periods,sum,mode,collapsed,market) {
  const columns=[...periods,{...sum,key:'total'}];
  const cell=(column,value,format=money,group)=>`<td class="${column.key==='total'?'analytics-total-column':''}">${(column.markets?.[group]?.loaded??column.loaded)?format(value):'—'}</td>`;
@@ -251,8 +378,9 @@ export function mountOzonAnalytics(options){
  return mountAccrualAnalytics(options);
 }
 
-export function mountAccrualAnalytics({root,getState,commitDay,getWbState=()=>undefined,commitWbDays,getCredentials,onOpenApi,request=marketRequest,requestWb=requestWbFinanceReport,now=()=>new Date()}) {
+export function mountAccrualAnalytics({root,getState,commitDay,getWbState=()=>undefined,commitWbDays,getCredentials,onOpenApi,request=marketRequest,requestWb=requestWbFinanceReport,now=()=>new Date(),dayRows=true}) {
  let disposed=false,controller=null,mode='days';const collapsed=new Set();
+ const dayGroups={all:new Set(),wb:new Set(wbAnalyticsGroups.map(([key])=>key)),ozon:new Set(analyticsGroups.map(([key])=>key))};
  let market=commitWbDays?'all':'ozon';
  const today=dayKey(now()),monthStart=today.slice(0,8)+'01';
  root.innerHTML=`<section class="panel ozon-analytics"><div class="analytics-heading"><div><h1>${headings[market]}</h1><p>Доходы и расходы по дням с итогами за недели и месяцы.</p></div><button type="button" data-analytics-api>${commitWbDays?'Настроить доступ API':'Настроить доступ Ozon'}</button></div>
@@ -262,6 +390,7 @@ export function mountAccrualAnalytics({root,getState,commitDay,getWbState=()=>un
  <div class="analytics-view" role="group" aria-label="Период аналитики"><button type="button" data-analytics-mode="days" aria-pressed="true">По дням</button><button type="button" data-analytics-mode="weeks" aria-pressed="false">Итоги по неделям</button><button type="button" data-analytics-mode="months" aria-pressed="false">Итоги по месяцам</button></div>
  <div data-analytics-results></div>
  <div class="analytics-table-layout" hidden>
+  ${dayRows?'<p class="accrual-tip">Нажмите на подчёркнутую сумму, чтобы посмотреть расшифровку по статьям.</p><dialog class="accrual-breakdown"></dialog>':''}
   <div class="analytics-table-scrollbar" role="region" aria-label="Горизонтальная прокрутка таблицы" tabindex="0" hidden><div aria-hidden="true"></div></div>
   <div class="analytics-table-scroll" role="region" aria-label="Таблица начислений" tabindex="0"><table class="analytics-table"></table></div>
  </div>
@@ -271,6 +400,7 @@ export function mountAccrualAnalytics({root,getState,commitDay,getWbState=()=>un
  const tableLayout=root.querySelector('.analytics-table-layout');
  const tableScroll=tableLayout.querySelector('.analytics-table-scroll');
  const table=tableScroll.querySelector('table');
+ const dialog=tableLayout.querySelector('dialog'),tip=tableLayout.querySelector('.accrual-tip');
  const scrollbar=tableLayout.querySelector('.analytics-table-scrollbar');
  const scrollbarSpacer=scrollbar.firstElementChild;
  const view=root.ownerDocument.defaultView;
@@ -327,28 +457,36 @@ export function mountAccrualAnalytics({root,getState,commitDay,getWbState=()=>un
   const ozon=market==='wb'?[]:stateDays().filter(day=>datesSet.has(day.date));
   const wb=market==='ozon'?[]:wbAccrualDays(getWbState(),wbSellerId(getCredentials().wbToken)).filter(day=>datesSet.has(day.date)).map(wbEarningsDay);
   const dataset=days=>({...aggregateDays(days),loaded:days.length,expected:dates.length});
-  let sum,periods;
-  if(market==='all'){
-   sum=combineAccruals(dataset(ozon),dataset(wb));
-   const wbPeriods=analyticsPeriods(dates,wb,mode);
-   periods=analyticsPeriods(dates,ozon,mode).map((period,index)=>combineAccruals(period,wbPeriods[index]));
-  }else{
-   const days=market==='wb'?wb:ozon;
-   sum=dataset(days);
-   periods=analyticsPeriods(dates,days,mode);
+  const days=market==='wb'?wb:ozon;
+  const sum=market==='all'?combineAccruals(dataset(ozon),dataset(wb)):dataset(days);
+  function byPeriod(unit){
+   if(market!=='all')return analyticsPeriods(dates,days,unit);
+   const wbPeriods=analyticsPeriods(dates,wb,unit);
+   return analyticsPeriods(dates,ozon,unit).map((period,index)=>combineAccruals(period,wbPeriods[index]));
   }
+  const periods=byPeriod(mode);
   const needsRefresh=ozon.some(day=>day.count>0&&day.breakdownVersion!==accrualBreakdownVersion);
+  const newestFirst=dayRows&&mode==='days'?[...periods]:null;
   periods.reverse();
   results.innerHTML=`${accrualChart(periods,market,mode)}${payoutSummary(sum,market)}
   <p class="analytics-coverage">${dateLabel(from.value)} — ${dateLabel(to.value)} · ${coverageLabel(sum)}${sum.loaded<sum.expected?' · итоги неполные':''}</p>
   ${needsRefresh?'<p class="analytics-empty">В выбранном периоде есть дни со старой разбивкой Ozon. Обновите период, чтобы пересчитать выручку, баллы и выплаты партнёров.</p>':''}
   ${sum.loaded?'':'<p class="analytics-empty">За этот период нет сохранённых данных. Для загрузки используются ключи из раздела «API и доступы».</p>'}`;
   fitChart();
-  table.innerHTML=analyticsTable(periods,sum,mode,collapsed,market);
+  table.classList.toggle('accrual-days',!!newestFirst);
+  if(tip)tip.hidden=!newestFirst||!sum.loaded;
+  if(newestFirst){
+   const months=dates[0].slice(0,7)===dates.at(-1).slice(0,7)?[]:byPeriod('months');
+   renderDailyAccruals(table,dialog,newestFirst,months,sum,market,dayGroups[market]);
+  }else{
+   table.onclick=null;
+   table.innerHTML=analyticsTable(periods,sum,mode,collapsed,market);
+  }
   tableLayout.hidden=false;
   tableScroll.scrollLeft=scrollLeft;
   tableScroll.scrollTop=scrollTop;
   updateScrollbar();
+  if(newestFirst)return;
   table.querySelectorAll('[data-analytics-group]').forEach(button=>button.onclick=()=>{
    const group=button.dataset.analyticsGroup,hide=!collapsed.has(group);
    if(hide)collapsed.add(group);else collapsed.delete(group);
@@ -357,10 +495,18 @@ export function mountAccrualAnalytics({root,getState,commitDay,getWbState=()=>un
   });
  }
  root.querySelector('[data-analytics-api]').onclick=onOpenApi;
- from.onchange=to.onchange=()=>{
+ const picker=dayRows?mountMonthPicker(form,today,changeRange):null;
+ let lastRange=from.value+to.value;
+ function changeRange(){
+  picker?.sync();
+  if(lastRange!==from.value+to.value){
+   tableScroll.scrollLeft=tableScroll.scrollTop=0;
+   lastRange=from.value+to.value;
+  }
   status.textContent='';
   draw();
- };
+ }
+ from.onchange=to.onchange=changeRange;
  const modeButtons=root.querySelectorAll('[data-analytics-mode]');
  modeButtons.forEach(button=>button.onclick=()=>{
   mode=button.dataset.analyticsMode;
@@ -390,7 +536,7 @@ export function mountAccrualAnalytics({root,getState,commitDay,getWbState=()=>un
   try{dates=selectedDates();}catch(error){status.textContent=error.message;return;}
   controller=new AbortController();
   const {signal}=controller,credentials=getCredentials();
-  const fields=[from,to,refresh,...marketButtons];
+  const fields=[from,to,refresh,...marketButtons,...(picker?.fields??[])];
   for(const field of fields)field.disabled=true;
   stop.hidden=false;
   const messages=[];
@@ -411,6 +557,7 @@ export function mountAccrualAnalytics({root,getState,commitDay,getWbState=()=>un
    controller=null;
    if(!disposed){
     for(const field of fields)field.disabled=false;
+    picker?.sync();
     stop.hidden=true;
     draw();
    }

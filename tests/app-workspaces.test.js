@@ -298,6 +298,8 @@ test('analytics opens combined payouts and switches between reports from its men
  const $=selector=>document.querySelector(selector);
  const picker=$('[data-analytics-report-picker]'),accruals=$('[data-analytics-report-panel="accruals"]');
  assert.equal(accruals.querySelector('h1').textContent,'Начисления WB и Ozon');
+ assert.equal(accruals.querySelector('tr[data-day]').dataset.day,accruals.querySelector('[name="to"]').value);
+ assert.equal(accruals.querySelector('[name="month"]').value,accruals.querySelector('[name="from"]').value.slice(0,7));
  assert.equal($('[data-analytics-market="all"]').getAttribute('aria-pressed'),'true');
  $('[data-analytics-mode="weeks"]').click();
  $('[data-analytics-report="clusters"]').click();

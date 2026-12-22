@@ -1,5 +1,5 @@
-import {mountDailyProfit} from './profit-report.js?v=0.2.537';
-import {mountAnalyticsWorkspace} from './ozon-analytics-ui.js?v=0.2.537';
+import {mountDailyProfit} from './profit-report.js?v=0.2.538';
+import {mountAnalyticsWorkspace} from './ozon-analytics-ui.js?v=0.2.538';
 import {wbAccrualDays} from './wb-analytics.js?v=0.2.535';
 import {waitForBackupTask,backupCheckpoint} from './backup-cancel.js?v=0.2.392';
 import {mountFinance} from './finance.js?v=0.2.429';
@@ -25,7 +25,7 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {androidCosts,openCostReport} from './cost-report.js?v=0.2.535';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.392';
-import {mountReleaseHistory} from './release-history.js?v=0.2.537';
+import {mountReleaseHistory} from './release-history.js?v=0.2.538';
 import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,roiDrrLabel,roiDrrPercent,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.526';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
@@ -41,7 +41,7 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.537';
+const APP_VERSION='0.2.538';
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.433';
 import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.527';
@@ -952,7 +952,7 @@ function mountAnalytics(){
  }
  const saveReport=()=>db===database&&!recoveryRaw&&save();
  return mountAnalyticsWorkspace({
-  root:$('#analytics-workspace'),state:analyticsUiState,clusterPlanning:true,getState:()=>database.ozonAnalytics,
+  root:$('#analytics-workspace'),state:analyticsUiState,clusterPlanning:true,dayRows:true,getState:()=>database.ozonAnalytics,
   database,profitForRow:orderProfitLookup(),calculatePriceProfit,saveOrders:saveReport,savePrices:saveReport,
   getWbState:()=>database.wbAnalytics,
   mountProfit:options=>mountDailyProfit({...options,database,commitBuyouts:async(sellerId,data)=>{

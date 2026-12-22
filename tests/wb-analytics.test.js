@@ -130,8 +130,14 @@ test('shared report shows both totals and missing WB days, and uses the same dat
  assert.match(root.querySelector('.analytics-net').textContent,/1\s010,25/);
  assert.deepEqual([...root.querySelectorAll('.accrual-chart li span.accrual-wb')].map(el=>el.textContent),['810,25\u00a0₽','—']);
  assert.match(root.querySelector('.analytics-coverage').textContent,/Ozon 2\/2 · WB 1\/2 · итоги неполные/);
- const wbRow=root.querySelector('[data-analytics-group="wb"]').closest('tr');
- assert.deepEqual([...wbRow.querySelectorAll('td')].map(cell=>cell.textContent),['810,25\u00a0₽','—','810,25\u00a0₽']);
+ const wbColumn=root.querySelector('[data-analytics-group="wb"]').closest('th').cellIndex;
+ const periods=[...root.querySelectorAll('tbody tr,tfoot tr')];
+ assert.deepEqual(periods.map(row=>row.cells[wbColumn].textContent),['—','810,25\u00a0₽','810,25\u00a0₽']);
+ assert.deepEqual(periods.map(row=>row.cells[1].textContent.replace(/\s/g,'')),['100,00₽*','910,25₽','1010,25₽*']);
+ assert.match(periods[0].cells[0].textContent,/02\.11\.2026.*Ozon ✓ · WB —/);
+ root.querySelector('[data-analytics-group="wb"]').click();
+ assert.equal(root.querySelector('th[data-category][data-source="wb"]'),null);
+ assert.ok(root.querySelector('th[data-category][data-source="ozon"]'));
  root.querySelector('[data-analytics-mode="months"]').click();
  assert.match(root.querySelector('thead').textContent,/ноябрь 2026/);
  root.querySelector('[data-analytics-market="wb"]').click();
@@ -142,4 +148,38 @@ test('shared report shows both totals and missing WB days, and uses the same dat
  assert.equal(requests,1);
  dispose();
  dom.window.close();
+});
+
+test('daily Ozon charges open the exact articles for the selected date and month in both market views',()=>{
+ const {window}=new JSDOM('<main/>'),root=window.document.querySelector('main');
+ window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ window.HTMLDialogElement.prototype.close=function(){this.open=false;};
+ const row=(label,amount)=>({group:'other',label,amount});
+ const days=[
+  {date:dates[0],count:1,total:-100,rows:[row('Услуга А',-100)]},
+  {date:dates[1],count:2,total:-240,rows:[row('Услуга <Б>',-250),row('Услуга А',10)]}
+ ];
+ const close=mountAccrualAnalytics({root,getState:()=>({accounts:[{clientId:'1',days}]}),getWbState:()=>null,
+  getCredentials:()=>({ozonClient:'1'}),commitWbDays:async()=>true,now:()=>new Date('2026-11-02T12:00:00Z')});
+ const dialog=root.querySelector('dialog');
+ const open=row=>{
+  const index=root.querySelector('th[data-source="ozon"][data-category="other"]').cellIndex;
+  root.querySelector(row).cells[index].querySelector('button').click();
+  assert.ok(dialog.open);
+ };
+ open('tbody tr');
+ assert.match(dialog.textContent,/02\.11\.2026/);
+ assert.match(dialog.textContent,/Другие услуги и штрафы/);
+ assert.equal(dialog.querySelector('dt').textContent,'Услуга <Б>');
+ assert.deepEqual([...dialog.querySelectorAll('dd')].map(cell=>cell.textContent.replace(/\s/g,'')),['-2,50₽','0,10₽','-2,40₽']);
+ dialog.querySelector('button').click();
+ assert.equal(dialog.open,false);
+ root.querySelector('[data-analytics-market="ozon"]').click();
+ open('tfoot tr');
+ assert.match(dialog.textContent,/1–2 ноября 2026.*2 из 2 дней/);
+ assert.deepEqual([...dialog.querySelectorAll('dd')].map(cell=>cell.textContent.replace(/\s/g,'')),['-0,90₽','-2,50₽','-3,40₽']);
+ dialog.querySelector('button').click();
+ open('tbody tr:last-child');
+ assert.doesNotMatch(dialog.textContent,/Услуга <Б>/);
+ close();window.close();
 });

@@ -147,18 +147,56 @@ test('rate-limit wait can be stopped without saving and failed refresh keeps old
  root.querySelector('#analytics-refresh').click();await tick();assert.match(root.querySelector('[role=status]').textContent,/частоту/);root.querySelector('[data-analytics-stop]').click();await tick();assert.match(root.querySelector('[role=status]').textContent,/Остановлено/);assert.equal(commits,0);assert.equal(state.accounts[0].days[0],day);assert.equal(root.querySelector('#analytics-refresh').disabled,false);dispose();dom.window.close();
 });
 
-test('days are chronological columns with aligned detail rows, missing markers and period total',()=>{
+test('daily rows are newest first, with expandable articles, missing markers and month totals',()=>{
  const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
  const first=summarizeAccruals('2026-11-01',[sale],types),last={date:'2026-11-03',updatedAt:'2026-11-03T12:00:00Z',count:0,total:0,rows:[]};
  const dispose=mountOzonAnalytics({root,getState:()=>({accounts:[{clientId:'123',days:[first,last]}]}),getCredentials:()=>({ozonClient:'123'}),now:()=>new Date('2026-11-03T12:00:00Z'),onOpenApi:()=>{},commitDay:async()=>true});
- const headers=[...root.querySelectorAll('thead th')].map(e=>e.textContent);
- assert.match(headers[1],/01\.11\.2026/);assert.match(headers[2],/02\.11\.2026.*Не загружен/);assert.match(headers[3],/03\.11\.2026/);assert.match(headers[4],/Всего за период/);
- const revenue=[...root.querySelectorAll('tbody tr')].find(row=>row.querySelector('th').textContent==='Выручка');
- assert.deepEqual([...revenue.querySelectorAll('td')].map(e=>e.textContent.replace(/\s/g,'')),['80,00₽','—','0,00₽','80,00₽']);
- assert.equal(root.querySelectorAll('.analytics-net-row td').length,4);
- const button=root.querySelector('[data-analytics-group="sales"]');button.click();assert.equal(revenue.hidden,true);assert.equal(button.getAttribute('aria-expanded'),'false');button.click();assert.equal(revenue.hidden,false);
+ const table=root.querySelector('table');
+ assert.deepEqual([...table.tBodies[0].rows].map(row=>row.dataset.day),['2026-11-03','2026-11-02','2026-11-01']);
+ assert.match(table.rows[2].cells[0].textContent,/02\.11\.2026.*Не загружен/);
+ assert.match(table.tFoot.textContent,/1–3 ноября 2026/);
+ const column=index=>[...table.rows].slice(1).map(row=>row.cells[index].textContent.replace(/\s/g,''));
+ assert.deepEqual(column(1),['0,00₽','—','60,00₽','60,00₽*']);
+ const toggle=()=>root.querySelector('[data-analytics-group="sales"]');
+ toggle().click();
+ assert.equal(toggle().getAttribute('aria-expanded'),'true');
+ const revenue=[...table.tHead.rows[0].cells].find(cell=>cell.textContent.endsWith('Выручка'));
+ assert.deepEqual(column(revenue.cellIndex),['0,00₽','—','80,00₽','80,00₽']);
+ assert.deepEqual(column(revenue.cellIndex+1),['0б.','—','15б.','15б.']);
+ toggle().click();
+ assert.equal(toggle().getAttribute('aria-expanded'),'false');
+ assert.doesNotMatch(table.tHead.textContent,/Выручка/);
  root.querySelector('[data-analytics-mode="months"]').click();assert.equal(root.querySelectorAll('thead th').length,3);assert.match(root.querySelector('thead').textContent,/ноябрь 2026/);
  dispose();dom.window.close();
+});
+
+test('month selection respects Moscow today and leap years, custom ranges keep separate subtotals',()=>{
+ const {window}=new JSDOM('<main/>'),root=window.document.querySelector('main');
+ const days=['2024-02-29','2024-03-01'].map((date,i)=>({date,count:1,total:100+i,rows:[{group:'other',label:'Услуга',amount:100+i}]}));
+ const close=mountOzonAnalytics({root,getState:()=>({accounts:[{clientId:'1',days}]}),getCredentials:()=>({ozonClient:'1'}),now:()=>new Date('2024-03-01T22:00:00Z')});
+ const {month,from,to}=root.querySelector('form').elements;
+ const change=(input,value)=>{input.value=value;input.dispatchEvent(new window.Event('change'));};
+ const prev=root.querySelector('[data-prev-month]'),next=root.querySelector('[data-next-month]');
+ const dates=()=>[...root.querySelectorAll('tr[data-day]')].map(row=>row.dataset.day);
+ assert.equal(month.value,'2024-03');
+ assert.equal(next.disabled,true);
+ assert.deepEqual(dates(),['2024-03-02','2024-03-01']);
+ prev.click();
+ assert.deepEqual([from.value,to.value],['2024-02-01','2024-02-29']);
+ assert.equal(dates().length,29);
+ assert.equal(dates()[0],'2024-02-29');
+ assert.match(root.querySelector('tfoot').textContent,/февраль 2024/);
+ next.click();
+ change(from,'2024-02-29');
+ assert.equal(month.value,'');
+ assert.deepEqual(dates(),['2024-03-02','2024-03-01','2024-02-29']);
+ assert.deepEqual([...root.querySelectorAll('tbody .accrual-subtotal')].map(row=>row.cells[1].textContent.replace(/\s/g,'')),['1,01₽*','1,00₽']);
+ assert.match(root.querySelector('tbody .accrual-subtotal th').textContent,/1–2 марта 2024/);
+ assert.match(root.querySelector('tfoot').textContent,/Всего за период.*2,01/);
+ change(month,'2022-01');
+ assert.equal(prev.disabled,true);
+ assert.equal(dates().length,31);
+ close();window.close();
 });
 
 test('the top scrollbar follows table scrolling in both directions and hides when all columns fit',()=>{

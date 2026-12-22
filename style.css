@@ -1313,6 +1313,55 @@ main[data-workspace="analytics"]{max-width:none;padding-inline:clamp(16px,2vw,28
 @media(max-width:660px){.analytics-summary{grid-template-columns:minmax(0,1fr)}.analytics-summary-block,.analytics-net{padding:14px}}
 @media(max-width:600px){.analytics-controls{display:grid;grid-template-columns:1fr 1fr}.analytics-controls label{min-width:0}.analytics-controls button{grid-column:1/-1}.analytics-view{display:grid;grid-template-columns:1fr;width:100%}.analytics-table th:first-child{width:145px;min-width:145px;max-width:145px}.analytics-table :is(th,td){padding:10px}.analytics-table .analytics-detail-row th{padding-left:20px}.analytics-table td{min-width:140px}.analytics-table-scroll{max-height:75vh}}
 .analytics-market-view{display:flex}
+.accrual-month{display:flex;align-items:end;gap:10px;flex:1.5;min-width:298px}
+.accrual-month button{width:44px;height:44px;flex:none;padding:0;font-size:23px}
+.analytics-controls:has(.accrual-month) input{margin:0;height:44px;font-size:14px}
+.accrual-tip{font-size:13px;color:#516356;line-height:1.5;margin:0 0 12px}
+.analytics-table.accrual-days :is(th,td){min-width:106px;width:auto;max-width:none;padding:10px 12px;line-height:1.35}
+.analytics-table.accrual-days th:first-child{width:134px;min-width:134px;max-width:134px}
+.analytics-table.accrual-days th[data-source]{max-width:123px}
+.analytics-table.accrual-days th[data-category="promotion"]{max-width:145px}
+.analytics-table.accrual-days th:is([data-category="commission"],.accrual-detail){max-width:172px}
+.analytics-table.accrual-days thead th{vertical-align:bottom;overflow-wrap:anywhere;white-space:normal}
+.accrual-days thead th[data-source]{border-top:3px solid #82a6bc;background:#edf4f8;color:#274c65}
+.accrual-days thead th[data-source="wb"]{border-top-color:#aa92b4;background:#f6f0f8;color:#61476d}
+.analytics-table.accrual-days small{display:block;font-size:12px;line-height:1.35;margin:0;color:inherit;font-weight:500}
+.accrual-days thead th small{margin-bottom:4px;opacity:.85}
+.accrual-days tbody th small{color:#8a5412;margin-top:3px}
+.accrual-days th button{display:flex;align-items:center;justify-content:flex-end;gap:4px;min-height:44px;width:100%;padding:6px;white-space:normal;overflow-wrap:normal;text-align:right;font-size:14px;font-weight:700;color:inherit;border:1px solid #3146532b;background:#ffffffa8}
+.accrual-days th button span{font-size:18px;font-weight:500;line-height:1}
+.accrual-days th button:hover{background:#fff;border-color:currentColor}
+.analytics-table.accrual-days :is(th:has(button),td:has(button)){padding:5px 6px}
+.accrual-days td button{display:block;min-width:100%;min-height:44px;font-weight:inherit;font-size:14px;text-align:right;white-space:nowrap;color:inherit;background:transparent;border:0;padding:8px 6px;text-decoration:underline;text-decoration-color:#65816c9c;text-underline-offset:4px}
+.accrual-days td button:hover{background:#e2edde;text-decoration-color:currentColor}
+.accrual-days button:focus-visible,.accrual-month button:focus-visible,.accrual-breakdown button:focus-visible{outline:2px solid #426448;outline-offset:1px}
+.accrual-days td.accrual-source{background:#f4f8fb;font-weight:650}
+.accrual-days tbody tr:not(.accrual-subtotal) td.accrual-source[data-source="wb"]{background:#faf6fb}
+.accrual-days td.accrual-day-total{background:#f1f5ea;font-weight:750}
+.accrual-days td.accrual-warning{background:#fff5e3;color:#7a4916}
+.accrual-days tbody tr:not(.accrual-subtotal):hover :is(th,td){background:#f1f5ed}
+.accrual-days tr.accrual-subtotal :is(th,td){background:#eaf0e4;font-weight:700;border-top:1px solid #c6d5bd}
+.accrual-days tfoot tr.accrual-subtotal :is(th,td){position:sticky;bottom:0;background:#dfead6;border-bottom:0;z-index:2}
+.accrual-days tfoot tr.accrual-subtotal th:first-child{z-index:3}
+.accrual-days .accrual-subtotal th::first-letter{text-transform:uppercase}
+.accrual-breakdown{width:min(540px,94vw);padding:22px;max-height:88dvh}
+.accrual-breakdown::backdrop{background:#13251d66}
+.accrual-breakdown h2{font-size:21px;margin:6px 0 18px;line-height:1.25}
+.accrual-breakdown p{font-size:14px;line-height:1.5;color:#536258;margin:0}
+.accrual-breakdown dl{display:grid;gap:0;margin:0 0 16px}
+.accrual-breakdown dl>div{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 14px;padding:12px 0;border-top:1px solid #dfe5d8}
+.accrual-breakdown dt{flex:1;min-width:min(100%,130px);overflow-wrap:anywhere;line-height:1.4}
+.accrual-breakdown dd{margin:0 0 0 auto;font-weight:650;font-variant-numeric:tabular-nums}
+.accrual-breakdown dl>div:last-child{padding:14px 12px;border:0;border-radius:10px;background:#edf4e7;font-weight:700}
+.accrual-breakdown button{display:block;min-height:44px;min-width:110px;margin:20px 0 0 auto}
+@media(max-width:600px){
+ .analytics-controls:has(.accrual-month){grid-template-columns:repeat(2,minmax(0,1fr))}
+ .accrual-month{grid-column:1/-1;min-width:0}
+ .analytics-controls:has(.accrual-month) input{padding-inline:6px}
+ .analytics-table.accrual-days th:first-child{width:113px;min-width:113px;max-width:113px;padding-inline:8px}
+ .analytics-table.accrual-days :is(th,td){min-width:104px}
+ .accrual-breakdown{padding:18px}
+}
 .analytics-cluster-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
 .analytics-cluster-controls label{min-width:0}
 .analytics-cluster-controls :is(input,select){width:100%;min-width:0;margin:0}

@@ -1,5 +1,5 @@
 import {profitReport,financeCoverage,financeUpdates,collectBuyouts,pendingReason} from './daily-finance.js?v=0.2.537';
-import {accrualLoaders} from './ozon-analytics-ui.js?v=0.2.537';
+import {accrualLoaders} from './ozon-analytics-ui.js?v=0.2.538';
 import {costItems} from './cost-report.js?v=0.2.535';
 import {orderRequest} from './marketplace-orders.js?v=0.2.537';
 import {wbSellerId,wbAccrualDays,wbReportWait} from './wb-analytics.js?v=0.2.535';
