@@ -48,7 +48,7 @@ export function feeGroup(name) {
  return 'other';
 }
 export function summarizeAccruals(date,accruals,types,updatedAt=new Date().toISOString()) {
- const rows=new Map(); let total=0, count=0; let credited=0,held=0,buyoutRevenue=0; const buyouts=[];
+ const rows=new Map(); let total=0, count=0; let credited=0,held=0,buyoutRevenue=0; const buyouts=[],refunds=[];
  const seen=new Map();
  const add=(group,label,amount)=>{ if(amount>0)credited+=amount;else held-=amount;
   if(!amount)return;
@@ -111,18 +111,22 @@ export function summarizeAccruals(date,accruals,types,updatedAt=new Date().toISO
   });
   for(const {price,bonus,partner,commission,product} of products){
    const revenue=priceIncludesLoyalty?price-bonus-partner:price;
+   const single=accrual.posting.products.length===1;
+   const posting=String(accrual.posting.posting_number??accrual.posting.number??'').trim();
+   const line={sku:String(product.sku??(single?accrual.sku:'')??''),
+    article:String(product.offer_id??'').trim(),...(posting?{posting}:{}),
+    quantity:Number(product.quantity??(single?accrual.quantity:null))};
    if(price>0){
     buyoutRevenue+=revenue;
-    const single=accrual.posting.products.length===1;
     // Both amounts cover the whole line. A reported seller price already
     // includes the compensation. Reconstruct only reconciled points sales.
     const sellerAmount=sellerPrice(product.commission.seller_price);
     const reconciled=priceIncludesLoyalty||(loyaltyTotal!==0&&reportedTotal===totalBeforeAddingLoyalty+loyaltyTotal);
     const calculated=sellerAmount==null&&bonus>0&&partner>=0&&reconciled;
-    buyouts.push({sku:String(product.sku??(single?accrual.sku:'')??''),
-      article:String(product.offer_id??'').trim(),paid:revenue,
-      sellerAmount:calculated?revenue+bonus+partner:sellerAmount,calculated,points:bonus,
-      quantity:Number(product.quantity??(single?accrual.quantity:null))});
+    buyouts.push({...line,paid:revenue,
+      sellerAmount:calculated?revenue+bonus+partner:sellerAmount,calculated,points:bonus});
+   }else if(price<0&&revenue<=0){
+    refunds.push({...line,quantity:Math.abs(line.quantity),paid:-revenue});
    }
    const group=revenue+bonus+partner<0?'returns':'sales';
    add(group,group==='returns'?'Возврат выручки':'Выручка',revenue);
@@ -135,7 +139,7 @@ export function summarizeAccruals(date,accruals,types,updatedAt=new Date().toISO
  const allocated=[...rows.values()].reduce((sum,row)=>sum+row.amount,0);
  // Preserve the API total even if Ozon adds a new field or an undisclosed adjustment.
  add('unclassified','Разница между итогом Ozon и расшифрованными статьями',total-allocated);
- return {date,updatedAt,count,total,credited,held,buyouts,buyoutRevenue,breakdownVersion:accrualBreakdownVersion,rows:[...rows.values()]};
+ return {date,updatedAt,count,total,credited,held,buyouts,buyoutRevenue,refunds,breakdownVersion:accrualBreakdownVersion,rows:[...rows.values()]};
 }
 export async function fetchAccrualDay(date,request,types,{signal,onPage=()=>{}}={}) {
  let last_id='';const cursors=new Set(),accruals=[];

@@ -83,6 +83,7 @@ test('loyalty already included in the sale or refund amount is split out once pe
  };
  const day=summarizeAccruals(sale.date,[sale,saleWithLoyalty,refundWithLoyalty],types);
  assert.deepEqual(day.buyouts.map(item=>item.paid),[8000,8000]);
+ assert.deepEqual(day.refunds.map(item=>item.paid),[8000]);
  assert.equal(day.buyoutRevenue,16000);
  const amounts=group=>day.rows.filter(row=>row.group===group).map(row=>row.amount);
  assert.deepEqual(amounts('sales'),[16000,3000,1000]);

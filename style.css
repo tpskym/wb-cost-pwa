@@ -1827,6 +1827,7 @@ dialog.photo-batch{width:min(92vw,780px);max-height:90dvh;overflow:auto;padding:
 .profit-scroll tfoot :is(th,td){position:sticky;bottom:0;background:#edf2e8;font-weight:700;z-index:2}
 .profit-scroll tr:not(.profit-missing) td:last-child{font-weight:750;background:#f5f8f1}
 .profit-scroll tr.profit-missing td{text-align:left;color:#885417;background:#fff9ed;font-size:13px;padding:8px 12px}
+.profit-missing td>span{display:block;position:sticky;left:12px;white-space:normal;max-width:min(820px,65vw)}
 .profit-scroll td.profit-cost{padding:0 6px}
 .profit-cost button{width:100%;min-height:44px;padding:10px 6px;border:0;background:transparent;color:#32593b;text-align:right;font-size:14px;font-weight:inherit;text-decoration:underline;text-decoration-color:#6d946f;text-underline-offset:4px}
 .profit-cost button:hover{background:#e5efdf;text-decoration-color:currentColor}

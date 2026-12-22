@@ -2,8 +2,8 @@ import {marketRequest,redact} from './marketplace-api.js?v=0.2.418';
 import {dayKey,validDay} from './ozon-analytics.js?v=0.2.392';
 import {openFunnelProductPicker,resolveOzonProductSkus,resolveOzonSkus} from './sales-funnel.js?v=0.2.440';
 import {actionIcon,confirmAction} from './listing-fields.js?v=0.2.433';
-import {campaignSnapshot,hiddenArchivedCampaigns,groupCampaignProducts,loadRecentOzonQueries,promotionDays,promotionNoteLimit,promotionSummaryDays,queryTextLimit,readPastedOzonQueries,recentQueryPeriod,sellerQueriesPerSku,shiftDay} from './ozon-promotion.js?v=0.2.524';
-import {loadOzonPerformance,performanceCredentials,performanceRequest,performanceStart,savePerformanceCredentials} from './ozon-performance.js?v=0.2.524';
+import {adRatio,periodRatio,campaignSnapshot,hiddenArchivedCampaigns,groupCampaignProducts,loadRecentOzonQueries,promotionDays,promotionNoteLimit,promotionSummaryDays,queryTextLimit,readPastedOzonQueries,recentQueryPeriod,sellerQueriesPerSku,shiftDay} from './ozon-promotion.js?v=0.2.542';
+import {loadOzonPerformance,performanceCredentials,performanceRequest,performanceStart,savePerformanceCredentials} from './ozon-performance.js?v=0.2.542';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const formatNumber=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
@@ -26,7 +26,8 @@ const dailyMetrics=[
  ['Заказы других вариантов',m=>m.modelOrders],['Продажи других вариантов',m=>m.modelSales,'₽'],
  ['Заказано на сумму',m=>m.totalSales,'₽'],
  ['Цена добавления в корзину',m=>ratio(m.expense,m.cart),'₽','average'],['Цена заказа',m=>ratio(m.expense,m.orders),'₽','average'],
- ['ДРР по продажам товара',m=>ratio(m.expense,m.sales,100),'%','average'],['Общий ДРР',m=>ratio(m.expense,m.totalSales,100),'%','average']
+ ['Продажи с вариантами',m=>m.attributedSales,'₽'],
+ ['ДРР',m=>m,'%','attributedSales'],['ДРР по продажам товара',m=>m,'%','sales'],['Общий ДРР',m=>m,'%','totalSales']
 ];
 
 function queryMarkup(report){
@@ -104,7 +105,11 @@ function mergeDailyRows(saved,received){
   const id=key(row),previous=rows.get(id);
   const changed=previous?.skus&&row.skus&&
    (row.skus.length!==previous.skus.length||row.skus.some(sku=>!previous.skus.includes(sku)));
-  rows.set(id,previous&&!changed?{...previous,...Object.fromEntries(Object.entries(row).filter(([,value])=>value!==null))}:row);
+  const merged=previous&&!changed?{...previous,...Object.fromEntries(Object.entries(row).filter(([,value])=>value!==null))}:row;
+  // A fresh direct amount and an older variant amount may be combined
+  // only for one SKU. Never reuse a stale derived denominator.
+  if(merged!==row&&row.attributedSales==null)delete merged.attributedSales;
+  rows.set(id,merged);
  }
  return [...rows.values()];
 }
@@ -145,6 +150,10 @@ function aggregateMetricValues(values,aggregation){
 const periodTotalHeader='<th scope="col" class="promotion-period-total" title="Итого за выбранные даты">Итого</th>';
 
 function metricCells(values,unit,aggregation){
+ if(['attributedSales','sales','totalSales'].includes(aggregation)){
+  return values.map(metrics=>`<td>${display(adRatio(metrics,aggregation),unit)}</td>`).join('')+
+   `<td class="promotion-period-total" title="Расход за период / продажи за период">${display(periodRatio(values,aggregation),unit)}</td>`;
+ }
  const title=aggregation==='average'?'Среднее по дням':'Сумма по дням';
  return values.map(value=>`<td>${display(value,unit)}</td>`).join('')+
   `<td class="promotion-period-total" title="${title}">${display(aggregateMetricValues(values,aggregation),unit)}</td>`;
@@ -193,7 +202,7 @@ function cartChartMarkup(days,summary){
 
 function summaryMarkup(days,summary,dateHeaders){
  if(!summary.size)return '<p class="analytics-empty">Нет статистики за выбранный период.</p>';
- return `<p class="promotion-caption">Суммы по доступным данным. Средние по кампаниям учитывают нулевые значения.</p>
+ return `<p class="promotion-caption">ДРР за ${summary.size} из ${days.length} дн. · расход с НДС / продажи из рекламы с другими вариантами. Учитываем архивные кампании и расходы в дни без заказов. Общий ДРР доступен, когда Ozon передал сумму всех заказов.</p>
  <div class="analytics-cluster-results promotion-summary-scroll" role="region" aria-label="${dailyViewLabels.summary}" tabindex="0">
   <table class="analytics-cluster-table promotion-period-table promotion-summary-table" data-promotion-table="summary">
    <thead><tr><th scope="col">Показатель</th>${dateHeaders}${periodTotalHeader}</tr></thead>
@@ -385,6 +394,7 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
   <div data-promotion-section="daily" hidden>
    <div class="promotion-actions">
     <button type="button" class="primary" data-load-performance>Загрузить из Ozon</button>
+    <button type="button" data-promotion-month>С начала месяца по вчера</button>
     <button type="button" data-refresh-performance-last>Обновить последний день</button>
     <div class="promotion-campaign-control">
      <span id="promotion-campaign-label">Кампании</span>
@@ -421,6 +431,15 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
  const manualEntry=$('[data-manual-queries]'),manualForm=$('[data-manual-query-form]');
  const manualText=manualForm.elements.phrases,manualSave=manualForm.querySelector('button'),manualResults=$('[data-manual-query-results]');
  const performanceButton=$('[data-load-performance]'),performanceSetup=$('[data-performance-setup]');
+ const monthButton=$('[data-promotion-month]');
+ monthButton.onclick=()=>{
+  syncDailyToday();
+  to.value=shiftDay(dailyToday,-1);
+  from.value=to.value.slice(0,7)+'-01';
+  remember({target:from});
+  message('');
+  draw();
+ };
  const lastDayButton=$('[data-refresh-performance-last]');
  const waitControls=$('[data-performance-wait]'),countdown=$('[data-performance-timer]'),stopButton=$('[data-stop-performance]');
  const performanceForm=$('[data-performance-credentials]'),removePerformanceAccess=$('[data-remove-performance-access]');
@@ -524,7 +543,7 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
   form.classList.toggle('promotion-daily-filters',active==='daily');
   form.querySelectorAll('[data-promotion-dates]').forEach(label=>label.hidden=active==='queries');
   manualText.disabled=manualSave.disabled=Boolean(pending);
-  performanceButton.disabled=Boolean(pending);
+  monthButton.disabled=performanceButton.disabled=Boolean(pending);
   const validLastDay=validFrom(filters.to)&&validFrom(filters.from)&&filters.to>=filters.from;
   lastDayButton.disabled=performanceButton.disabled||!validLastDay;
   lastDayButton.title=validLastDay?'Обновить статистику за '+dateLabel(filters.to):'';

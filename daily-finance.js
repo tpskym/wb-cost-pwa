@@ -103,11 +103,87 @@ export function closedOzonDay(row,date){
   return Date.parse(row?.updatedAt)>=Date.parse(date+'T00:00:00+03:00')+86400000
 }
 
+// Money, including the reversal and logistics, stays on the settlement date.
+// Only the units and estimated tax base change on the original sale date.
+function sameProduct(item,refund){
+  if(item.article&&refund.article&&item.article!==refund.article)return false
+  return item.sku&&refund.sku?item.sku===refund.sku:!!item.article&&item.article===refund.article
+}
+
+function ozonSales(days){
+  const index=new Map(days.map(day=>[day.date,{...day}]))
+  const closed=[...index.values()].filter(day=>closedOzonDay(day,day.date)).sort((a,b)=>a.date.localeCompare(b.date))
+  const postings=new Map()
+  for(const day of closed){
+    if(!Array.isArray(day.refunds)&&day.rows?.some(r=>r.group==='returns'&&r.amount<0))day.needsRefunds=true
+    for(const item of day.buyouts??[]){
+      if(!item.posting)continue
+      if(!postings.has(item.posting))postings.set(item.posting,new Set())
+      postings.get(item.posting).add(day)
+    }
+  }
+  for(const day of closed){
+    for(const refund of Array.isArray(day.refunds)?day.refunds:[]){
+      const {posting,quantity,paid}=refund
+      const candidates=[]
+      if(Number.isSafeInteger(quantity)&&quantity>0&&Number.isSafeInteger(paid)&&paid>=0){
+        // Without a posting number only a reversal on the same day at
+        // the same unit price can be paired. Never guess across shipments.
+        for(const sale of posting?postings.get(posting)??[]:[day]){
+          if(sale.date>day.date||!(ozonPaid(sale)>=paid))continue
+          for(const item of sale.buyouts??[]){
+            if((posting||'')!==(item.posting||''))continue
+            if(!sameProduct(item,refund))continue
+            if(!Number.isSafeInteger(item.quantity)||item.quantity<quantity||!Number.isSafeInteger(item.paid))continue
+            if(!Number.isSafeInteger(item.paid*quantity)||item.paid*quantity!==paid*item.quantity)continue
+            candidates.push({sale,item})
+          }
+        }
+      }
+      // Before refund details were saved, posting numbers were absent.
+      // Flag possible original sale dates for a reload, never for a deduction.
+      if(posting&&!candidates.length){
+        for(const sale of closed){
+          if(sale.date>day.date)break
+          if(Array.isArray(sale.refunds))continue
+          if(sale.buyouts?.some(item=>!item.posting&&sameProduct(item,refund)&&item.quantity>=quantity&&
+             (item.paid==null||item.paid*quantity===paid*item.quantity)))sale.needsRefunds=true
+        }
+      }
+      const first=candidates[0]
+      if(!first||candidates.some(({sale,item})=>sale!==first.sale||item.sku!==first.item.sku||
+        item.article!==first.item.article||item.sellerAmount!==first.item.sellerAmount||item.points!==first.item.points)){
+        day.unmatchedRefunds=(day.unmatchedRefunds??0)+1
+        continue
+      }
+      const {sale,item}=first
+      const left=item.quantity-quantity
+      const portion=value=>value==null?value:Math.round(value*left/item.quantity)
+      sale.buyoutRevenue=ozonPaid(sale)-paid
+      sale.buyouts=sale.buyouts.flatMap(line=>line!==item?[line]:left?[{...item,quantity:left,paid:item.paid-paid,
+        sellerAmount:portion(item.sellerAmount),points:portion(item.points)}]:[])
+      sale.returned=(sale.returned??0)+quantity
+      if(sale!==day)day.priorReturns=(day.priorReturns??0)+quantity
+    }
+  }
+  return index
+}
+
+function refundNote(day){
+  if(!day)return ''
+  return [
+    day.needsRefunds?'Ozon · для сверки возвратов нажмите «Догрузить пропуски».':'',
+    day.returned?'Возврат Ozon · '+day.returned+' шт. вернули в запас. Себестоимость и база 4% уменьшены.':'',
+    day.priorReturns?'Возврат Ozon · '+day.priorReturns+' шт. учтены в день продажи.':'',
+    day.unmatchedRefunds?'Возвраты Ozon без точного совпадения с продажей · '+day.unmatchedRefunds+'. Проверьте и обновите день продажи в «Начислениях».':''
+  ].filter(Boolean).join(' ')
+}
+
 export function financeReports(db,keys){
   const wb=db.wbAnalytics?.accounts?.[wbSellerId(keys.wbToken)]??[]
   const ozon=db.ozonAnalytics?.accounts?.find(a=>a.clientId===keys.ozonClient)?.days??[]
   const sales=db.wbBuyouts?.days??(db.wbBuyouts?[db.wbBuyouts]:[])
-  return {wb:new Map(wb.map(r=>[r.date,wbEarningsDay(r)])),ozon:new Map(ozon.map(r=>[r.date,r])),
+  return {wb:new Map(wb.map(r=>[r.date,wbEarningsDay(r)])),ozon:ozonSales(ozon),
     sales:new Map(sales.map(r=>[r.day,r]))}
 }
 
@@ -128,7 +204,8 @@ function daily(data,prices,keys,day,status,buyouts){
   }
   const tax=base==null?null:Math.round(base*taxRate/100)
   const noPrice=!!connected&&!missing.length&&tax==null
-  const reason=status.reason||(pending.length?'Ждём отчёт '+pending.join(' + '):noPrice?'Нет цены выкупа':'')
+  const refundPending=!!(ozon?.needsRefunds||ozon?.unmatchedRefunds)
+  const reason=status.reason||(pending.length?'Ждём отчёт '+pending.join(' + '):noPrice?'Нет цены выкупа':refundPending?'Проверьте возвраты Ozon':'')
   const stamp=Math.max(0,...[wb,ozon,sales].map(d=>Date.parse(d?.updatedAt)||0))
   // Calculate in integer kopecks, including only the connected accounts.
   const gross=connected&&!pending.length?(wbCredit??0)-(wbHeld??0)+(ozonCredit??0)-(ozonHeld??0):null
@@ -137,7 +214,8 @@ function daily(data,prices,keys,day,status,buyouts){
     const amount=gross-value.cost-tax
     if(Number.isSafeInteger(amount))net=amount
   }
-  return {day,gross,net,tax,taxRate,noPrice,stamp,wbCredit,wbHeld,ozonCredit,ozonHeld,...value,reason,
+  const note=refundNote(ozon)
+  return {day,gross,net,tax,taxRate,noPrice,stamp,wbCredit,wbHeld,ozonCredit,ozonHeld,...value,reason,...(note?{refundNote:note,refundPending}:{}),
     partial:!!reason||value.cost==null,failed:!stamp||!!status.failed}
 }
 
@@ -203,7 +281,7 @@ export function financeCoverage(db,keys,range){
   }
   if(keys.ozonKey)add('ozon',date=>{
     const row=reports.ozon.get(date)
-    return Array.isArray(row?.buyouts)&&ozonPaid(row)!=null&&
+    return Array.isArray(row?.buyouts)&&!row.needsRefunds&&ozonPaid(row)!=null&&
       closedOzonDay(row,date)
   })
   return sources

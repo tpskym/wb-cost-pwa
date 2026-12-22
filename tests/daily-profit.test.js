@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
-import {profitReport,collectBuyouts,financeUpdates} from '../daily-finance.js';
+import {profitReport,collectBuyouts,financeUpdates,financeCoverage} from '../daily-finance.js';
 import {mountDailyProfit} from '../profit-report.js';
 import {orderRequest} from '../marketplace-orders.js';
 import {blankProduct} from '../calc.js';
@@ -470,4 +470,68 @@ test('Начисления · догрузка WB не открывает окн
  await pending
  assert.equal(dialog.open,false)
  close()
+})
+
+test('Ozon · возврат снимает только выкуп в исходном месяце, денежное сторно и доставка остаются',()=>{
+ const line={posting:'demo',article:'A',sku:'42',quantity:2,paid:18000,sellerAmount:22000,points:4000}
+ const sold={...ozon,date:'2026-10-31',buyouts:[line],buyoutRevenue:18000,credited:18000,held:1000,total:17000}
+ const returned={...ozon,buyouts:[],buyoutRevenue:0,refunds:[{...line,quantity:1,paid:9000}],credited:0,held:9300,total:-9300}
+ const db={ozonAnalytics:{accounts:[{clientId:'007',days:[returned,sold]}]},unitCosts:{items:[{article:'A',costKop:2000}]}}
+ const before=structuredClone(db)
+ const read=dates=>profitReport(db,{...keys,wbToken:''},dates,{includeBuyouts:true})
+ const sale=read([sold.date]).rows[0]
+ assert.deepEqual([sale.gross,sale.cost,sale.tax,sale.net,sale.taxBases.ozon],[17000,2000,360,14640,9000])
+ assert.deepEqual(sale.buyouts.map(i=>[i.quantity,i.sellerAmount,i.points]),[[1,11000,2000]])
+ const reversal=read([date]).rows[0]
+ assert.deepEqual([reversal.gross,reversal.cost,reversal.tax,reversal.net],[-9300,0,0,-9300])
+ assert.match(reversal.refundNote,/день продажи/)
+ assert.equal(read([date,sold.date]).totals.net,5340)
+ assert.deepEqual(db,before)
+ returned.refunds[0].posting='other'
+ assert.equal(read([sold.date]).totals.cost,4000)
+ assert.match(read([date]).rows[0].refundNote,/без точного/)
+ returned.refunds[0].posting='demo'
+ returned.updatedAt=date+'T03:00:00Z'
+ assert.equal(read([sold.date]).totals.cost,4000)
+})
+
+test('Ozon · одинаковые выкупы и сторно в один день, лишняя строка и старый отчёт',()=>{
+ const line={article:'A',quantity:1,paid:8050,sellerAmount:11000}
+ const day={...ozon,buyouts:[{...line},{...line}],buyoutRevenue:16100,credited:16100,held:16400,total:-300,
+   refunds:[line,line,line],rows:[{group:'returns',label:'Возврат выручки',amount:-16100}]}
+ const db={ozonAnalytics:{accounts:[{clientId:'007',days:[day]}]},unitCosts:{items:[{article:'A',costKop:2000}]}}
+ const only={...keys,wbToken:''}
+ const read=()=>profitReport(db,only,[date],{includeBuyouts:true}).rows[0]
+ const result=read()
+ assert.deepEqual([result.gross,result.tax,result.cost,result.net,result.buyouts],[-300,0,0,-300,[]])
+ assert.match(result.refundNote,/2 шт.*без точного/)
+ day.refunds=[{...line,paid:8051},{...line,quantity:0}]
+ assert.deepEqual([read().cost,read().tax],[4000,644])
+ delete day.refunds
+ assert.match(read().refundNote,/Догрузить пропуски/)
+ assert.deepEqual(financeCoverage(db,only,{dates:[date]})[0].missing,[date])
+ day.refunds=[]
+ day.rows=[{group:'delivery',amount:-300}]
+ assert.deepEqual(financeCoverage(db,only,{dates:[date]})[0].missing,[])
+ assert.equal(read().cost,4000)
+})
+
+test('Ozon · догрузка старого дня продажи до точного совпадения и отмена без выкупа',()=>{
+ const only={...keys,wbToken:''}
+ const line={sku:'demo',quantity:1,paid:5000,posting:'sample'}
+ const sale={...ozon,buyouts:[{sku:'demo',quantity:1}]}
+ const reversal={...ozon,date:next,buyouts:[],buyoutRevenue:0,refunds:[line],credited:0,held:5200,total:-5200}
+ const db={ozonAnalytics:{accounts:[{clientId:'007',days:[sale,reversal]}]},unitCosts:{items:[{article:'A',costKop:300,ozonSkus:['demo']}]}}
+ const gaps=()=>financeCoverage(db,only,{dates:[date,next]})[0].missing
+ const read=()=>profitReport(db,only,[date,next])
+ assert.deepEqual(gaps(),[date])
+ assert.equal(read().totals.cost,300)
+ assert.ok(read().rows.every(row=>row.refundPending&&row.partial))
+ Object.assign(sale,{refunds:[],buyouts:[line]})
+ assert.deepEqual(gaps(),[])
+ assert.deepEqual([read().totals.cost,read().totals.tax,read().totals.net],[0,0,-700])
+ Object.assign(reversal,{refunds:[],held:200,total:-200,rows:[{group:'delivery',amount:-200}]})
+ const cancel=read().rows.find(row=>row.day===next)
+ assert.deepEqual([cancel.cost,cancel.tax,cancel.net,cancel.refundNote],[0,0,-200,undefined])
+ assert.equal(read().totals.cost,300)
 })

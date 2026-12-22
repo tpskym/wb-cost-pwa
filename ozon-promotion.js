@@ -206,10 +206,33 @@ function dayFromCell(value){
  return dates?.length&&dates[0]&&dates.every(date=>date===dates[0])?dates[0]:null;
 }
 
+// Resolve each SKU before aggregation. Total order value is a different
+// metric and must never stand in for revenue attributed to the campaign.
+function attributedSales(row){
+ if(row.attributedSales!==undefined)return row.attributedSales;
+ if(row.skus?.length>1)return null; // older grouped reports may contain partial amounts
+ const direct=row.sales??(row.orders===0?0:null);
+ const variants=row.modelSales??(row.modelOrders>0?null:0);
+ return direct==null||variants==null?null:direct+variants;
+}
+export function adRatio(metrics,field='attributedSales'){
+ return metrics?.expense!=null&&metrics[field]>0?metrics.expense/metrics[field]*100:null;
+}
+export function periodRatio(entries,field='attributedSales'){
+ let expense=0,sales=0;
+ for(const entry of entries){
+  if(!entry)continue;
+  if(entry.expense==null||entry[field]==null)return null;
+  expense+=entry.expense;
+  sales+=entry[field];
+ }
+ return sales>0?expense/sales*100:null;
+}
 function sumMetrics(entries,availableOnly=false){
- return Object.fromEntries(fieldKeys.map(key=>{
-  const values=entries.map(row=>row[key]).filter(value=>value!==null);
-  return [key,values.length&&(availableOnly||values.length===entries.length)?
+ return Object.fromEntries([...fieldKeys,'attributedSales'].map(key=>{
+  const values=entries.map(row=>key==='attributedSales'?attributedSales(row):row[key]).filter(value=>value!=null);
+  const strict=['expense','attributedSales','sales','totalSales'].includes(key);
+  return [key,values.length&&((availableOnly&&!strict)||values.length===entries.length)?
    values.reduce((sum,value)=>sum+value,0):null];
  }));
 }
@@ -382,7 +405,8 @@ export function validateOzonPromotion(state){
  function validateRows(rows,period){
   const campaignDays=new Set();
   for(const row of rows){
-   if(!row||typeof row.campaignId!=='string'||!skuId(row.campaignId)||!validDay(row.day)||
+   if(!row||row.attributedSales!=null&&(!Number.isFinite(row.attributedSales)||row.attributedSales<0)||
+      typeof row.campaignId!=='string'||!skuId(row.campaignId)||!validDay(row.day)||
     (period&&(row.day<period.from||row.day>period.to))||
     !fieldKeys.every(key=>row[key]===null||Number.isFinite(row[key])&&row[key]>=0))invalid();
    const key=JSON.stringify([row.campaignId,row.day]);

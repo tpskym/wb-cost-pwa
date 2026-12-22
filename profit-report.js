@@ -1,9 +1,9 @@
-import {profitReport,financeCoverage,financeUpdates,collectBuyouts,pendingReason,ozonPaid} from './daily-finance.js?v=0.2.541';
-import {accrualLoaders} from './ozon-analytics-ui.js?v=0.2.541';
+import {profitReport,financeCoverage,financeUpdates,collectBuyouts,pendingReason,ozonPaid} from './daily-finance.js?v=0.2.542';
+import {accrualLoaders} from './ozon-analytics-ui.js?v=0.2.542';
 import {costItems} from './cost-report.js?v=0.2.535';
 import {orderRequest} from './marketplace-orders.js?v=0.2.537';
 import {wbSellerId,wbAccrualDays,wbReportWait} from './wb-analytics.js?v=0.2.535';
-import {dayKey,dateRange} from './ozon-analytics.js?v=0.2.541';
+import {dayKey,dateRange} from './ozon-analytics.js?v=0.2.542';
 
 const fields=[
  ['wbCredit','Начисления WB'],['wbHeld','Удержания WB'],
@@ -110,6 +110,7 @@ function showBuyouts(dialog,row,products,period,credit){
  dialog.innerHTML=`<div class="buyout-heading"><div><h2>${title}</h2><p>${period}</p></div>
    <button type="button" autofocus>Закрыть</button></div>
    ${credit?`<div class="buyout-credit"><span>Начислено ${markets[credit.market]}</span><strong>${money(row[credit.market+'Credit'])}</strong></div>`:''}
+   ${row.refundNote&&(!credit||ozon)?`<p>${row.refundNote}</p>`:''}
    ${lines?`<div class="buyout-list" tabindex="0" role="region" aria-label="Выкупленные товары">
     <table><thead><tr><th scope="col">Товар</th><th scope="col">Количество</th><th scope="col">${priceLabel}</th><th scope="col">Сумма</th></tr></thead>
     <tbody>${lines}</tbody></table></div>`:incomplete?'':'<p>За этот период выкупов не было.</p>'}
@@ -142,6 +143,7 @@ export function mountDailyProfit(options){
   <details><summary>Как считается прибыль</summary>
    <p>Из начислений вычитаем удержания обеих подключённых площадок, себестоимость выкупленных товаров по текущим расчётам и расчётный налог. Пополнения баланса WB в штрафах и прочих удержаниях исключены.</p>
    <p>Для оценки НПД берём 4% от оплаты покупателей после скидок, до вычета комиссий. Баллы за скидки Ozon к оплате не прибавляем. Округляем налог за день по обеим площадкам вместе. В расшифровке начислений можно сравнить сумму по ценам продавца с базой для 4%. Возвраты и выкупы самим WB сверяйте по документам в разделе «Налоги».</p>
+   <p>При совпадении возврата Ozon с выкупом считаем товар пригодным для повторной продажи. Убираем его себестоимость и оплату покупателя в день продажи. Денежное сторно и логистика остаются в отчёте Ozon на дату операции. Повреждения и списания требуют отдельной сверки.</p>
    <p>Дни сохраняются на устройстве. «Обновить вчера» запрашивает вчерашнюю дату заново. «С последнего обновления» загружает недостающие дни по каждому источнику, включая выкупы за дни с уже загруженными начислениями WB. Выкупы WB доступны за последние 90 дней, включая сегодня. Для первого заполнения выберите месяц.</p>
    <p>Учитываем завершённые дни по Москве. Прочерк означает, что данных нет. Для WB нужны доступы «Финансы» и «Статистика». Если себестоимость неизвестна, проверьте артикулы и расчёты в «Себестоимости».</p>
   </details></section>`;
@@ -188,9 +190,11 @@ export function mountDailyProfit(options){
   view.innerHTML=`<div class="profit-total">
     ${box(scope,'net',covered)}
     ${keys.wbToken&&keys.ozonKey?box('Wildberries','wbNet',coverage.wbNet)+box('Ozon','ozonNet',coverage.ozonNet):''}</div>
+   ${rows.some(row=>row.refundPending)?'<p>Итог предварительный · проверьте возвраты Ozon.</p>':''}
    <div class="profit-scroll" tabindex="0" role="region" aria-label="Результаты по дням">
    <table><thead><tr><th scope="col">Дата</th>${fields.map(([,label])=>'<th scope="col">'+label+'</th>').join('')}</tr></thead>
    <tbody>${rows.map(row=>`<tr><th scope="row">${shortDate(row.day)}</th>${cells(row)}</tr>`+
+     (row.refundNote?`<tr class="profit-missing"><td colspan="${fields.length+1}"><span>${row.refundNote}</span></td></tr>`:'')+
      (row.net==null?`<tr class="profit-missing"><td colspan="${fields.length+1}">${pendingReason(row)}</td></tr>`:'')).join('')}</tbody>
    <tfoot><tr><th scope="row">Итого</th>${cells(totals)}</tr></tfoot></table></div>
    <p>Нажмите на начисления, чтобы увидеть товары, цену продавца WB или предельную цену Ozon. Нажмите на себестоимость выкупов, чтобы посмотреть затраты по товарам.</p>
@@ -228,12 +232,13 @@ export function mountDailyProfit(options){
  const {loadOzon:loadOzonPrices}=accrualLoaders({...options,draw,commitDay:(clientId,fresh)=>{
   const saved=getState()?.accounts?.find(account=>account.clientId===clientId)?.days.find(day=>day.date===fresh.date);
   const paid=saved?.buyoutRevenue??(saved?.buyouts&&ozonPaid(saved));
-  if(!saved||saved.count&&!fresh.count||saved.buyouts&&!samePurchases(saved.buyouts,fresh.buyouts)||
+  const reversed=day=>day?.rows?.find(row=>row.group==='returns'&&row.label==='Возврат выручки')?.amount??0;
+  if(!saved||reversed(saved)!==reversed(fresh)||saved.count&&!fresh.count||saved.buyouts&&!samePurchases(saved.buyouts,fresh.buyouts)||
      paid!=null&&paid!==fresh.buyoutRevenue){
    throw Error(`Выкупы Ozon за ${shortDate(fresh.date)} изменились. Старые данные сохранены. Обновите день в «Начислениях WB и Ozon».`);
   }
   // Price-only imports must not replace the rest of the saved financial report.
-  return options.commitDay(clientId,{...saved,buyouts:fresh.buyouts,buyoutRevenue:fresh.buyoutRevenue});
+  return options.commitDay(clientId,{...saved,buyouts:fresh.buyouts,buyoutRevenue:fresh.buyoutRevenue,refunds:fresh.refunds});
  }});
  async function sales(dates,keys,signal,progress,pricesOnly=false){
   const seller=wbSellerId(keys.wbToken);

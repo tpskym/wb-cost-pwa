@@ -1273,3 +1273,24 @@ test('archived campaigns follow the selected Moscow days in both breakdowns and 
  assert.equal(root.querySelectorAll('[data-promotion-rows]').length,4);
  assert.equal(data.products.length,5);
 });
+
+test('ДРР · доля от сумм включает варианты, архив и день без продаж, отдельно все заказы',async()=>{
+ const {adRatio,periodRatio,promotionSummaryDays}=await import('../ozon-promotion.js')
+ const rows=[
+  {day:dates.from,campaignId:'1',expense:10,sales:100,modelSales:0,totalSales:200},
+  {day:dates.from,campaignId:'2',expense:40,sales:0,modelSales:400,totalSales:800},
+  {day:dates.to,campaignId:'1',expense:50,sales:0,orders:0,modelOrders:0,totalSales:0}
+ ]
+ const days=[...promotionSummaryDays(rows).values()]
+ const totals=days.map(r=>r.totals)
+ assert.equal(adRatio(totals[0]),10)
+ assert.equal(adRatio(totals[1]),null)
+ assert.equal(periodRatio(totals),20)
+ assert.equal(periodRatio(totals,'sales'),100)
+ assert.equal(periodRatio(totals,'totalSales'),10)
+ assert.equal(periodRatio(days.map(day=>day.campaigns.get('1'))),60)
+ assert.equal(periodRatio(promotionDays(rows,dates.from,dates.to).map(d=>d.metrics)),20)
+ rows[1].modelSales=null
+ rows[1].modelOrders=2
+ assert.equal(adRatio(promotionSummaryDays(rows).get(dates.from).totals),null)
+})
