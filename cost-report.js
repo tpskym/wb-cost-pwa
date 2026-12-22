@@ -17,7 +17,7 @@ function cardSkus(products){
  return result;
 }
 
-export function androidCosts(database){
+export function costItems(database){
  const cards=cardSkus(database.products);
  const history=new Map((database.ozonPromotion?.products??[]).map(row=>[row.id,row.performance?.lookup?.skus]));
  const counts=new Map(),owners=new Map();
@@ -42,10 +42,15 @@ export function androidCosts(database){
   const ozonSkus=[...skus].filter(sku=>/^[1-9]\d{0,19}$/.test(sku)&&owners.get(sku)===article);
   items.push({article,costKop,ozonSkus});
  }
+ return {items,partial};
+}
+
+export function androidCosts(database){
+ const {items,partial}=costItems(database);
  if(!items.length)throw Error('Для выгрузки файла нужен хотя бы один товар с уникальным артикулом и положительной себестоимостью.');
  const text=JSON.stringify({format:'workshop-costs-v1',items});
  if(new TextEncoder().encode(text).length>900000)throw Error('Размер файла себестоимости превышает 900 КБ.');
- return {text,count:items.length,skipped:rows.length-items.length,partial};
+ return {text,count:items.length,skipped:database.products.length-items.length,partial};
 }
 
 const money=n=>Number.isFinite(n)?n.toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₽':'—';

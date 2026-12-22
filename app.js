@@ -1,5 +1,6 @@
-import {mountAnalyticsWorkspace} from './ozon-analytics-ui.js?v=0.2.534';
-import {wbAccrualDays} from './wb-analytics.js?v=0.2.534';
+import {mountDailyProfit} from './profit-report.js?v=0.2.535';
+import {mountAnalyticsWorkspace} from './ozon-analytics-ui.js?v=0.2.535';
+import {wbAccrualDays} from './wb-analytics.js?v=0.2.535';
 import {waitForBackupTask,backupCheckpoint} from './backup-cancel.js?v=0.2.392';
 import {mountFinance} from './finance.js?v=0.2.429';
 import {mountNpdTaxes} from './npd-tax.js?v=0.2.458';
@@ -21,10 +22,10 @@ import {skuCopyButton,installSkuCopy} from './sku-copy.js?v=0.2.392';
 import {installImagePreview} from './image-preview.js?v=0.2.392';
 import {catalogueStatusMatches,catalogueCardPresence,rememberCatalogueCards,refreshCatalogueCards} from './catalogue-status.js?v=0.2.505';
 import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
-import {androidCosts,openCostReport} from './cost-report.js?v=0.2.534';
+import {androidCosts,openCostReport} from './cost-report.js?v=0.2.535';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.392';
-import {mountReleaseHistory} from './release-history.js?v=0.2.534';
+import {mountReleaseHistory} from './release-history.js?v=0.2.535';
 import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,roiDrrLabel,roiDrrPercent,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.526';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
@@ -40,7 +41,7 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.534';
+const APP_VERSION='0.2.535';
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.433';
 import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.527';
@@ -954,6 +955,14 @@ function mountAnalytics(){
   root:$('#analytics-workspace'),state:analyticsUiState,clusterPlanning:true,getState:()=>database.ozonAnalytics,
   database,profitForRow:orderProfitLookup(),calculatePriceProfit,saveOrders:saveReport,savePrices:saveReport,
   getWbState:()=>database.wbAnalytics,
+  mountProfit:options=>mountDailyProfit({...options,database,commitBuyouts:async(sellerId,data)=>{
+   if(db!==database||recoveryRaw)return false;
+   const previous=db.wbBuyouts;
+   db.wbBuyouts={...previous,[sellerId]:data};
+   const ok=await save();
+   if(!ok&&db===database)db.wbBuyouts=previous;
+   return ok;
+  }}),
   getPromotion:()=>database.ozonPromotion??{products:[]},
   savePromotion:async next=>{
    if(db!==database||recoveryRaw)return false;
@@ -967,7 +976,7 @@ function mountAnalytics(){
   commitWbDays:async(sellerId,dates,loaded)=>{
    if(db!==database||recoveryRaw)return false;
    const previous=database.wbAnalytics;
-   const selected=new Set(dates);
+   const selected=new Set(loaded.map(day=>day.date));
    const days=[...wbAccrualDays(previous,sellerId).filter(day=>!selected.has(day.date)),...loaded];
    database.wbAnalytics={accounts:{...previous?.accounts,[sellerId]:days}};
    const ok=await save();

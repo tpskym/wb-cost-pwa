@@ -41,9 +41,9 @@ export function feeGroup(name) {
  return 'other';
 }
 export function summarizeAccruals(date,accruals,types,updatedAt=new Date().toISOString()) {
- const rows=new Map(); let total=0, count=0;
+ const rows=new Map(); let total=0, count=0; let credited=0,held=0,buyoutRevenue=0; const buyouts=[];
  const seen=new Map();
- const add=(group,label,amount)=>{
+ const add=(group,label,amount)=>{ if(amount>0)credited+=amount;else held-=amount;
   if(!amount)return;
   const key=group+'\0'+label;
   const row=rows.get(key)||{group,label,amount:0}; row.amount+=amount; rows.set(key,row);
@@ -63,7 +63,7 @@ export function summarizeAccruals(date,accruals,types,updatedAt=new Date().toISO
    continue;
   }
   seen.set(id,signature);
-  const reportedTotal=cents(accrual.total_amount);
+  const reportedTotal=cents(accrual.total_amount); const before=credited-held;
   count++;
   total+=reportedTotal;
   const products=[];
@@ -80,6 +80,12 @@ export function summarizeAccruals(date,accruals,types,updatedAt=new Date().toISO
     const separatePoints=date<effectiveCommissionFrom||bonus!==0;
     const commission=cents(separatePoints?c.sale_commission??c.commission:c.commission??c.sale_commission,true);
     products.push({price,bonus,partner,commission});
+    if(price>0){
+      const single=accrual.posting.products.length===1;
+      buyouts.push({sku:String(product.sku??(single?accrual.sku:'')??''),
+        article:String(product.offer_id??'').trim(),
+        quantity:Number(product.quantity??(single?accrual.quantity:null))});
+    }
    }
    const delivery=product.delivery;
    if(delivery?.services?.length){
@@ -103,19 +109,19 @@ export function summarizeAccruals(date,accruals,types,updatedAt=new Date().toISO
    return loyalty===0||(Math.sign(loyalty)===Math.sign(product.price)&&Math.abs(loyalty)<=Math.abs(product.price));
   });
   for(const {price,bonus,partner,commission} of products){
-   const revenue=priceIncludesLoyalty?price-bonus-partner:price;
+   const revenue=priceIncludesLoyalty?price-bonus-partner:price; if(price>0)buyoutRevenue+=revenue;
    const group=revenue+bonus+partner<0?'returns':'sales';
    add(group,group==='returns'?'Возврат выручки':'Выручка',revenue);
    add(group,'Баллы за скидки',bonus);
    add(group,'Программы партнёров',partner);
    add('commission',commission>0?'Возврат вознаграждения':'Вознаграждение за продажу',commission);
   }
-  for(const {group,label,amount} of fees)add(group,label,amount);
+  for(const {group,label,amount} of fees)add(group,label,amount); add('unclassified','Разница между итогом Ozon и расшифрованными статьями',reportedTotal-(credited-held-before));
  }
  const allocated=[...rows.values()].reduce((sum,row)=>sum+row.amount,0);
  // Preserve the API total even if Ozon adds a new field or an undisclosed adjustment.
  add('unclassified','Разница между итогом Ozon и расшифрованными статьями',total-allocated);
- return {date,updatedAt,count,total,breakdownVersion:accrualBreakdownVersion,rows:[...rows.values()]};
+ return {date,updatedAt,count,total,credited,held,buyouts,buyoutRevenue,breakdownVersion:accrualBreakdownVersion,rows:[...rows.values()]};
 }
 export async function fetchAccrualDay(date,request,types,{signal,onPage=()=>{}}={}) {
  let last_id='';const cursors=new Set(),accruals=[];

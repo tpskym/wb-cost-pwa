@@ -1,11 +1,11 @@
 import {marketRequest} from './marketplace-api.js?v=0.2.392';
 import {mainPhoto} from './marketplace-metrics.js?v=0.2.392';
-import {accrualBreakdownVersion,analyticsGroups,dayKey,dateRange,parseAccrualTypes,fetchAccrualDay,analyticsPeriods,aggregateDays} from './ozon-analytics.js?v=0.2.392';
+import {accrualBreakdownVersion,analyticsGroups,dayKey,dateRange,parseAccrualTypes,fetchAccrualDay,analyticsPeriods,aggregateDays} from './ozon-analytics.js?v=0.2.535';
 import {mountOzonClusterOrders} from './ozon-cluster-orders.js?v=0.2.529';
 import {loadWarehouseStocks} from './warehouse-stocks.js?v=0.2.474';
 import {mountSalesFunnel} from './sales-funnel.js?v=0.2.485';
 import {mountOzonPromotion} from './ozon-promotion-ui.js?v=0.2.525';
-import {loadWbAccrualDays,requestWbFinanceReport,wbAccrualDays,wbEarningsDay,wbAnalyticsGroups,wbSellerId} from './wb-analytics.js?v=0.2.534';
+import {loadWbAccrualDays,requestWbFinanceReport,wbAccrualDays,wbEarningsDay,wbAnalyticsGroups,wbSellerId} from './wb-analytics.js?v=0.2.535';
 import {mountProductOrdersReport} from './marketplace-orders.js?v=0.2.502';
 import {mountPriceProfitReport} from './price-profit-report.js?v=0.2.497';
 
@@ -26,7 +26,7 @@ const standardRows={
  returns:['Возврат выручки','Баллы за скидки','Программы партнёров'],
  commission:['Вознаграждение за продажу','Возврат вознаграждения']
 };
-const reports=[['accruals','Начисления WB и Ozon'],['product-orders','Заказы по товарам'],['price-profit','Цены и прибыль'],['clusters','Заказы и остатки по кластерам Ozon'],['funnel','Воронка'],['promotion','Поиск и продвижение Ozon']];
+const baseReports=[['accruals','Начисления WB и Ozon'],['product-orders','Заказы по товарам'],['price-profit','Цены и прибыль'],['clusters','Заказы и остатки по кластерам Ozon'],['funnel','Воронка'],['promotion','Поиск и продвижение Ozon']];
 
 function requestClusterStocks(credentials,{signal,onProgress,queriedSkus,photos}){
  const request=async(operation,body)=>{
@@ -46,7 +46,9 @@ function requestClusterStocks(credentials,{signal,onProgress,queriedSkus,photos}
  return loadWarehouseStocks('ozon-fbo',request,{onProgress,wait:ms=>pause(ms,signal)});
 }
 
-export function mountAnalyticsWorkspace({root,state,database,clusterPlanning=false,profitForRow,calculatePriceProfit,saveOrders,savePrices,getState,commitDay,getWbState,commitWbDays,getCredentials,getProducts,getSelectedProductId,hydrateProductImages,getPromotion,savePromotion,onOpenApi}){
+export function mountAnalyticsWorkspace({root,state,database,mountProfit,clusterPlanning=false,profitForRow,calculatePriceProfit,saveOrders,savePrices,getState,commitDay,getWbState,commitWbDays,getCredentials,getProducts,getSelectedProductId,hydrateProductImages,getPromotion,savePromotion,onOpenApi}){
+ const reports=baseReports.slice();
+ if(mountProfit)reports.splice(1,0,['profit','Прибыль по дням']);
  root.innerHTML=`
   <nav class="analytics-report-list" aria-labelledby="analytics-reports-label">
    <h2 id="analytics-reports-label">Отчёты</h2>
@@ -61,6 +63,7 @@ export function mountAnalyticsWorkspace({root,state,database,clusterPlanning=fal
  const panels=new Map([...root.querySelectorAll('[data-analytics-report-panel]')].map(panel=>[panel.dataset.analyticsReportPanel,panel]));
  const mounted=new Map();
  const mount={
+  profit:root=>mountProfit({root,getCredentials,getState,getWbState,commitDay,commitWbDays}),
   accruals:root=>mountAccrualAnalytics({root,getState,commitDay,getWbState,commitWbDays,getCredentials,onOpenApi}),
   'product-orders':root=>mountProductOrdersReport({root,database,state:state.productOrders??={},profitForRow,save:saveOrders,getCredentials}),
   'price-profit':root=>mountPriceProfitReport({root,database,state:state.priceProfit??={},calculateProfit:calculatePriceProfit,save:savePrices,getCredentials,onOpenApi}),
@@ -378,6 +381,53 @@ export function mountAccrualAnalytics({root,getState,commitDay,getWbState=()=>un
  }
  for(const button of marketButtons)button.onclick=()=>selectMarket(button.dataset.analyticsMarket);
 
+ const {loadOzon,loadWb}=accrualLoaders({getCredentials,request,requestWb,commitDay,commitWbDays,draw});
+ stop.onclick=()=>controller?.abort();
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  if(controller)return;
+  let dates;
+  try{dates=selectedDates();}catch(error){status.textContent=error.message;return;}
+  controller=new AbortController();
+  const {signal}=controller,credentials=getCredentials();
+  const fields=[from,to,refresh,...marketButtons];
+  for(const field of fields)field.disabled=true;
+  stop.hidden=false;
+  const messages=[];
+  const progress=message=>{if(!disposed)status.textContent=[...messages,message].join(' ');};
+  try{
+   const targets=market==='all'?['wb','ozon']:[market];
+   for(const target of targets){
+    if(signal.aborted)break;
+    try{
+     const load=target==='wb'?loadWb:loadOzon;
+     messages.push(await load(dates,credentials,signal,progress));
+    }catch(error){
+     messages.push(signal.aborted?(target==='wb'?'Загрузка WB остановлена.':error.message):platforms[target]+' · '+error.message);
+    }
+   }
+   progress('');
+  }finally{
+   controller=null;
+   if(!disposed){
+    for(const field of fields)field.disabled=false;
+    stop.hidden=true;
+    draw();
+   }
+  }
+ };
+ selectMarket(market);
+ return ()=>{
+  disposed=true;
+  controller?.abort();
+  chartObserver?.disconnect();
+  resizeObserver?.disconnect();
+  view?.removeEventListener('resize',updateScrollbar);
+  view?.removeEventListener('workshop:zoom',updateScrollbar);
+ };
+}
+
+export function accrualLoaders({getCredentials,request=marketRequest,requestWb=requestWbFinanceReport,commitDay,commitWbDays,draw}){
  async function loadOzon(dates,credentials,signal,progress){
   const clientId=String(credentials.ozonClient||'');
   if(!clientId||!credentials.ozonKey)throw Error('Добавьте Client-Id и API-ключ Ozon в разделе «API и доступы».');
@@ -429,47 +479,5 @@ export function mountAccrualAnalytics({root,getState,commitDay,getWbState=()=>un
   return days.length?`WB · сохранено ${days.length} из ${dates.length} дней.`:'WB · за выбранный период ежедневные отчёты пока отсутствуют.';
  }
 
- stop.onclick=()=>controller?.abort();
- form.onsubmit=async event=>{
-  event.preventDefault();
-  if(controller)return;
-  let dates;
-  try{dates=selectedDates();}catch(error){status.textContent=error.message;return;}
-  controller=new AbortController();
-  const {signal}=controller,credentials=getCredentials();
-  const fields=[from,to,refresh,...marketButtons];
-  for(const field of fields)field.disabled=true;
-  stop.hidden=false;
-  const messages=[];
-  const progress=message=>{if(!disposed)status.textContent=[...messages,message].join(' ');};
-  try{
-   const targets=market==='all'?['wb','ozon']:[market];
-   for(const target of targets){
-    if(signal.aborted)break;
-    try{
-     const load=target==='wb'?loadWb:loadOzon;
-     messages.push(await load(dates,credentials,signal,progress));
-    }catch(error){
-     messages.push(signal.aborted?(target==='wb'?'Загрузка WB остановлена.':error.message):platforms[target]+' · '+error.message);
-    }
-   }
-   progress('');
-  }finally{
-   controller=null;
-   if(!disposed){
-    for(const field of fields)field.disabled=false;
-    stop.hidden=true;
-    draw();
-   }
-  }
- };
- selectMarket(market);
- return ()=>{
-  disposed=true;
-  controller?.abort();
-  chartObserver?.disconnect();
-  resizeObserver?.disconnect();
-  view?.removeEventListener('resize',updateScrollbar);
-  view?.removeEventListener('workshop:zoom',updateScrollbar);
- };
+ return {loadOzon,loadWb};
 }

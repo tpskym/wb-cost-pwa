@@ -158,7 +158,7 @@ export async function loadWbAccrualDays(dates,request,{signal,onProgress=()=>{},
  for(const {report,date} of reports.values()){
   if(!selected.has(date))continue;
   if(!['RUB','RUR'].includes(report.currency))throw Error('В отчётах WB есть суммы в валюте, отличной от рублей.');
-  if(!days.has(date))days.set(date,{date,count:0,total:0,rows:new Map()});
+  if(!days.has(date))days.set(date,{date,count:0,total:0,credited:0,held:0,updatedAt:new Date().toISOString(),rows:new Map()});
   const day=days.get(date);
   const sales=cents(report.retailAmountSum),settlement=cents(report.forPaySum),total=cents(report.bankPaymentSum);
   day.count++;
@@ -171,7 +171,7 @@ export async function loadWbAccrualDays(dates,request,{signal,onProgress=()=>{},
   // BankPaymentSum is the official total. Differences include any remaining report adjustments.
   const difference=total-rows.reduce((sum,[,,amount])=>sum+amount,0);
   if(difference)rows.push(['adjustments','Разница до официального итога WB',difference]);
-  for(const [group,label,amount] of rows){
+  for(const [group,label,amount] of rows){ if(amount>0)day.credited+=amount;else day.held-=amount;
    // Record before daily aggregation so a payment cannot hide a real fine.
    if(amount>0&&paymentLabels.has(label)){
     day.sellerPayments??={};
