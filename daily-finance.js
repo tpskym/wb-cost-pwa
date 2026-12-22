@@ -184,7 +184,7 @@ export function financeCoverage(db,keys,range){
 // Resolve the cursor separately for each source from saved days, including
 // days with zero sales. A widget may already have filled yesterday ahead of
 // an older gap. Do not fetch a closed date again just because prices changed.
-export function financeUpdates(db,keys,last){
+export function financeUpdates(db,keys,last,{backfillWbBuyouts=false}={}){
   const reports=financeReports(db,keys)
   const earliestWbSale=Date.parse(last)-88*86400000
   const previous=new Map()
@@ -197,10 +197,19 @@ export function financeUpdates(db,keys,last){
   const start=Math.min(earliestWbSale,...[...previous.values()].map(d=>Date.parse(d)+86400000))
   const dates=Array.from({length:1+(Date.parse(last)-start)/86400000},(_,i)=>new Date(start+i*86400000).toISOString().slice(0,10))
   const sources=financeCoverage(db,keys,{dates})
+  // The web accruals report can predate the first sales import. Include its
+  // first day too, plus the intervening days covered by this same update.
+  const wbStart=backfillWbBuyouts&&(previous.get('wb')||dates.find(day=>reports.wb.has(day)))
   const plan=sources.map(({id,missing})=>{
     const absent=new Set(missing)
     const first=previous.get(id)||dates.find(day=>!absent.has(day))
-    const pending=first?missing.filter(day=>day>first&&(id!=='wb-buyouts'||Date.parse(day)>=earliestWbSale)):[last]
+    const pending=missing.filter(day=>{
+      if(id==='wb-buyouts'){
+        if(Date.parse(day)<earliestWbSale)return false
+        if(wbStart&&day>=wbStart)return true
+      }
+      return first?day>first:day===last
+    })
     return {id,missing:pending}
   })
   const pending=[...new Set(plan.flatMap(source=>source.missing))].sort()

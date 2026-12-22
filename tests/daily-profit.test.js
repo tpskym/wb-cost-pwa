@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
 import {profitReport,collectBuyouts,financeUpdates} from '../daily-finance.js';
 import {mountDailyProfit} from '../profit-report.js';
+import {orderRequest} from '../marketplace-orders.js';
 import {blankProduct} from '../calc.js';
 import {costItems} from '../cost-report.js';
 
@@ -111,4 +112,110 @@ test('Длительный перерыв · отчёты Ozon не обреза
  const sources=financeUpdates(db,keys,last).sources
  assert.equal(sources.find(s=>s.id==='ozon').missing[0],'2026-08-02')
  assert.equal(sources.find(s=>s.id==='wb-buyouts').missing.length,89)
+})
+
+function savedMonth(options={}){
+ const root=new JSDOM('<main/>').window.document.querySelector('main')
+ const dates=Array.from({length:21},(_,i)=>'2026-11-'+String(i+1).padStart(2,'0'))
+ const now=()=>new Date('2026-11-22T09:00:00Z')
+ const wb=dates.map(date=>({date,count:1,total:1000,rows:[{group:'sales',label:'Продажи',amount:1000}]}))
+ const days=dates.map(date=>({date,updatedAt:now().toISOString(),buyouts:[],rows:[],total:0}))
+ const database={products:[],wbBuyouts:{[sid]:collectBuyouts([],dates.at(-1),[dates.at(-1)])}}
+ const calls=[]
+ const close=mountDailyProfit({root,database,now,getCredentials:()=>keys,
+  getWbState:()=>({accounts:{[sid]:wb}}),getState:()=>({accounts:[{clientId:'007',days}]}),
+  requestWb:async()=>{calls.push('finance');return []},request:async()=>{calls.push('ozon');return {}},
+  readSales:async(op,creds,body)=>{calls.push([op,body]);return []},
+  commitBuyouts:(seller,result)=>database.wbBuyouts[seller]=result,...options})
+ return {root,close,dates,database,calls,since:root.querySelector('[data-since]')}
+}
+
+test('ПК · при начислениях за 21 день и выкупах только за вчера догружаем 20 пропусков WB одним запросом',async()=>{
+ const {root,close,dates,database,calls,since}=savedMonth()
+ const yesterday=database.wbBuyouts[sid].days[0]
+ assert.equal(root.querySelectorAll('.profit-missing').length,20)
+ assert.equal(since.disabled,false)
+ assert.match(since.textContent,/20 дн/)
+ await since.onclick()
+ assert.deepEqual(calls,[['wbReportSales',{dateFrom:dates[0]+'T00:00:00.000',flag:0}]])
+ assert.equal(database.wbBuyouts[sid].days.length,21)
+ assert.equal(database.wbBuyouts[sid].days.find(d=>d.day===yesterday.day),yesterday)
+ assert.equal(root.querySelectorAll('.profit-missing').length,0)
+ assert.match(root.querySelector('.profit-total').textContent,/WB \+ Ozon · 21 из 21/)
+ assert.equal(since.disabled,true)
+ close()
+})
+
+test('ПК · начало истории WB, граница 89 закрытых дней, пропуски и уже сохранённые нулевые выкупы',()=>{
+ const last='2026-11-02',onlyWb={wbToken:keys.wbToken}
+ const plan=db=>financeUpdates(db,onlyWb,last,{backfillWbBuyouts:true}).sources.find(s=>s.id==='wb-buyouts').missing
+ assert.deepEqual(plan({}),[last])
+ const db={wbAnalytics:{accounts:{[sid]:[{date:'2026-10-30'},{date:last}]}}}
+ assert.deepEqual(plan(db),['2026-10-30','2026-10-31',date,last])
+ db.wbBuyouts=collectBuyouts([],last,['2026-10-31',last])
+ assert.deepEqual(plan(db),['2026-10-30',date])
+ assert.deepEqual(financeUpdates(db,onlyWb,last).dates,['2026-10-31',date])
+ db.wbAnalytics.accounts[sid].push({date:'2026-07-01'})
+ assert.equal(plan(db).length,87)
+ assert.equal(plan(db)[0],'2026-08-06')
+})
+
+test('ПК · после вчерашнего обновления ждём локальный лимит и ответ 429 WB, затем сохраняем только пропуски',async t=>{
+ let clock=Date.now(),requests=0
+ t.mock.method(Date,'now',()=>clock)
+ const delays=[]
+ const {root,close,database}=savedMonth({
+  readSales:(op,creds,body)=>orderRequest(op,creds,body,async()=>{
+   requests++
+   if(requests===2)return new Response('',{status:429,headers:{'X-Ratelimit-Retry':'63'}})
+   return Response.json(requests===1?[]:[sale,{...sale,saleID:'S2',date:'2026-11-21T11:00:00'}])
+  }),
+  wait:async ms=>{delays.push(ms);clock+=ms}
+ })
+ await root.querySelector('[data-yesterday]').onclick()
+ clock+=2000
+ await root.querySelector('[data-load]').onclick()
+ assert.deepEqual(delays,[59000,63000])
+ assert.equal(requests,3)
+ const {days}=database.wbBuyouts[sid]
+ assert.equal(days.length,21)
+ assert.equal(days.find(d=>d.day===date).items[0].paid,10000)
+ assert.deepEqual(days.find(d=>d.day==='2026-11-21').items,[])
+ assert.match(root.querySelector('.profit-missing').textContent,/Нет себестоимости/)
+ assert.equal(root.querySelector('[data-since]').disabled,true)
+ close()
+})
+
+test('ПК · остановка во время лимита WB не затирает выкупы и оставляет догрузку доступной',async()=>{
+ let requests=0
+ const {root,close,since,database}=savedMonth({readSales:async()=>{
+  requests++
+  throw Object.assign(Error('Лимит'),{status:429,retryAfterMs:61000})
+ }})
+ const pending=since.onclick()
+ await Promise.resolve()
+ const message=root.querySelector('[role=status]')
+ assert.match(message.textContent,/через 61 сек/)
+ root.querySelector('[data-stop]').click()
+ await pending
+ assert.match(message.textContent,/остановлена/)
+ assert.equal(database.wbBuyouts[sid].days.length,1)
+ assert.equal(requests,1)
+ assert.equal(since.disabled,false)
+ close()
+})
+
+test('ПК · если за время ожидания выкупы вышли из окна WB, не записываем пустой день',async()=>{
+ let clock=Date.parse(date+'T00:00:00+03:00')+90*86400000-10000,requests=0
+ const {root,close,database}=savedMonth({now:()=>new Date(clock),getCredentials:()=>({wbToken:keys.wbToken}),
+  readSales:async()=>{
+   if(++requests===1)throw Object.assign(Error('Лимит'),{status:429,retryAfterMs:61000})
+   return []
+  },wait:async ms=>{clock+=ms}})
+ root.querySelector('input').value='2026-11'
+ await root.querySelector('[data-load]').onclick()
+ assert.equal(requests,1)
+ assert.equal(database.wbBuyouts[sid].days.length,1)
+ assert.match(root.querySelector('[role=status]').textContent,/Период выкупов WB изменился/)
+ close()
 })

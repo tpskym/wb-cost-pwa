@@ -6,7 +6,7 @@ import {loadWarehouseStocks} from './warehouse-stocks.js?v=0.2.474';
 import {mountSalesFunnel} from './sales-funnel.js?v=0.2.485';
 import {mountOzonPromotion} from './ozon-promotion-ui.js?v=0.2.525';
 import {loadWbAccrualDays,requestWbFinanceReport,wbAccrualDays,wbEarningsDay,wbAnalyticsGroups,wbSellerId} from './wb-analytics.js?v=0.2.535';
-import {mountProductOrdersReport} from './marketplace-orders.js?v=0.2.502';
+import {mountProductOrdersReport} from './marketplace-orders.js?v=0.2.537';
 import {mountPriceProfitReport} from './price-profit-report.js?v=0.2.497';
 
 const moneyFormat=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'});

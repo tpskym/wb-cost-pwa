@@ -23,7 +23,7 @@ const fetchWithSignal=signal=>(url,options)=>fetch(url,{
 });
 export async function orderRequest(operation,credentials,body={},fetcher=fetch){
  const route=routes[operation];if(!route)throw Error('Недопустимая операция чтения заказов');const [market,method,address,role]=route,key=market==='wb'?credentials.wbToken:credentials.ozonKey;if(!key||(market==='ozon'&&!credentials.ozonClient))throw Error('Введите ключи в «API и доступы». Для '+market.toUpperCase()+' нужен доступ «'+role+'».');
- if(operation.startsWith('wbReport')){const stamp=lastRequest.get(operation+key)||0;if(Date.now()-stamp<61000)throw Error('Лимит WB: повторите чтение этого отчёта через минуту.');lastRequest.set(operation+key,Date.now());}
+ if(operation.startsWith('wbReport')){const stamp=lastRequest.get(operation+key)||0;const retryAfterMs=stamp+61000-Date.now();if(retryAfterMs>0)throw Object.assign(Error('Лимит WB: повторите чтение этого отчёта через минуту.'),{status:429,retryAfterMs});lastRequest.set(operation+key,Date.now());}
  const url=new URL(address);
  if(method==='GET')for(const [name,value] of Object.entries(body))url.searchParams.set(name,String(value));
  const marketplace=market==='wb'?'WB':'Ozon';
@@ -39,6 +39,10 @@ export async function orderRequest(operation,credentials,body={},fetcher=fetch){
   if(timeout.aborted||error.name==='TimeoutError')throw Error('API '+marketplace+' не ответил за 45 секунд.');
   if(error.name==='AbortError')throw error;
   throw Error('Не удалось подключиться к API '+marketplace+' ('+url.hostname+').');
+ }
+ if(response.status===429&&operation==='wbReportSales'){
+  const retryAfter=response.headers?.get('X-Ratelimit-Retry')||response.headers?.get('Retry-After');
+  throw Object.assign(Error('WB ограничил частоту запросов выкупов. Повторите позже.'),{status:429,retryAfter,retryAfterMs:Math.max(61000,Number(retryAfter)*1000||0)});
  }
  if(!response.ok)throw Error('API '+marketplace+' · HTTP '+response.status+'. Доступ «'+role+'».'+
   (response.status===429?' Лимит запросов. Повторите позже.':'')+' '+raw.slice(0,2000));
