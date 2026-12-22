@@ -25,7 +25,7 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {androidCosts,openCostReport} from './cost-report.js?v=0.2.535';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.392';
-import {mountReleaseHistory} from './release-history.js?v=0.2.543';
+import {mountReleaseHistory} from './release-history.js?v=0.2.544';
 import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,roiDrrLabel,roiDrrPercent,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.543';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
@@ -41,13 +41,13 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.543';
+const APP_VERSION='0.2.544';
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.433';
 import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.527';
-import {createFullBackup,parseFullBackup,commitFullRestore} from './full-backup.js?v=0.2.543';
+import {createFullBackup,parseFullBackup,commitFullRestore} from './full-backup.js?v=0.2.544';
 import {migrateProductModels,normalizeZipNames,replacePrintModel,assignPrintModel,selectedPrintModel,groupPrintModels,rehomePrintModels,listFiles,getFile,putFile,putFiles,deleteFile,makeZip,safeFilename,createCardDesignArchive} from './attachments.js?v=0.2.392';
-import {catalogueProductBatches,productLabelPrompt,variantColors,variantSkuPrefix,variantSkuForColor,loadedListingForSku,savedListingDescription,normalizeDescriptionBreaks,productCostsBySku,groups,fields,blankProduct,calculateManual,ensureMarketplaces,validateDB,createTemplate,applyTemplate} from './calc.js?v=0.2.543';
+import {catalogueProductBatches,productLabelPrompt,variantColors,variantSkuPrefix,variantSkuForColor,loadedListingForSku,savedListingDescription,normalizeDescriptionBreaks,productCostsBySku,groups,fields,blankProduct,calculateManual,ensureMarketplaces,validateDB,createTemplate,applyTemplate} from './calc.js?v=0.2.544';
 const KEY='workshop-db-v1',CONFIG='workshop-config-v1', $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),rub=n=>n===null?'—':new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',maximumFractionDigits:2}).format(n),pct=n=>n===null?'—':n.toFixed(2).replace('.',',')+'%';
 let cardsMarket=null,catalogueRefreshBusy=false;
 let db,config={},selected,tab='important',space=globalThis.location?.hash==='#analytics'?'analytics':globalThis.location?.hash==='#finance'?'finance':globalThis.location?.hash==='#taxes'?'taxes':globalThis.location?.hash==='#expenses'?'expenses':globalThis.location?.hash==='#prices'?'prices':globalThis.location?.hash==='#print-queue'?'print-queue':globalThis.location?.hash==='#backup'?'backup':globalThis.location?.hash==='#api'?'api':globalThis.location?.hash==='#stocks'?'stocks':globalThis.location?.hash==='#filament'?'filament':globalThis.location?.hash==='#sales'?'sales':globalThis.location?.hash==='#cards'?'cards':'cost',saveError=false,savePending=false,installPrompt,recoveryRaw=null;
@@ -1152,7 +1152,8 @@ function groupedCalculation(p,r){
 function profitLogistics(product,market){
  const settings=product.marketplaceLogistics?.[market];
  return market==='wb'?{acquiring:1.5,...settings,dispatchHours:wbFbsDispatchHours(settings?.dispatchHours)}:
-  {commissionFbo:settings?.commission,commissionFbs:settings?.commission,...settings,fbsToSortingCenter:ozonSortingCenterFee(product)};
+  {commissionFbo:settings?.commission,commissionFbs:settings?.commission,...settings,
+   fbsToSortingCenter:ozonPlanFee(product,'fbsToSortingCenter'),fboInbound:ozonPlanFee(product,'fboInbound')};
 }
 function wbFbsAppliedLogistics(settings){
  return {
@@ -1162,9 +1163,9 @@ function wbFbsAppliedLogistics(settings){
 }
 const wbFbsAcceptanceFee=10;
 // Planning only. Actual fees are imported from the marketplace in daily finance.
-const defaultSortingCenterFee=5;
-function ozonSortingCenterFee(product){
- return product.marketplaceLogistics?.ozon?.fbsToSortingCenter??defaultSortingCenterFee;
+const ozonPlanDefaults={fbsToSortingCenter:5,fboInbound:7};
+function ozonPlanFee(product,key){
+ return product.marketplaceLogistics?.ozon?.[key]??ozonPlanDefaults[key];
 }
 const priceSchemes=[
  {id:'wb',key:'wbFbs',market:'wb',title:'WB FBS'},
@@ -1338,7 +1339,11 @@ function marketplaceLogisticsFields(source,market){
   <div class="marketplace-logistics-fields ozon-sorting">
    ${field('fbsToSortingCenter','Доставка до сортировочного центра Ozon FBS, ₽/шт.')}
   </div>
-  <small>Ozon берёт плату за отправление FBS. Укажите расход на одно изделие. Если отправление стоит 5 ₽ и в нём две штуки, введите 2,50 ₽. Для FBO учитывается доля общей коробки из раздела «Упаковка».</small>`;
+  <small>Укажите расход на одно изделие. Если доставка отправления FBS стоит 5 ₽ и в нём две штуки, введите 2,50 ₽.</small>
+  <div class="marketplace-logistics-fields ozon-sorting">
+   ${field('fboInbound','Завоз и кросс-докинг Ozon FBO, ₽/шт.')}
+  </div>
+  <small>7 ₽ за штуку — оценка при 15–20 изделиях в коробке. Сюда входят приёмка, доставка до СЦ и дальше до склада Ozon. Картон и этикетки считаются отдельно в «Упаковке».</small>`;
  }
  return `<div class="marketplace-logistics-fields wb-fbs-inputs">
   ${field('commission','Базовая комиссия FBS, %',100,true)}
@@ -1550,8 +1555,9 @@ async function spreadMarketplaceProfitToGroup(button,source){
  }
 }
 function marketplaceUnitCost(product,calculation,scheme){
- // The full unit cost already includes the shared box divided by its capacity.
- return scheme==='ozonFbs'?calculation.costWithoutOuterBox+ozonSortingCenterFee(product):calculation.cost;
+ if(scheme==='ozonFbs')return calculation.costWithoutOuterBox+ozonPlanFee(product,'fbsToSortingCenter');
+ if(scheme==='ozonFbo')return calculation.cost+ozonPlanFee(product,'fboInbound');
+ return calculation.cost;
 }
 function marketplaceProfitAmount(p,r,key,price=p.marketplaces?.[key.startsWith('ozon')?'ozon':'wb']?.price){
  const market=key.startsWith('ozon')?'ozon':'wb';
@@ -1839,7 +1845,7 @@ function orderProfitLookup(){
   const details=Object.fromEntries(calculation.detailRows.map(([,value,field])=>[field,value]));
   return {profit:result&&!result.partial?result.amount:null,cost:calculation.missing.length||calculation.invalid.length?null:cost,
    materials:details.grams,printing:details.printerPrice,electricity:details.watts,labor:details.labor,
-   packaging:calculation.packaging-(key==='ozonFbs'?calculation.outerBoxCost:0)};
+   packaging:calculation.packaging-(key==='ozonFbs'?calculation.outerPackagingCost:0)};
  };
 }
 function profitSummary(p,r){
@@ -1857,7 +1863,10 @@ function profitSummary(p,r){
 function renderMarketplaceProfit(p,r){
  const fbsCost=$('#results .ozon-fbs-cost');
  fbsCost.querySelector('strong').textContent=r.invalid.length?'—':rub(marketplaceUnitCost(p,r,'ozonFbs'));
- fbsCost.querySelector('span').textContent='В том числе до СЦ · '+rub(ozonSortingCenterFee(p));
+ fbsCost.querySelector('span').textContent='До СЦ · '+rub(ozonPlanFee(p,'fbsToSortingCenter'));
+ const fboCost=$('#results .ozon-fbo-cost');
+ fboCost.querySelector('strong').textContent=r.invalid.length?'—':rub(marketplaceUnitCost(p,r,'ozonFbo'));
+ fboCost.querySelector('span').textContent='Завоз · '+rub(ozonPlanFee(p,'fboInbound'));
  const summary=$('.image-profit-summary [data-product-profit-summary]');
  if(summary)summary.innerHTML=profitSummary(p,r);
  const rate=p.tax;
@@ -1927,8 +1936,8 @@ function renderResults(){
  $('#results').innerHTML=`
   <div class="big-number"><small>Себестоимость изделия</small><strong>${costLabel(r.cost)}</strong><span>с учётом общего короба</span></div>
   <div class="ozon-unit-costs">
-   <div class="big-number ozon-fbs-cost"><small>Ozon FBS</small><strong></strong><span></span></div>
-   <div class="big-number ozon-fbo-cost"><small>Ozon FBO</small><strong>${costLabel(marketplaceUnitCost(p,r,'ozonFbo'))}</strong><span>В том числе коробка · ${costLabel(r.outerBoxCost)}</span></div>
+   <div class="big-number ozon-fbs-cost"><small>Ozon FBS</small><strong></strong><span></span><span>Без общей коробки и её этикеток</span></div>
+   <div class="big-number ozon-fbo-cost"><small>Ozon FBO</small><strong></strong><span></span><span>Коробка с этикетками · ${costLabel(r.outerPackagingCost)}</span></div>
   </div>
   <div class="fbs-price-summary">${priceTargetContainers()}</div>
   <section class="fbs-drr-panel" aria-labelledby="fbs-drr-title">
@@ -2252,8 +2261,8 @@ function bind(){
    (settings[market]??={})[key]=key==='dispatchHours'?wbFbsDispatchHours(value):value;
    if(['delivery','fbo','fbs'].includes(key))input.closest('.marketplace-logistics').querySelector('[data-delivery-status]').textContent='';
   });
-  if(key==='fbsToSortingCenter')input.onblur=()=>{
-   input.value=ozonSortingCenterFee(profitProduct);
+  if(market==='ozon'&&Object.hasOwn(ozonPlanDefaults,key))input.onblur=()=>{
+   input.value=ozonPlanFee(profitProduct,key);
   };
   if(key==='dispatchHours')input.onchange=()=>{
    if(input.validity.valid)input.value=wbFbsDispatchHours(input.valueAsNumber);

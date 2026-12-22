@@ -918,6 +918,8 @@ main[data-workspace]>.app-header{height:auto;min-height:64px;flex-wrap:wrap;gap:
 .ozon-unit-costs .big-number strong{font-size:clamp(23px,2vw,30px);letter-spacing:-.7px;overflow-wrap:anywhere}
 .ozon-unit-costs .big-number small,.ozon-unit-costs .big-number span{color:#415875;font-size:12px}
 .ozon-unit-costs .big-number small{font-weight:700}
+.ozon-unit-costs .big-number span{display:block;line-height:1.35}
+.ozon-unit-costs .big-number span+span{margin-top:4px}
 .fbs-price-summary{display:grid;gap:10px;margin:14px 0}
 .fbs-drr-panel{margin:14px 0;padding:14px;border:1px solid #d5e0cc;border-radius:10px;background:#f7faf3}
 .fbs-drr-panel h4,.fbs-drr-market h5{margin:0;color:#34563b;font-size:14px}

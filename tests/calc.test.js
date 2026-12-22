@@ -1,15 +1,31 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {blankProduct,calculate,fields,validateDB,createTemplate,applyTemplate,calculateManual,ensureMarketplaces} from '../calc.js';
-test('Ozon FBS sorting fee survives validation without changing production cost or the shared box',()=>{
+for(const key of ['fbsToSortingCenter','fboInbound'])test('Ozon '+key+' survives validation without changing production cost or the shared box',()=>{
  const product=sample(),base=calculateManual(product);
- const load=fee=>validateDB({schema:1,id:'fee-test',products:[{...product,marketplaceLogistics:{ozon:{fbsToSortingCenter:fee}}}]});
+ const load=fee=>validateDB({schema:1,id:'fee-test',products:[{...product,marketplaceLogistics:{ozon:{[key]:fee}}}]});
  for(const fee of [null,0,5,7.25]){
   const [restored]=load(fee).products;
-  assert.equal(restored.marketplaceLogistics.ozon.fbsToSortingCenter,fee);
+  assert.equal(restored.marketplaceLogistics.ozon[key],fee);
   assert.equal(calculateManual(restored).cost,base.cost);
  }
  for(const fee of [-1,NaN,Infinity,'5'])assert.throws(()=>load(fee),/логистики/);
+});
+test('FBS skips the shared carton, its labels and their printing but keeps individual labels',()=>{
+ const product=sample();
+ Object.assign(product.values,{outer:0,outerLabels:0,labels:2,labelPack:200,labelCount:100,labelPrinter:500,labelLife:1000,capacity:20});
+ const individual=calculateManual(product);
+ assert.equal(individual.costWithoutOuterBox,individual.cost);
+ for(const capacity of [3,15,20]){
+  Object.assign(product.values,{outer:15,outerLabels:2,capacity});
+  const boxed=calculateManual(product);
+  assert.equal(boxed.outerBoxCost,15/capacity);
+  assert.ok(Math.abs(boxed.outerPackagingCost-20/capacity)<1e-10);
+  assert.ok(Math.abs(boxed.cost-individual.cost-20/capacity)<1e-10);
+  assert.ok(Math.abs(boxed.costWithoutOuterBox-individual.cost)<1e-10);
+ }
+ product.values.labels=0;
+ assert.ok(Math.abs(calculateManual(product).costWithoutOuterBox-individual.cost+5)<1e-10);
 });
 function sample(){const p=blankProduct();for(const [k]of fields)p.values[k]=0;Object.assign(p.values,{grams:40,kgPrice:1500,minutes:80,yield:1,printerPrice:86000,printerLife:10000,watts:200,tariff:5,labor:2,maintenance:2,box:12,outer:25,capacity:2,labelPack:877,labelCount:7000,labels:1,outerLabels:1,bubblePrice:238,bubbleYield:100,card:2,buyout:90,volume:100});return p;}
 test('known example including power and two packing capacities',()=>{const p=sample();assert.equal(calculate(p).cost.toFixed(2),'105.87');p.values.capacity=3;assert.equal(calculate(p).cost.toFixed(2),'101.68');});

@@ -33,7 +33,8 @@ test('analytics uses the right seller prices and reports profit per unit and as 
  const products=[item('A1'),item('A2'),item('A3'),item('A4')];
  products[3].values=blankProduct().values;
  products[2].marketplaceLogistics.ozon.fbsToSortingCenter=0;
- Object.assign(products[2].values,{outer:15,capacity:20});
+ products[2].marketplaceLogistics.ozon.fboInbound=0;
+ Object.assign(products[2].values,{outer:15,capacity:20,outerLabels:2,labelPack:1.5,labelPrinter:50,labelLife:100});
  products[2].marketplaceCardPrices={
   wb:{sku:'A3',base:450,sale:360,differentSizePrices:false},ozon:{sku:'A3',sale:370,minimum:190}
  };
@@ -67,8 +68,9 @@ test('analytics uses the right seller prices and reports profit per unit and as 
   scheme.value='warehouse';
   scheme.dispatchEvent(new window.Event('change'));
   assert.deepEqual(values('A1',0),[money.format(400),money.format(110),money.format(142),rate.format(142/110)]);
-  assert.deepEqual(values('A1',1),[money.format(200),money.format(110),money.format(28),rate.format(28/110)]);
-  assert.deepEqual(values('A3',1),[money.format(190),money.format(100.75),money.format(29.85),rate.format(29.85/100.75)]);
+  assert.deepEqual(values('A1',1),[money.format(200),money.format(117),money.format(21),rate.format(21/117)]);
+  assert.deepEqual(values('A3',1),[money.format(190),money.format(100.95),money.format(29.65),rate.format(29.65/100.95)]);
+  assert.deepEqual(values('A4',1),['—','—','—','—']);
   const picker=report.querySelector('[data-price-report-product]');
   assert.equal(picker.textContent.trim(),'Все товары');
   picker.click();
