@@ -221,8 +221,30 @@ class NoticeCheck: Instrumentation() {
             check(JSONArray(inbox.page(space,0,"read")).length()==2)
             result.putString("bulk","PASS read all from WebView")
             check(inbox.find(space,noNotice)==null)
-            runOnMainSync{app.navigate(0,"orders")}
-            Thread.sleep(800)
+            fun tapTab(index:Int){
+                val rect=android.graphics.Rect()
+                runOnMainSync{
+                    val root=checkNotNull(MainActivity.visible).window.decorView
+                    root.getWindowVisibleDisplayFrame(rect)
+                    val x=root.width*(2*index+1)/8
+                    val y=rect.bottom-(40*root.resources.displayMetrics.density).toInt()
+                    rect.set(x,y,x,y)
+                }
+                val now=android.os.SystemClock.uptimeMillis()
+                for(action in listOf(0,1)){
+                    val touch=android.view.MotionEvent.obtain(now,android.os.SystemClock.uptimeMillis(),action,
+                        rect.exactCenterX(),rect.exactCenterY(),0)
+                    touch.source=android.view.InputDevice.SOURCE_TOUCHSCREEN
+                    try{check(uiAutomation.injectInputEvent(touch,true))}finally{touch.recycle()}
+                }
+                Thread.sleep(800)
+            }
+            tapTab(0)
+            check(app.tab==0 && app.salesDetail==null)
+            capture("salesNav")
+            tapTab(1)
+            check(app.tab==0 && app.salesDetail=="orders")
+            capture("ordersNav")
             val button="document.querySelector('[data-open-order=\"$noNotice\"]')"
             check(js("!!$button")=="true"){"missing action"}
             val copy="$button.parentElement.querySelector('[data-copy-sku]')"

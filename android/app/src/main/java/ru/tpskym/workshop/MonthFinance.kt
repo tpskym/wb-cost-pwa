@@ -40,6 +40,31 @@ class PreviousFinance:MonthFinance()
 private val dayCells=intArrayOf(R.id.monthDay0,R.id.monthDay1,R.id.monthDay2,R.id.monthDay3,R.id.monthDay4,R.id.monthDay5,R.id.monthDay6)
 private val netCells=intArrayOf(R.id.monthNet0,R.id.monthNet1,R.id.monthNet2,R.id.monthNet3,R.id.monthNet4,R.id.monthNet5,R.id.monthNet6)
 private val runCells=intArrayOf(R.id.monthRun0,R.id.monthRun1,R.id.monthRun2,R.id.monthRun3,R.id.monthRun4,R.id.monthRun5,R.id.monthRun6)
+private val netBar=intArrayOf(R.id.monthNetBar0,R.id.monthNetBar1,R.id.monthNetBar2,R.id.monthNetBar3,R.id.monthNetBar4,R.id.monthNetBar5,R.id.monthNetBar6)
+private val netLoss=intArrayOf(R.id.monthNetLoss0,R.id.monthNetLoss1,R.id.monthNetLoss2,R.id.monthNetLoss3,R.id.monthNetLoss4,R.id.monthNetLoss5,R.id.monthNetLoss6)
+private val runBar=intArrayOf(R.id.monthRunBar0,R.id.monthRunBar1,R.id.monthRunBar2,R.id.monthRunBar3,R.id.monthRunBar4,R.id.monthRunBar5,R.id.monthRunBar6)
+private val runLoss=intArrayOf(R.id.monthRunLoss0,R.id.monthRunLoss1,R.id.monthRunLoss2,R.id.monthRunLoss3,R.id.monthRunLoss4,R.id.monthRunLoss5,R.id.monthRunLoss6)
+
+private val netAxis=intArrayOf(R.id.monthNetAxis0,R.id.monthNetAxis1,R.id.monthNetAxis2,R.id.monthNetAxis3,R.id.monthNetAxis4,R.id.monthNetAxis5,R.id.monthNetAxis6)
+private val runAxis=intArrayOf(R.id.monthRunAxis0,R.id.monthRunAxis1,R.id.monthRunAxis2,R.id.monthRunAxis3,R.id.monthRunAxis4,R.id.monthRunAxis5,R.id.monthRunAxis6)
+
+private class MoneyScale(values:List<Double?>){
+    val split=values.any{it!=null && it<0}
+    private val peak=values.maxOfOrNull{kotlin.math.abs(it?:0.0)}?:0.0
+    fun width(value:Double)=if(value==0.0)0 else Math.round(kotlin.math.abs(value)/peak*1000).toInt().coerceIn(1,1000)
+}
+
+private fun RemoteViews.amountBar(positive:Int,negative:Int,axis:Int,value:Double?,scale:MoneyScale){
+    val visible=if(value==null)View.INVISIBLE else View.VISIBLE
+    setViewVisibility(positive,visible)
+    setViewVisibility(negative,if(scale.split)visible else View.GONE)
+    setViewVisibility(axis,if(scale.split)visible else View.GONE)
+    // Reset both halves because the launcher can reuse a row when paging.
+    val width=scale.width(value?:0.0)
+    setProgressBar(positive,1000,if(value!=null && value>0)width else 0,false)
+    setProgressBar(negative,1000,if(value!=null && value<0)width else 0,false)
+}
+
 private val rowIds=intArrayOf(R.id.monthRow0,R.id.monthRow1,R.id.monthRow2,R.id.monthRow3,R.id.monthRow4,R.id.monthRow5,R.id.monthRow6)
 private val monthFormat=DateTimeFormatter.ofPattern("LLLL yyyy",Locale.forLanguageTag("ru"))
 private fun JSONObject?.money(key:String):String =
@@ -53,6 +78,13 @@ internal fun financeMonthView(c:Context,db:JSONObject,previous:Boolean,id:Int,to
     val section=if(previous)"financePrevious" else "financeCurrent"
     val d=db.optJSONObject(section)?.takeIf{it.optString("from")==from.toString() && it.optInt("taxRate")==4}?:JSONObject()
     val days=d.optJSONArray("rows")
+    // Scale each series against the entire month, including off-screen pages.
+    val monthRows=(1..count).map{day->
+        days?.optJSONObject(day-1)?.takeIf{it.optString("date")==from.withDayOfMonth(day).toString()}
+    }
+    fun JSONObject?.amount(key:String)=this?.optDouble(key)?.takeIf{it.isFinite()}
+    val netScale=MoneyScale(monthRows.map{it.amount("net")})
+    val runScale=MoneyScale(monthRows.map{it.amount("running")})
     val valid=days!=null && days.length()==count && d.optString("to")==to.toString()
     val app=c.applicationContext as Workshop
     val connected=app.keys.wb.isNotBlank() || app.keys.client.isNotBlank()
@@ -90,22 +122,24 @@ internal fun financeMonthView(c:Context,db:JSONObject,previous:Boolean,id:Int,to
             previous->"Итого за месяц"
             else->"Итого по "+to.format(DateTimeFormatter.ofPattern("dd.MM"))
         })
-        setInt(R.id.financeTotal,"setBackgroundResource",if(count>0 && d.optLong("subtotal")<0)R.drawable.badge_loss else R.drawable.badge_4)
+        setInt(R.id.financeTotal,"setBackgroundResource",if(count>0 && d.optLong("subtotal")<0)R.drawable.badge_loss else R.drawable.badge_2)
         setTextViewText(R.id.monthTotal,if(count==0)"—" else d.money("subtotal"))
         setTextViewText(R.id.monthPage,if(pages==0)"—" else "${pages-offset} / $pages")
         for(j in 0..6){
             val day=end-6+j
-            val row=days?.optJSONObject(day-1)?.takeIf{day>0 && it.optString("date")==from.withDayOfMonth(day).toString()}
+            val row=monthRows.getOrNull(day-1)
+            amountBar(netBar[j],netLoss[j],netAxis[j],row.amount("net"),netScale)
+            amountBar(runBar[j],runLoss[j],runAxis[j],row.amount("running"),runScale)
             setViewVisibility(rowIds[j],if(day>0)View.VISIBLE else View.INVISIBLE)
             setTextViewText(dayCells[j],if(day>0)day.toString() else "")
             setTextViewText(netCells[j],row.money("net"))
-            setTextColor(netCells[j],if((row?.optLong("net")?:0)<0)0xffa42e33.toInt() else 0xff674b26.toInt())
+            setTextColor(netCells[j],if((row?.optLong("net")?:0)<0)0xffa42e33.toInt() else 0xff48649b.toInt())
             setTextViewText(runCells[j],row.money("running"))
-            setTextColor(runCells[j],if((row?.optLong("running")?:0)<0)0xffa42e33.toInt() else 0xff79521e.toInt())
+            setTextColor(runCells[j],if((row?.optLong("running")?:0)<0)0xffa42e33.toInt() else 0xff48649b.toInt())
         }
         fun arrow(cell:Int,action:String,enabled:Boolean){
             val intent=Intent(c,type).setAction(action).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,id)
-            setTextColor(cell,if(!enabled)0xff99876e.toInt() else 0xff79521e.toInt())
+            setTextColor(cell,if(!enabled)0xff8092b6.toInt() else 0xff48649b.toInt())
             setBoolean(cell,"setEnabled",enabled)
             setOnClickPendingIntent(cell,PendingIntent.getBroadcast(c,id,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         }

@@ -160,32 +160,55 @@ def month_widget(name,title,end,values,balance,theme):
     bg,fg=colors[theme]
     def rub(n):
         return f'{n:,.0f}'.replace(',',' ')+' ₽'
-    def row(j,date,net,running,loss=False):
+    totals=[]
+    for n in values: totals.append((totals[-1] if totals else balance)+n)
+    def row(j,date,net,running):
         head=j<0
-        color=fg
         height='20dp' if head else '0dp'
         style='' if head else 'android:layout_weight="1"'
         if j==6:style+=' android:background="@drawable/metric_panel"'
-        size=12 if head else 15
-        extra='android:layout_weight="1" android:paddingStart="9dp"'
         suffix='Head' if head else str(j)
-        return f'''<LinearLayout android:id="@+id/monthRow{suffix}" android:layout_width="match_parent" android:layout_height="{height}" {style} android:paddingHorizontal="6dp">
- {text('monthDay'+suffix,date,'42dp','match_parent',size,color,'start|center_vertical')}
- {text('monthNet'+suffix,net,'0dp','match_parent',size,'#A42E33' if loss else color,'end|center_vertical',extra,not head)}
- {text('monthRun'+suffix,running,'0dp','match_parent',size,color if head else fg,'end|center_vertical',extra,not head)}
+        def amount(key,value,series,ink):
+            extra='android:layout_weight="1" android:layout_marginHorizontal="5dp"'
+            if head:return text(key+suffix,value,'0dp','match_parent',12,fg,'end|center_vertical',extra)
+            length=round(1000*abs(value)/max(1,max(map(abs,series))))
+            split='visible' if min(series)<0 else 'gone'
+            def bar(loss):
+                shade='#BD4145' if loss else ink
+                visibility=split if loss else 'visible'
+                id=key+('Loss' if loss else 'Bar')+suffix
+                return f'''<ProgressBar android:id="@+id/{id}" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="{180 if loss else 0}" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="{visibility}" android:max="1000" android:progress="{length if loss==(value<0) else 0}" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="{shade}" android:progressBackgroundTint="#D7E2F8"/>'''
+            return f'''<LinearLayout android:orientation="vertical" android:layout_width="0dp" android:layout_height="match_parent" {extra} android:paddingBottom="1dp">
+ {text(key+suffix,rub(value),'match_parent','0dp',15,'#A42E33' if value<0 else fg,'end|center_vertical','android:layout_weight="1"',True)}
+ <LinearLayout android:layout_width="match_parent" android:layout_height="5dp" android:gravity="center_vertical" android:layoutDirection="ltr">
+ {bar(True)}
+ <TextView android:id="@+id/{key}Axis{suffix}" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="{split}" android:importantForAccessibility="no"/>
+ {bar(False)}
+ </LinearLayout>
 </LinearLayout>'''
+        return f'''<LinearLayout android:id="@+id/monthRow{suffix}" android:layout_width="match_parent" android:layout_height="{height}" {style} android:paddingHorizontal="6dp">
+ {text('monthDay'+suffix,date,'38dp','match_parent',12 if head else 15,fg,'start|center_vertical')}
+ {amount('monthNet',net,values,'#6487CC')}
+ {amount('monthRun',running,totals,'#48649B')}
+</LinearLayout>'''
+    drawable('dash_money',f'''<layer-list {xml}>
+ <item android:id="@android:id/background"><shape><solid android:color="#D7E2F8"/><corners android:radius="2dp"/></shape></item>
+ <item android:id="@android:id/progress"><scale android:scaleWidth="100%" android:scaleGravity="start"><shape><solid android:color="#48649B"/><corners android:radius="2dp"/></shape></scale></item>
+</layer-list>''')
     header=(r/'layout'/'preview_finance.xml').read_text().split('</LinearLayout>',1)[0]+'</LinearLayout>'
-    header=header.replace('Финансы за вчера',title)
+    header=header.replace('Финансы за вчера',title).replace('dash_4','dash_'+str(theme)).replace(colors[4][1],fg)
     hero=f'''<LinearLayout android:layout_width="match_parent" android:layout_height="40dp" android:paddingHorizontal="12dp" android:id="@+id/financeTotal" android:background="@drawable/badge_{theme}">
  {text('monthCoverage','Итого за месяц' if name.endswith('previous') else 'Итого по 21.12','0dp','match_parent',13,bg,'start|center_vertical','android:layout_weight="1"',True)}
  {text('monthTotal',rub(balance+sum(values)),'0dp','match_parent',23,bg,'end|center_vertical','android:layout_weight="1.25"',True)}
 </LinearLayout>'''
     rows=row(-1,'День','За день','С начала месяца')
     for j,value in enumerate(values):
-        balance+=value
-        rows+=row(j,str(end-6+j),rub(value),rub(balance),value<0)
+        rows+=row(j,str(end-6+j),value,totals[j])
     def arrow(id,mark,label,enabled):
-        return text(id,mark,'48dp','match_parent',27,fg if enabled else '#99876E','center',
+        return text(id,mark,'48dp','match_parent',27,fg if enabled else '#8092B6','center',
             f'android:contentDescription="{label}" android:background="@drawable/dash_refresh"')
     footer=f'''<LinearLayout android:layout_width="match_parent" android:layout_height="48dp" android:gravity="center_vertical">
  {text('fresh','Обновлено в 17:27 МСК','0dp','match_parent',12,fg,'start|center_vertical','android:layout_weight="1" android:paddingStart="4dp"')}
@@ -197,5 +220,5 @@ def month_widget(name,title,end,values,balance,theme):
     (r/'layout'/f'preview_{name}.xml').write_text(header+'\n'+hero+'\n'+rows+'\n'+footer+'\n')
     provider=(r/'xml'/'widget_finance.xml').read_text().replace('preview_finance','preview_'+name).replace('240dp','288dp')
     (r/'xml'/f'widget_{name}.xml').write_text(provider)
-month_widget('finance_current','Декабрь 2026',21,[465,720,-126,940,380,1250,875],8210,4)
-month_widget('finance_previous','Ноябрь 2026',30,[910,645,0,1230,465,-180,1120],13150,4)
+month_widget('finance_current','Декабрь 2026',21,[465,720,-126,940,380,1250,875],8210,2)
+month_widget('finance_previous','Ноябрь 2026',30,[910,645,0,1230,465,-180,1120],13150,2)

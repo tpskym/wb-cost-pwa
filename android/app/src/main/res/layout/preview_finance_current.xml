@@ -1,84 +1,266 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/card" android:layout_width="match_parent" android:layout_height="match_parent"
- android:paddingHorizontal="16dp" android:paddingTop="6dp" android:paddingBottom="8dp" android:background="@drawable/dash_4" android:orientation="vertical">
+ android:paddingHorizontal="16dp" android:paddingTop="6dp" android:paddingBottom="8dp" android:background="@drawable/dash_2" android:orientation="vertical">
  <LinearLayout android:layout_width="match_parent" android:layout_height="48dp" android:gravity="center_vertical">
   <TextView android:id="@+id/title" android:layout_width="0dp" android:layout_height="match_parent" android:gravity="start|center_vertical" android:includeFontPadding="false"
- android:text="Декабрь 2026" android:textColor="#79521E" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="18sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1" android:paddingStart="4dp" android:paddingEnd="4dp"/>
+ android:text="Декабрь 2026" android:textColor="#48649B" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="18sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1" android:paddingStart="4dp" android:paddingEnd="4dp"/>
   <TextView android:id="@+id/market" android:layout_width="76dp" android:layout_height="26dp" android:gravity="center" android:includeFontPadding="false"
- android:text="WB + Ozon" android:textColor="#79521E" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="12sp" android:autoSizeStepGranularity="1sp" android:paddingHorizontal="4dp" android:layout_marginEnd="3dp"/>
-  <ProgressBar android:id="@+id/loading" android:visibility="gone" android:layout_width="48dp" android:layout_height="48dp" android:padding="11dp" android:indeterminate="true" android:indeterminateTint="#79521E" android:background="@drawable/dash_refresh" android:contentDescription="Обновление данных"/>
-  <ImageView android:id="@+id/refresh" android:layout_width="48dp" android:layout_height="48dp" android:padding="11dp" android:scaleType="fitCenter" android:background="@drawable/dash_refresh" android:src="@drawable/ic_refresh" android:tint="#79521E" android:contentDescription="Обновить"/>
+ android:text="WB + Ozon" android:textColor="#48649B" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="12sp" android:autoSizeStepGranularity="1sp" android:paddingHorizontal="4dp" android:layout_marginEnd="3dp"/>
+  <ProgressBar android:id="@+id/loading" android:visibility="gone" android:layout_width="48dp" android:layout_height="48dp" android:padding="11dp" android:indeterminate="true" android:indeterminateTint="#48649B" android:background="@drawable/dash_refresh" android:contentDescription="Обновление данных"/>
+  <ImageView android:id="@+id/refresh" android:layout_width="48dp" android:layout_height="48dp" android:padding="11dp" android:scaleType="fitCenter" android:background="@drawable/dash_refresh" android:src="@drawable/ic_refresh" android:tint="#48649B" android:contentDescription="Обновить"/>
  </LinearLayout>
-<LinearLayout android:layout_width="match_parent" android:layout_height="40dp" android:paddingHorizontal="12dp" android:id="@+id/financeTotal" android:background="@drawable/badge_4">
+<LinearLayout android:layout_width="match_parent" android:layout_height="40dp" android:paddingHorizontal="12dp" android:id="@+id/financeTotal" android:background="@drawable/badge_2">
  <TextView android:id="@+id/monthCoverage" android:layout_width="0dp" android:layout_height="match_parent" android:gravity="start|center_vertical" android:includeFontPadding="false"
- android:text="Итого по 21.12" android:textColor="#FFF2DC" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="13sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1"/>
+ android:text="Итого по 21.12" android:textColor="#EDF2FF" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="13sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1"/>
  <TextView android:id="@+id/monthTotal" android:layout_width="0dp" android:layout_height="match_parent" android:gravity="end|center_vertical" android:includeFontPadding="false"
- android:text="12 714 ₽" android:textColor="#FFF2DC" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="23sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1.25"/>
+ android:text="12 714 ₽" android:textColor="#EDF2FF" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="23sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1.25"/>
 </LinearLayout>
 <LinearLayout android:id="@+id/monthRowHead" android:layout_width="match_parent" android:layout_height="20dp"  android:paddingHorizontal="6dp">
- <TextView android:id="@+id/monthDayHead" android:layout_width="42dp" android:layout_height="match_parent" android:gravity="start|center_vertical" android:includeFontPadding="false"
- android:text="День" android:textColor="#79521E" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="12sp" android:autoSizeStepGranularity="1sp" />
+ <TextView android:id="@+id/monthDayHead" android:layout_width="38dp" android:layout_height="match_parent" android:gravity="start|center_vertical" android:includeFontPadding="false"
+ android:text="День" android:textColor="#48649B" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="12sp" android:autoSizeStepGranularity="1sp" />
  <TextView android:id="@+id/monthNetHead" android:layout_width="0dp" android:layout_height="match_parent" android:gravity="end|center_vertical" android:includeFontPadding="false"
- android:text="За день" android:textColor="#79521E" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="12sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1" android:paddingStart="9dp"/>
+ android:text="За день" android:textColor="#48649B" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="12sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1" android:layout_marginHorizontal="5dp"/>
  <TextView android:id="@+id/monthRunHead" android:layout_width="0dp" android:layout_height="match_parent" android:gravity="end|center_vertical" android:includeFontPadding="false"
- android:text="С начала месяца" android:textColor="#79521E" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="12sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1" android:paddingStart="9dp"/>
+ android:text="С начала месяца" android:textColor="#48649B" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="12sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1" android:layout_marginHorizontal="5dp"/>
 </LinearLayout><LinearLayout android:id="@+id/monthRow0" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:paddingHorizontal="6dp">
- <TextView android:id="@+id/monthDay0" android:layout_width="42dp" android:layout_height="match_parent" android:gravity="start|center_vertical" android:includeFontPadding="false"
- android:text="15" android:textColor="#79521E" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" />
- <TextView android:id="@+id/monthNet0" android:layout_width="0dp" android:layout_height="match_parent" android:gravity="end|center_vertical" android:includeFontPadding="false"
- android:text="465 ₽" android:textColor="#79521E" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1" android:paddingStart="9dp"/>
- <TextView android:id="@+id/monthRun0" android:layout_width="0dp" android:layout_height="match_parent" android:gravity="end|center_vertical" android:includeFontPadding="false"
- android:text="8 675 ₽" android:textColor="#79521E" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1" android:paddingStart="9dp"/>
+ <TextView android:id="@+id/monthDay0" android:layout_width="38dp" android:layout_height="match_parent" android:gravity="start|center_vertical" android:includeFontPadding="false"
+ android:text="15" android:textColor="#48649B" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" />
+ <LinearLayout android:orientation="vertical" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginHorizontal="5dp" android:paddingBottom="1dp">
+ <TextView android:id="@+id/monthNet0" android:layout_width="match_parent" android:layout_height="0dp" android:gravity="end|center_vertical" android:includeFontPadding="false"
+ android:text="465 ₽" android:textColor="#48649B" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1"/>
+ <LinearLayout android:layout_width="match_parent" android:layout_height="5dp" android:gravity="center_vertical" android:layoutDirection="ltr">
+ <ProgressBar android:id="@+id/monthNetLoss0" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="visible" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ <TextView android:id="@+id/monthNetAxis0" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="visible" android:importantForAccessibility="no"/>
+ <ProgressBar android:id="@+id/monthNetBar0" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="visible" android:max="1000" android:progress="372" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#6487CC" android:progressBackgroundTint="#D7E2F8"/>
+ </LinearLayout>
+</LinearLayout>
+ <LinearLayout android:orientation="vertical" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginHorizontal="5dp" android:paddingBottom="1dp">
+ <TextView android:id="@+id/monthRun0" android:layout_width="match_parent" android:layout_height="0dp" android:gravity="end|center_vertical" android:includeFontPadding="false"
+ android:text="8 675 ₽" android:textColor="#48649B" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1"/>
+ <LinearLayout android:layout_width="match_parent" android:layout_height="5dp" android:gravity="center_vertical" android:layoutDirection="ltr">
+ <ProgressBar android:id="@+id/monthRunLoss0" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="gone" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ <TextView android:id="@+id/monthRunAxis0" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="gone" android:importantForAccessibility="no"/>
+ <ProgressBar android:id="@+id/monthRunBar0" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="visible" android:max="1000" android:progress="682" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#48649B" android:progressBackgroundTint="#D7E2F8"/>
+ </LinearLayout>
+</LinearLayout>
 </LinearLayout><LinearLayout android:id="@+id/monthRow1" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:paddingHorizontal="6dp">
- <TextView android:id="@+id/monthDay1" android:layout_width="42dp" android:layout_height="match_parent" android:gravity="start|center_vertical" android:includeFontPadding="false"
- android:text="16" android:textColor="#79521E" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" />
- <TextView android:id="@+id/monthNet1" android:layout_width="0dp" android:layout_height="match_parent" android:gravity="end|center_vertical" android:includeFontPadding="false"
- android:text="720 ₽" android:textColor="#79521E" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1" android:paddingStart="9dp"/>
- <TextView android:id="@+id/monthRun1" android:layout_width="0dp" android:layout_height="match_parent" android:gravity="end|center_vertical" android:includeFontPadding="false"
- android:text="9 395 ₽" android:textColor="#79521E" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1" android:paddingStart="9dp"/>
+ <TextView android:id="@+id/monthDay1" android:layout_width="38dp" android:layout_height="match_parent" android:gravity="start|center_vertical" android:includeFontPadding="false"
+ android:text="16" android:textColor="#48649B" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" />
+ <LinearLayout android:orientation="vertical" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginHorizontal="5dp" android:paddingBottom="1dp">
+ <TextView android:id="@+id/monthNet1" android:layout_width="match_parent" android:layout_height="0dp" android:gravity="end|center_vertical" android:includeFontPadding="false"
+ android:text="720 ₽" android:textColor="#48649B" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1"/>
+ <LinearLayout android:layout_width="match_parent" android:layout_height="5dp" android:gravity="center_vertical" android:layoutDirection="ltr">
+ <ProgressBar android:id="@+id/monthNetLoss1" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="visible" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ <TextView android:id="@+id/monthNetAxis1" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="visible" android:importantForAccessibility="no"/>
+ <ProgressBar android:id="@+id/monthNetBar1" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="visible" android:max="1000" android:progress="576" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#6487CC" android:progressBackgroundTint="#D7E2F8"/>
+ </LinearLayout>
+</LinearLayout>
+ <LinearLayout android:orientation="vertical" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginHorizontal="5dp" android:paddingBottom="1dp">
+ <TextView android:id="@+id/monthRun1" android:layout_width="match_parent" android:layout_height="0dp" android:gravity="end|center_vertical" android:includeFontPadding="false"
+ android:text="9 395 ₽" android:textColor="#48649B" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1"/>
+ <LinearLayout android:layout_width="match_parent" android:layout_height="5dp" android:gravity="center_vertical" android:layoutDirection="ltr">
+ <ProgressBar android:id="@+id/monthRunLoss1" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="gone" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ <TextView android:id="@+id/monthRunAxis1" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="gone" android:importantForAccessibility="no"/>
+ <ProgressBar android:id="@+id/monthRunBar1" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="visible" android:max="1000" android:progress="739" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#48649B" android:progressBackgroundTint="#D7E2F8"/>
+ </LinearLayout>
+</LinearLayout>
 </LinearLayout><LinearLayout android:id="@+id/monthRow2" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:paddingHorizontal="6dp">
- <TextView android:id="@+id/monthDay2" android:layout_width="42dp" android:layout_height="match_parent" android:gravity="start|center_vertical" android:includeFontPadding="false"
- android:text="17" android:textColor="#79521E" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" />
- <TextView android:id="@+id/monthNet2" android:layout_width="0dp" android:layout_height="match_parent" android:gravity="end|center_vertical" android:includeFontPadding="false"
- android:text="-126 ₽" android:textColor="#A42E33" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1" android:paddingStart="9dp"/>
- <TextView android:id="@+id/monthRun2" android:layout_width="0dp" android:layout_height="match_parent" android:gravity="end|center_vertical" android:includeFontPadding="false"
- android:text="9 269 ₽" android:textColor="#79521E" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1" android:paddingStart="9dp"/>
+ <TextView android:id="@+id/monthDay2" android:layout_width="38dp" android:layout_height="match_parent" android:gravity="start|center_vertical" android:includeFontPadding="false"
+ android:text="17" android:textColor="#48649B" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" />
+ <LinearLayout android:orientation="vertical" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginHorizontal="5dp" android:paddingBottom="1dp">
+ <TextView android:id="@+id/monthNet2" android:layout_width="match_parent" android:layout_height="0dp" android:gravity="end|center_vertical" android:includeFontPadding="false"
+ android:text="-126 ₽" android:textColor="#A42E33" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1"/>
+ <LinearLayout android:layout_width="match_parent" android:layout_height="5dp" android:gravity="center_vertical" android:layoutDirection="ltr">
+ <ProgressBar android:id="@+id/monthNetLoss2" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="visible" android:max="1000" android:progress="101" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ <TextView android:id="@+id/monthNetAxis2" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="visible" android:importantForAccessibility="no"/>
+ <ProgressBar android:id="@+id/monthNetBar2" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="visible" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#6487CC" android:progressBackgroundTint="#D7E2F8"/>
+ </LinearLayout>
+</LinearLayout>
+ <LinearLayout android:orientation="vertical" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginHorizontal="5dp" android:paddingBottom="1dp">
+ <TextView android:id="@+id/monthRun2" android:layout_width="match_parent" android:layout_height="0dp" android:gravity="end|center_vertical" android:includeFontPadding="false"
+ android:text="9 269 ₽" android:textColor="#48649B" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1"/>
+ <LinearLayout android:layout_width="match_parent" android:layout_height="5dp" android:gravity="center_vertical" android:layoutDirection="ltr">
+ <ProgressBar android:id="@+id/monthRunLoss2" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="gone" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ <TextView android:id="@+id/monthRunAxis2" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="gone" android:importantForAccessibility="no"/>
+ <ProgressBar android:id="@+id/monthRunBar2" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="visible" android:max="1000" android:progress="729" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#48649B" android:progressBackgroundTint="#D7E2F8"/>
+ </LinearLayout>
+</LinearLayout>
 </LinearLayout><LinearLayout android:id="@+id/monthRow3" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:paddingHorizontal="6dp">
- <TextView android:id="@+id/monthDay3" android:layout_width="42dp" android:layout_height="match_parent" android:gravity="start|center_vertical" android:includeFontPadding="false"
- android:text="18" android:textColor="#79521E" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" />
- <TextView android:id="@+id/monthNet3" android:layout_width="0dp" android:layout_height="match_parent" android:gravity="end|center_vertical" android:includeFontPadding="false"
- android:text="940 ₽" android:textColor="#79521E" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1" android:paddingStart="9dp"/>
- <TextView android:id="@+id/monthRun3" android:layout_width="0dp" android:layout_height="match_parent" android:gravity="end|center_vertical" android:includeFontPadding="false"
- android:text="10 209 ₽" android:textColor="#79521E" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1" android:paddingStart="9dp"/>
+ <TextView android:id="@+id/monthDay3" android:layout_width="38dp" android:layout_height="match_parent" android:gravity="start|center_vertical" android:includeFontPadding="false"
+ android:text="18" android:textColor="#48649B" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" />
+ <LinearLayout android:orientation="vertical" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginHorizontal="5dp" android:paddingBottom="1dp">
+ <TextView android:id="@+id/monthNet3" android:layout_width="match_parent" android:layout_height="0dp" android:gravity="end|center_vertical" android:includeFontPadding="false"
+ android:text="940 ₽" android:textColor="#48649B" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1"/>
+ <LinearLayout android:layout_width="match_parent" android:layout_height="5dp" android:gravity="center_vertical" android:layoutDirection="ltr">
+ <ProgressBar android:id="@+id/monthNetLoss3" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="visible" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ <TextView android:id="@+id/monthNetAxis3" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="visible" android:importantForAccessibility="no"/>
+ <ProgressBar android:id="@+id/monthNetBar3" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="visible" android:max="1000" android:progress="752" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#6487CC" android:progressBackgroundTint="#D7E2F8"/>
+ </LinearLayout>
+</LinearLayout>
+ <LinearLayout android:orientation="vertical" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginHorizontal="5dp" android:paddingBottom="1dp">
+ <TextView android:id="@+id/monthRun3" android:layout_width="match_parent" android:layout_height="0dp" android:gravity="end|center_vertical" android:includeFontPadding="false"
+ android:text="10 209 ₽" android:textColor="#48649B" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1"/>
+ <LinearLayout android:layout_width="match_parent" android:layout_height="5dp" android:gravity="center_vertical" android:layoutDirection="ltr">
+ <ProgressBar android:id="@+id/monthRunLoss3" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="gone" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ <TextView android:id="@+id/monthRunAxis3" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="gone" android:importantForAccessibility="no"/>
+ <ProgressBar android:id="@+id/monthRunBar3" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="visible" android:max="1000" android:progress="803" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#48649B" android:progressBackgroundTint="#D7E2F8"/>
+ </LinearLayout>
+</LinearLayout>
 </LinearLayout><LinearLayout android:id="@+id/monthRow4" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:paddingHorizontal="6dp">
- <TextView android:id="@+id/monthDay4" android:layout_width="42dp" android:layout_height="match_parent" android:gravity="start|center_vertical" android:includeFontPadding="false"
- android:text="19" android:textColor="#79521E" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" />
- <TextView android:id="@+id/monthNet4" android:layout_width="0dp" android:layout_height="match_parent" android:gravity="end|center_vertical" android:includeFontPadding="false"
- android:text="380 ₽" android:textColor="#79521E" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1" android:paddingStart="9dp"/>
- <TextView android:id="@+id/monthRun4" android:layout_width="0dp" android:layout_height="match_parent" android:gravity="end|center_vertical" android:includeFontPadding="false"
- android:text="10 589 ₽" android:textColor="#79521E" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1" android:paddingStart="9dp"/>
+ <TextView android:id="@+id/monthDay4" android:layout_width="38dp" android:layout_height="match_parent" android:gravity="start|center_vertical" android:includeFontPadding="false"
+ android:text="19" android:textColor="#48649B" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" />
+ <LinearLayout android:orientation="vertical" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginHorizontal="5dp" android:paddingBottom="1dp">
+ <TextView android:id="@+id/monthNet4" android:layout_width="match_parent" android:layout_height="0dp" android:gravity="end|center_vertical" android:includeFontPadding="false"
+ android:text="380 ₽" android:textColor="#48649B" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1"/>
+ <LinearLayout android:layout_width="match_parent" android:layout_height="5dp" android:gravity="center_vertical" android:layoutDirection="ltr">
+ <ProgressBar android:id="@+id/monthNetLoss4" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="visible" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ <TextView android:id="@+id/monthNetAxis4" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="visible" android:importantForAccessibility="no"/>
+ <ProgressBar android:id="@+id/monthNetBar4" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="visible" android:max="1000" android:progress="304" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#6487CC" android:progressBackgroundTint="#D7E2F8"/>
+ </LinearLayout>
+</LinearLayout>
+ <LinearLayout android:orientation="vertical" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginHorizontal="5dp" android:paddingBottom="1dp">
+ <TextView android:id="@+id/monthRun4" android:layout_width="match_parent" android:layout_height="0dp" android:gravity="end|center_vertical" android:includeFontPadding="false"
+ android:text="10 589 ₽" android:textColor="#48649B" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1"/>
+ <LinearLayout android:layout_width="match_parent" android:layout_height="5dp" android:gravity="center_vertical" android:layoutDirection="ltr">
+ <ProgressBar android:id="@+id/monthRunLoss4" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="gone" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ <TextView android:id="@+id/monthRunAxis4" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="gone" android:importantForAccessibility="no"/>
+ <ProgressBar android:id="@+id/monthRunBar4" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="visible" android:max="1000" android:progress="833" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#48649B" android:progressBackgroundTint="#D7E2F8"/>
+ </LinearLayout>
+</LinearLayout>
 </LinearLayout><LinearLayout android:id="@+id/monthRow5" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:paddingHorizontal="6dp">
- <TextView android:id="@+id/monthDay5" android:layout_width="42dp" android:layout_height="match_parent" android:gravity="start|center_vertical" android:includeFontPadding="false"
- android:text="20" android:textColor="#79521E" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" />
- <TextView android:id="@+id/monthNet5" android:layout_width="0dp" android:layout_height="match_parent" android:gravity="end|center_vertical" android:includeFontPadding="false"
- android:text="1 250 ₽" android:textColor="#79521E" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1" android:paddingStart="9dp"/>
- <TextView android:id="@+id/monthRun5" android:layout_width="0dp" android:layout_height="match_parent" android:gravity="end|center_vertical" android:includeFontPadding="false"
- android:text="11 839 ₽" android:textColor="#79521E" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1" android:paddingStart="9dp"/>
+ <TextView android:id="@+id/monthDay5" android:layout_width="38dp" android:layout_height="match_parent" android:gravity="start|center_vertical" android:includeFontPadding="false"
+ android:text="20" android:textColor="#48649B" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" />
+ <LinearLayout android:orientation="vertical" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginHorizontal="5dp" android:paddingBottom="1dp">
+ <TextView android:id="@+id/monthNet5" android:layout_width="match_parent" android:layout_height="0dp" android:gravity="end|center_vertical" android:includeFontPadding="false"
+ android:text="1 250 ₽" android:textColor="#48649B" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1"/>
+ <LinearLayout android:layout_width="match_parent" android:layout_height="5dp" android:gravity="center_vertical" android:layoutDirection="ltr">
+ <ProgressBar android:id="@+id/monthNetLoss5" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="visible" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ <TextView android:id="@+id/monthNetAxis5" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="visible" android:importantForAccessibility="no"/>
+ <ProgressBar android:id="@+id/monthNetBar5" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="visible" android:max="1000" android:progress="1000" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#6487CC" android:progressBackgroundTint="#D7E2F8"/>
+ </LinearLayout>
+</LinearLayout>
+ <LinearLayout android:orientation="vertical" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginHorizontal="5dp" android:paddingBottom="1dp">
+ <TextView android:id="@+id/monthRun5" android:layout_width="match_parent" android:layout_height="0dp" android:gravity="end|center_vertical" android:includeFontPadding="false"
+ android:text="11 839 ₽" android:textColor="#48649B" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1"/>
+ <LinearLayout android:layout_width="match_parent" android:layout_height="5dp" android:gravity="center_vertical" android:layoutDirection="ltr">
+ <ProgressBar android:id="@+id/monthRunLoss5" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="gone" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ <TextView android:id="@+id/monthRunAxis5" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="gone" android:importantForAccessibility="no"/>
+ <ProgressBar android:id="@+id/monthRunBar5" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="visible" android:max="1000" android:progress="931" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#48649B" android:progressBackgroundTint="#D7E2F8"/>
+ </LinearLayout>
+</LinearLayout>
 </LinearLayout><LinearLayout android:id="@+id/monthRow6" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:background="@drawable/metric_panel" android:paddingHorizontal="6dp">
- <TextView android:id="@+id/monthDay6" android:layout_width="42dp" android:layout_height="match_parent" android:gravity="start|center_vertical" android:includeFontPadding="false"
- android:text="21" android:textColor="#79521E" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" />
- <TextView android:id="@+id/monthNet6" android:layout_width="0dp" android:layout_height="match_parent" android:gravity="end|center_vertical" android:includeFontPadding="false"
- android:text="875 ₽" android:textColor="#79521E" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1" android:paddingStart="9dp"/>
- <TextView android:id="@+id/monthRun6" android:layout_width="0dp" android:layout_height="match_parent" android:gravity="end|center_vertical" android:includeFontPadding="false"
- android:text="12 714 ₽" android:textColor="#79521E" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1" android:paddingStart="9dp"/>
+ <TextView android:id="@+id/monthDay6" android:layout_width="38dp" android:layout_height="match_parent" android:gravity="start|center_vertical" android:includeFontPadding="false"
+ android:text="21" android:textColor="#48649B" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" />
+ <LinearLayout android:orientation="vertical" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginHorizontal="5dp" android:paddingBottom="1dp">
+ <TextView android:id="@+id/monthNet6" android:layout_width="match_parent" android:layout_height="0dp" android:gravity="end|center_vertical" android:includeFontPadding="false"
+ android:text="875 ₽" android:textColor="#48649B" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1"/>
+ <LinearLayout android:layout_width="match_parent" android:layout_height="5dp" android:gravity="center_vertical" android:layoutDirection="ltr">
+ <ProgressBar android:id="@+id/monthNetLoss6" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="visible" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ <TextView android:id="@+id/monthNetAxis6" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="visible" android:importantForAccessibility="no"/>
+ <ProgressBar android:id="@+id/monthNetBar6" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="visible" android:max="1000" android:progress="700" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#6487CC" android:progressBackgroundTint="#D7E2F8"/>
+ </LinearLayout>
+</LinearLayout>
+ <LinearLayout android:orientation="vertical" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginHorizontal="5dp" android:paddingBottom="1dp">
+ <TextView android:id="@+id/monthRun6" android:layout_width="match_parent" android:layout_height="0dp" android:gravity="end|center_vertical" android:includeFontPadding="false"
+ android:text="12 714 ₽" android:textColor="#48649B" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1"/>
+ <LinearLayout android:layout_width="match_parent" android:layout_height="5dp" android:gravity="center_vertical" android:layoutDirection="ltr">
+ <ProgressBar android:id="@+id/monthRunLoss6" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="gone" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ <TextView android:id="@+id/monthRunAxis6" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="gone" android:importantForAccessibility="no"/>
+ <ProgressBar android:id="@+id/monthRunBar6" style="?android:attr/progressBarStyleHorizontal"
+ android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
+ android:visibility="visible" android:max="1000" android:progress="1000" android:progressDrawable="@drawable/dash_money"
+ android:progressTint="#48649B" android:progressBackgroundTint="#D7E2F8"/>
+ </LinearLayout>
+</LinearLayout>
 </LinearLayout>
 <LinearLayout android:layout_width="match_parent" android:layout_height="48dp" android:gravity="center_vertical">
  <TextView android:id="@+id/fresh" android:layout_width="0dp" android:layout_height="match_parent" android:gravity="start|center_vertical" android:includeFontPadding="false"
- android:text="Обновлено в 17:27 МСК" android:textColor="#79521E" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="12sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1" android:paddingStart="4dp"/>
+ android:text="Обновлено в 17:27 МСК" android:textColor="#48649B" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="12sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1" android:paddingStart="4dp"/>
  <TextView android:id="@+id/monthOlder" android:layout_width="48dp" android:layout_height="match_parent" android:gravity="center" android:includeFontPadding="false"
- android:text="‹" android:textColor="#79521E" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="27sp" android:autoSizeStepGranularity="1sp" android:contentDescription="Предыдущие дни" android:background="@drawable/dash_refresh"/>
+ android:text="‹" android:textColor="#48649B" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="27sp" android:autoSizeStepGranularity="1sp" android:contentDescription="Предыдущие дни" android:background="@drawable/dash_refresh"/>
  <TextView android:id="@+id/monthPage" android:layout_width="36dp" android:layout_height="match_parent" android:gravity="center" android:includeFontPadding="false"
- android:text="3 / 3" android:textColor="#79521E" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="12sp" android:autoSizeStepGranularity="1sp" />
+ android:text="3 / 3" android:textColor="#48649B" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="12sp" android:autoSizeStepGranularity="1sp" />
  <TextView android:id="@+id/monthNewer" android:layout_width="48dp" android:layout_height="match_parent" android:gravity="center" android:includeFontPadding="false"
- android:text="›" android:textColor="#99876E" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="27sp" android:autoSizeStepGranularity="1sp" android:contentDescription="Следующие дни" android:background="@drawable/dash_refresh"/>
+ android:text="›" android:textColor="#8092B6" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="27sp" android:autoSizeStepGranularity="1sp" android:contentDescription="Следующие дни" android:background="@drawable/dash_refresh"/>
 </LinearLayout>
 </LinearLayout>

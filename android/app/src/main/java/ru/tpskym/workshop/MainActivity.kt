@@ -27,6 +27,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -163,23 +166,38 @@ class MainActivity: ComponentActivity() {
                 large=RoundedCornerShape(28.dp),extraLarge=RoundedCornerShape(32.dp))
             MaterialTheme(colorScheme=colors,shapes=shapes) {
                 app.costRequest?.let{request->key(request){CostImport(app,request)}}
-                val labels=listOf("Продажи","Аналитика","Настройки")
-                val icons=listOf(Icons.Default.ShoppingCart,Icons.AutoMirrored.Filled.List,Icons.Default.Settings)
+                // Orders and Sales share the same engine, but have separate navigation items.
+                val page=app.salesDetail
+                val labels=listOf("Продажи","Заказы","Аналитика","Настройки")
+                val icons=listOf(Icons.Default.ShoppingCart,ImageVector.vectorResource(R.drawable.report_receipt),
+                    Icons.AutoMirrored.Filled.List,Icons.Default.Settings)
+                val selected=when{
+                    tab==2 -> 3
+                    tab==1 -> 2
+                    page=="orders" || page?.startsWith("order:")==true -> 1
+                    else -> 0
+                }
                 BackHandler(enabled=(tab!=0 || app.salesDetail!=null) && app.keys.ready){app.goBack()}
                 Scaffold(bottomBar={
                     if(app.keys.ready) NavigationBar(containerColor=colors.surface,tonalElevation=0.dp){
                         labels.forEachIndexed { index,title ->
-                            NavigationBarItem(selected=tab==index,onClick={app.navigate(index)},
+                            NavigationBarItem(selected=selected==index,onClick={
+                                when(index){
+                                    0 -> app.navigate(0)
+                                    1 -> app.navigate(0,"orders")
+                                    2 -> app.navigate(1)
+                                    3 -> app.navigate(2)
+                                }
+                            },
                                 colors=NavigationBarItemDefaults.colors(selectedIconColor=colors.primary,
                                      unselectedIconColor=colors.onSurfaceVariant,unselectedTextColor=colors.onSurfaceVariant,selectedTextColor=colors.primary,indicatorColor=colors.secondaryContainer),
-                                label={Text(title,fontWeight=if(tab==index)FontWeight.SemiBold else FontWeight.Normal)},icon={ Icon(icons[index],null) })
+                                label={Text(title,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=if(selected==index)FontWeight.SemiBold else FontWeight.Normal)},icon={ Icon(icons[index],null) })
                         }
                     }
                 }) { padding ->
                     Column(Modifier.padding(padding).fillMaxSize()) {
                         Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=12.dp),
                             verticalAlignment=Alignment.CenterVertically) {
-                            val page=app.salesDetail
                             if(tab==0 && page!=null)IconButton(onClick={app.goBack()}){
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack,"Назад")
                             }
@@ -189,14 +207,9 @@ class MainActivity: ComponentActivity() {
                                 page=="inbox" -> "Уведомления"
                                 page=="orders" -> "Заказы"
                                 page?.startsWith("order:")==true -> "Заказ"
-                                else -> labels[tab]
+                                else -> labels[selected]
                             },
                                 Modifier.weight(1f),style=if(tab==0)MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
-                            if(tab==0 && page in listOf(null,"today","week")){
-                                FilledTonalButton(onClick={app.navigate(0,"orders")},contentPadding=PaddingValues(horizontal=14.dp)){
-                                    Text("Заказы")
-                                }
-                            }
                             if(tab==0 && page!="inbox")InboxButton()
                             if(tab!=0 || page==null)TextButton(onClick={app.navigate(2)}) {
                                 Text(if(Updates.available!=null)"↑ "+Updates.available!!.version else "v"+BuildConfig.VERSION_NAME)
