@@ -15,7 +15,7 @@ import {loadWBCreationErrors,loadWBStocks,loadOzonStocks,loadOzonQuality} from '
 import {actionIcon,confirmAction,categoryOf,fillOzonTypeAttribute,normalizeCategories,normalizeAttributes} from './listing-fields.js?v=0.2.392';
 import {readCatalog,downloadCatalog} from './category-catalog.js?v=0.2.491';
 import {mountListingEditor,disposeListingEditor} from './listing-editor.js?v=0.2.433';
-import {publishWBVideo,confirmWBNoDocuments,differenceFieldEditor,editDifferenceField,listingGroupDifferences,syncLocalListingGroup,readAllWBCards,wbMergeBody,copyListingForProduct,prepareWBContent,marketRequest,uploadWBPhoto,listBody,blankListing,wbUpdateDraft,ozonUpdateDraft,prepareOzonUpdate,validateListing,redact,describeOzonRoles,ozonAccessSummary} from './marketplace-api.js?v=0.2.549';
+import {publishWBVideo,confirmWBNoDocuments,differenceFieldEditor,editDifferenceField,listingGroupDifferences,syncLocalListingGroup,readAllWBCards,wbMergeBody,copyListingForProduct,prepareWBContent,marketRequest,uploadWBPhoto,listBody,blankListing,wbUpdateDraft,ozonUpdateDraft,prepareOzonUpdate,validateListing,redact,describeOzonRoles,ozonAccessSummary} from './marketplace-api.js?v=0.2.550';
 const sharedEditSelections=new Map();
 const CREDENTIALS='workshop-marketplace-keys-v1';
 const marketplaceKeyNames=['wbToken','ozonKey','ozonClient'];

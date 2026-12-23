@@ -68,3 +68,20 @@ test('WB MP4 batch requires exact unique articles, confirms replacements and rec
  await publishWBVideo(options);
  assert.deepEqual(sent,[[2,file],[1,file]]);
 });
+test('WB allows only an unambiguous missing document verdict with no attachments',async()=>{
+ const {confirmWBNoDocuments}=await import('../marketplace-api.js');
+ const card={nmID:77,vendorCode:'sample',title:'Sample',dimensions:{length:2},characteristics:[],sizes:[{chrtID:5,skus:['123']}]};
+ const verdict={isFullyChecked:true,status:2,reason:'documents_missing'};
+ const docs={overallVerdict:verdict,excludeDocuments:false,issues:[{code:'document_missing',documentTypes:[1]}]};
+ let writes=0,live;
+ const request=async(op,body)=>{
+  if(op==='list')return {cards:[{...card,documents:live}]};
+  writes++;assert.deepEqual(body[0].documents,{excludeDocuments:true});
+  live={excludeDocuments:true};return {};
+ };
+ const run=()=>confirmWBNoDocuments(request,card,()=>{},async()=>{});
+ for(const change of [{items:[{}]},{files:[]},{overallVerdict:{...verdict,isFullyChecked:false}},{issues:[...docs.issues,{code:'unknown'}]},{issues:[]},{issues:[{...docs.issues[0],file:'extra'}]}]){
+  live={...docs,...change};await assert.rejects(run(),/документы/);
+ }
+ assert.equal(writes,0);live=docs;assert.equal((await run()).documents.excludeDocuments,true);assert.equal(writes,1);
+});

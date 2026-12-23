@@ -322,7 +322,14 @@ export async function confirmWBNoDocuments(request,{vendorCode,nmID},onSend=()=>
  const card=await read();
  const docs=card.documents;
  if(docs?.excludeDocuments===true)return card;
- if(docs!=null&&(typeof docs!=='object'||Array.isArray(docs)||Object.keys(docs).some(k=>!['items','excludeDocuments'].includes(k))||
+ const verdict=docs?.overallVerdict;
+ const missingOnly=verdict?.isFullyChecked===true&&verdict.status===2&&verdict.reason==='documents_missing'&&
+   Object.keys(verdict).every(k=>['isFullyChecked','status','reason','createdAt'].includes(k))&&
+   Array.isArray(docs.issues)&&docs.issues.length>0&&docs.issues.every(issue=>
+    issue?.code==='document_missing'&&Object.keys(issue).every(k=>['code','documentTypes'].includes(k))&&
+    Array.isArray(issue.documentTypes)&&issue.documentTypes.length>0&&issue.documentTypes.every(Number.isSafeInteger));
+ const allowed=missingOnly?['items','excludeDocuments','overallVerdict','issues']:['items','excludeDocuments'];
+ if(docs!=null&&(typeof docs!=='object'||Array.isArray(docs)||Object.keys(docs).some(k=>!allowed.includes(k))||
    (docs.items!=null&&(!Array.isArray(docs.items)||docs.items.length))))throw Error('Проверьте прикреплённые документы WB');
  if(!card.title||!card.dimensions||!Array.isArray(card.characteristics)||!card.sizes?.every(s=>s.skus?.length))throw Error('WB вернул неполные данные карточки');
  const body=wbUpdateDraft(card);
