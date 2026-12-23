@@ -58,3 +58,16 @@ for(const mode of ['ok','changed','duplicate','timeout','cancel','partial']){
   else assert.equal(records.length,0);
  });
 }
+import {verifyWBInitialStock} from '../stock-additions.js';
+test('delayed WB verification reads only requested IDs and confirms exact matches only',async()=>{
+ const records=['A','B','C'].map((sku,i)=>({target:{market:'wb',warehouseId:7,sku,chrtId:i+1},before:0,after:10,status:'accepted'}));
+ let calls=0;
+ const options={records,active(){},skus:['A','B'],request:async(op,body)=>{
+  calls++;assert.equal(op,'stocks');assert.deepEqual(body,{warehouseId:7,chrtIds:[1,2]});
+  return {stocks:[{chrtId:1,amount:10},{chrtId:2,amount:9}]};
+ }};
+ await verifyWBInitialStock(options);
+ assert.deepEqual(records.map(r=>r.status),['confirmed','accepted','accepted']);
+ await assert.rejects(verifyWBInitialStock(options),/однозначное/);
+ assert.equal(calls,1);
+});

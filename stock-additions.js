@@ -114,18 +114,41 @@ async function readBatch(request,targets){
  }
  return amounts;
 }
+export async function verifyWBInitialStock({skus,request,records,active}){
+ if(!skus.length||skus.length>100||new Set(skus).size!==skus.length)throw Error('Укажите 1–100 разных артикулов');
+ const entries=skus.map(sku=>{
+  const rows=records.filter(r=>r.target?.market==='wb'&&r.target.sku===sku&&r.status==='accepted'&&r.before===0&&r.after>0);
+  if(rows.length!==1||pendingAddition(records,rows[0].target)!==rows[0])throw Error('Не найдено однозначное принятое пополнение с нуля · '+sku);
+  validateAdditionTarget(rows[0].target);
+  return rows[0];
+ });
+ const targets=entries.map(r=>r.target);
+ if(new Set(targets.map(t=>t.warehouseId)).size!==1||new Set(targets.map(t=>t.chrtId)).size!==targets.length)throw Error('Проверьте склад и размеры WB');
+ const amounts=await readBatch(request,targets);
+ active();
+ if(entries.some(r=>r.status!=='accepted'||pendingAddition(records,r.target)!==r))throw Error('Журнал изменился. Проверьте заново.');
+ for(const row of entries){
+  row.actual=amounts.get(row.target.chrtId)??0;
+  if(row.actual===row.after)row.status='confirmed';
+ }
+ return entries;
+}
 export function mountWBInitialization({root,database,getCredentials,save,draw,isActive}){
  const panel=root.querySelector('#wb-init'),input=panel.querySelector('textarea'),quantity=panel.querySelector('input'),button=panel.querySelector('button[data-init]'),output=panel.querySelector('[role=status]');
- button.onclick=async()=>{
+ const verify=panel.querySelector('[data-verify-init]');
+ button.onclick=()=>run(false);
+ verify.onclick=()=>run(true);
+ async function run(readOnly){
   if(button.disabled)return;
   const credentials=getCredentials(),value=input.value,count=quantity.value;
   const active=()=>{if(!isActive()||!panel.isConnected||value!==input.value||count!==quantity.value)throw Error('Экран или список изменился. Проверьте результат перед повтором.');};
   const progress=s=>{output.textContent=s;};
   const persist=async()=>{if(await save()===false)throw Error('Журнал не сохранён. Проверьте остатки перед повтором.');};
-  button.disabled=true;
+  button.disabled=verify.disabled=true;
   try{
-   const entries=await initializeWBStock({skus:value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean),quantity:Number(count),records:database.stockAdditions,persist,active,progress,
-    request:(op,body)=>marketRequest('wb',op,credentials,body),
+   const options={skus:value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean),records:database.stockAdditions,active,request:(op,body)=>marketRequest('wb',op,credentials,body)};
+   progress('Проверяем остатки WB…');
+   const entries=readOnly?await verifyWBInitialStock(options):await initializeWBStock({...options,quantity:Number(count),persist,progress,
     confirm:msg=>confirmAction(msg,{title:'Первое пополнение WB по списку?',accept:'Пополнить склад',document:root.ownerDocument})});
    if(!entries){progress('Отменено');return;}
    const pending=entries.filter(r=>r.status!=='confirmed');
@@ -133,6 +156,6 @@ export function mountWBInitialization({root,database,getCredentials,save,draw,is
    await persist();
    progress('WB подтвердил '+(entries.length-pending.length)+' из '+entries.length+(pending.length?'. Проверьте отдельно · '+pending.map(r=>r.target.sku).join(', '):''));
   }catch(e){progress(redact(e.message,credentials));}
-  finally{button.disabled=false;if(isActive())draw();}
+  finally{button.disabled=verify.disabled=false;if(isActive())draw();}
  };
 }
