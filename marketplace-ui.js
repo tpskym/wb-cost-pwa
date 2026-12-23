@@ -1,4 +1,4 @@
-import {publishOzonBatch} from './ozon-video-batch.js?v=0.2.548';
+import {publishOzonBatch} from './ozon-video-batch.js?v=0.2.549';
 import {diskClient} from './photo-batch.js?v=0.2.548';
 import {listFiles} from './attachments.js?v=0.2.392';
 import {sourceMatches} from './listing-fields.js?v=0.2.392';
@@ -15,7 +15,7 @@ import {loadWBCreationErrors,loadWBStocks,loadOzonStocks,loadOzonQuality} from '
 import {actionIcon,confirmAction,categoryOf,fillOzonTypeAttribute,normalizeCategories,normalizeAttributes} from './listing-fields.js?v=0.2.392';
 import {readCatalog,downloadCatalog} from './category-catalog.js?v=0.2.491';
 import {mountListingEditor,disposeListingEditor} from './listing-editor.js?v=0.2.433';
-import {confirmWBNoDocuments,differenceFieldEditor,editDifferenceField,listingGroupDifferences,syncLocalListingGroup,readAllWBCards,wbMergeBody,copyListingForProduct,prepareWBContent,marketRequest,uploadWBPhoto,listBody,blankListing,wbUpdateDraft,ozonUpdateDraft,prepareOzonUpdate,validateListing,redact,describeOzonRoles,ozonAccessSummary} from './marketplace-api.js?v=0.2.548';
+import {publishWBVideo,confirmWBNoDocuments,differenceFieldEditor,editDifferenceField,listingGroupDifferences,syncLocalListingGroup,readAllWBCards,wbMergeBody,copyListingForProduct,prepareWBContent,marketRequest,uploadWBPhoto,listBody,blankListing,wbUpdateDraft,ozonUpdateDraft,prepareOzonUpdate,validateListing,redact,describeOzonRoles,ozonAccessSummary} from './marketplace-api.js?v=0.2.549';
 const sharedEditSelections=new Map();
 const CREDENTIALS='workshop-marketplace-keys-v1';
 const marketplaceKeyNames=['wbToken','ozonKey','ozonClient'];
@@ -63,6 +63,29 @@ export function mountMarketplaceUI({container,product:p,owner,save,toast,lookupC
  const $=selector=>container.querySelector(selector),report=message=>{$('#api-status').textContent=message;};
  let running=false;const run=fn=>async()=>{if(running)return;running=true;const status=$('#api-status');const buttons=[...container.querySelectorAll('button,select')],disabled=buttons.map(b=>b.disabled);buttons.forEach(b=>b.disabled=true);try{await fn();}catch(e){report(redact(e.message,credentials));}finally{running=false;buttons.forEach((button,i)=>{button.disabled=disabled[i];});if(status===$('#api-status')){$('#api-next').disabled=!cursor;}}};
  const request=(operation,body)=>marketRequest(market,operation,credentials,body);
+ if(market==='wb'&&!settingsOnly){
+  const doc=container.ownerDocument,panel=doc.createElement('details');
+  panel.className='wb-video-batch';
+  panel.innerHTML=`<summary>Одно видео для нескольких карточек WB</summary>
+   <p>Ролик заменит прежнее видео в каждой выбранной карточке. После обработки проверьте результат на WB.</p>
+   <label>Артикулы продавца, по одному в строке<textarea rows="4"></textarea></label>
+   <label>Видео MP4<input type="file" accept="video/mp4,.mp4"><output>Файл не выбран</output></label>
+   <button type="button">Проверить список WB</button><div role="status" aria-live="polite"></div>`;
+  $('#api-draft-editor').before(panel);
+  const input=panel.querySelector('input'),list=panel.querySelector('textarea'),status=panel.querySelector('[role=status]');
+  input.onchange=()=>{panel.querySelector('output').textContent=input.files[0]?.name||'Файл не выбран';};
+  panel.querySelector('button').onclick=run(async()=>{
+   const articles=list.value,file=input.files[0];
+   const active=()=>{if(!panel.isConnected||articles!==list.value||file!==input.files[0])throw Error('Форма изменилась. Проверьте список заново.');};
+   const progress=text=>status.append(doc.createElement('br'),text);
+   status.textContent='Проверяю карточки WB…';
+   try{
+    await publishWBVideo({articles,file,request,active,progress,
+     confirm:async message=>{const ok=await confirmAction(message,{document:doc,title:'Загрузить видео на WB?',accept:'Загрузить видео'});status.textContent=ok?'':'Отменено';return ok;},
+     upload:(id,video)=>uploadWBPhoto(credentials,id,1,video)});
+   }catch(error){progress('Остановлено. '+redact(error.message,credentials));throw error;}
+  });
+ }
  if(market==='ozon'&&!settingsOnly){
   const panel=container.ownerDocument.createElement('details');
   panel.className='ozon-video-batch';

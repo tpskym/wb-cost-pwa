@@ -43,3 +43,22 @@ test('cancel, missing media, unknown schema and existing SKU prevent all writes'
   assert.deepEqual(data.uploads,[]);assert.deepEqual(data.sent,[]);
  }
 });
+test('batch retries only individual Disk files, preserves order and never retries creation',async()=>{
+ const data=setup(),base=data.files[0];
+ for(const number of [2,3])data.files.push(Object.assign(new File([base],number+'.jpg',{type:base.type}),{webkitRelativePath:'batch/demo1/Фото/00'+number+'.jpg'}));
+ let tries=0,creates=0;
+ const original=data.disk.publish,request=data.request;
+ data.disk.publish=async(sku,row)=>{
+  if(row.number===2&&++tries===1)throw Error('Не удалось загрузить фото на Диск');
+  return original(sku,row);
+ };
+ data.request=async(op,body)=>{
+  if(op!=='create')return request(op,body);
+  creates++;
+  assert.deepEqual(body.items[0].images,[1,2,3].map(n=>'https://example.org/demo1/'+n));
+  throw Error('unknown result');
+ };
+ await assert.rejects(publishOzonBatch(data),/unknown result/);
+ assert.equal(tries,2);
+ assert.equal(creates,1);
+});

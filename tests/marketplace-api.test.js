@@ -52,3 +52,19 @@ test('Ozon update keeps flat video links, titles, covers and separate repeating 
  assert.deepEqual(groups.map(g=>g.attributes),[[fields[0],fields[2]],[fields[1]],[fields[3],fields[4]]]);
  assert.deepEqual(normalize(groups),groups);
 });
+test('WB MP4 batch requires exact unique articles, confirms replacements and rechecks IDs',async()=>{
+ const {publishWBVideo}=await import('../marketplace-api.js');
+ const cards=[{vendorCode:'test-a',nmID:1,video:'existing'},{vendorCode:'test-b',nmID:2}];
+ const file=new File(['0000ftypisom0000'],'demo.mp4',{type:'video/mp4'});
+ const sent=[];
+ const options={file,articles:'test-b\ntest-a',request:async()=>({cards}),upload:async(id,video)=>sent.push([id,video]),confirm:async text=>{assert.match(text,/test-a · WB 1 · замена/);return true;},progress(){},active(){},pause:async()=>{}};
+ await assert.rejects(publishWBVideo({...options,articles:'test-a\nTEST-A'}),/повторов/);
+ await assert.rejects(publishWBVideo({...options,articles:'test'}),/точный/);
+ await assert.rejects(publishWBVideo({...options,file:new File(['test'],'test.mp4')}),/MP4/);
+ await publishWBVideo({...options,confirm:async()=>false});
+ let count=0;
+ await assert.rejects(publishWBVideo({...options,request:async()=>({cards:count++?[{vendorCode:'test-b',nmID:7}]:cards})}),/изменилась/);
+ assert.equal(sent.length,0);
+ await publishWBVideo(options);
+ assert.deepEqual(sent,[[2,file],[1,file]]);
+});

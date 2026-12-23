@@ -166,9 +166,10 @@ export function validateListing(market,mode,body){
 
 export async function uploadWBPhoto(credentials,nmId,number,file,fetcher=fetch){
  if(!credentials.wbToken)throw Error('Введите API-токен WB и нажмите «Применить ключи»');if(!Number.isSafeInteger(nmId)||nmId<=0||!Number.isSafeInteger(number)||number<1)throw Error('Нет идентификатора карточки или позиции фото');
+ const video=file.type==='video/mp4';
  const form=new FormData();form.append('uploadfile',file,file.name||'photo.jpg');let response;
- try{response=await fetcher(HOSTS.wb+'/content/v3/media/file',{method:'POST',headers:{Authorization:credentials.wbToken,'X-Nm-Id':String(nmId),'X-Photo-Number':String(number)},body:form,credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(60000)});}catch{const error=Error('Результат загрузки фото неизвестен. Проверьте фотографии в WB перед повтором.');error.uncertain=true;throw error;}
- const raw=redact(await response.text(),credentials);let data;try{data=raw?JSON.parse(raw):{};}catch{const error=Error('Не удалось прочитать ответ загрузки WB. Проверьте фотографии перед повтором.');error.uncertain=true;throw error;}if(!response.ok||data.error===true)throw Error('WB отклонил фото: '+String(data.errorText||response.status));return data;
+ try{response=await fetcher(HOSTS.wb+'/content/v3/media/file',{method:'POST',headers:{Authorization:credentials.wbToken,'X-Nm-Id':String(nmId),'X-Photo-Number':String(number)},body:form,credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(video?180000:60000)});}catch{const error=Error(video?'Результат загрузки видео неизвестен. Проверьте WB перед повтором.':'Результат загрузки фото неизвестен. Проверьте фотографии в WB перед повтором.');error.uncertain=true;throw error;}
+ const raw=redact(await response.text(),credentials);let data;try{data=raw?JSON.parse(raw):{};}catch{const error=Error('Не удалось прочитать ответ загрузки WB. Проверьте материалы перед повтором.');error.uncertain=true;throw error;}if(!response.ok||data.error===true)throw Error((video?'WB отклонил видео: ':'WB отклонил фото: ')+String(data.errorText||response.status));return data;
 }
 
 export function describeOzonRoles(data){const roles=data.roles||data.result?.roles||(Array.isArray(data.result)?data.result:[]);if(!Array.isArray(roles)||!roles.length)return 'Ozon не вернул список ролей в ожидаемом формате. Проверьте роли ключа в кабинете Ozon Seller.';const lines=[];for(const role of roles){lines.push('Роль: '+String(role.name||role.role_name||role.id));for(const method of role.methods||[]){const label=typeof method==='string'?method:method.path||method.name||method.method;if(label)lines.push('  '+label);}}return lines.join('\n');}
@@ -336,4 +337,33 @@ export async function confirmWBNoDocuments(request,{vendorCode,nmID},onSend=()=>
   if(updated.documents?.excludeDocuments===true)return updated;
  }
  return null;
+}
+
+export async function publishWBVideo({articles,file,request,upload,confirm,progress,active,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
+ const skus=articles.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+ if(!skus.length||skus.length>100||new Set(skus.map(x=>x.toLowerCase())).size!==skus.length)throw Error('Укажите от 1 до 100 артикулов без повторов');
+ if(!file||!file.name.toLowerCase().endsWith('.mp4')||file.type!=='video/mp4'||file.size<=12||await file.slice(4,8).text()!=='ftyp')throw Error('Выберите видео MP4');
+ function find(cards,sku){
+  const found=cards.filter(x=>x.vendorCode?.trim().toLowerCase()===sku.toLowerCase());
+  if(found.length!==1||found[0].vendorCode!==sku||!Number.isSafeInteger(found[0].nmID)||found[0].nmID<=0)throw Error('WB не подтвердил точный артикул — '+sku);
+  return found[0];
+ }
+ active();
+ const cards=await readAllWBCards(request);
+ const rows=skus.map(sku=>find(cards,sku));
+ if(new Set(rows.map(x=>x.nmID)).size!==rows.length)throw Error('В списке повторяется ID WB');
+ active();
+ const lines=rows.map(x=>x.vendorCode+' · WB '+x.nmID+' · '+(x.video?'замена':'загрузка'));
+ if(!await confirm('Загрузить «'+file.name+'» в карточки WB? Если в карточке есть видео, оно будет заменено.\n'+lines.join('\n')))return;
+ for(const row of rows){
+  await pause(900);
+  active();
+  const sku=row.vendorCode;
+  const fresh=find(await readAllWBCards(request,sku),sku);
+  if(fresh.nmID!==row.nmID||JSON.stringify(fresh.video)!==JSON.stringify(row.video))throw Error('Карточка изменилась — '+sku+'. Проверьте её заново.');
+  active();
+  progress(sku+' · отправка видео. Перед повтором проверьте WB');
+  await upload(fresh.nmID,file);
+  progress(sku+' · запрос принят, проверьте обработку видео на WB');
+ }
 }

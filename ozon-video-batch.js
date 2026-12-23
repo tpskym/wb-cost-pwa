@@ -69,9 +69,25 @@ export async function publishOzonBatch({files,video,products,request,disk,confir
  for(const {sku,draft,source,images,color,cover,build,product} of rows){
   const verify=()=>{active();check(product.listingDrafts.ozon===draft&&draft.body===source&&!draft.lastAttemptAt,'Черновик изменился — '+sku);};
   verify();progress(sku+' · загрузка файлов');
-  const upload=(file,number)=>{verify();return disk.publish(sku,{file,number});};
-  const urls=[];
-  for(const image of images)urls.push(await upload(image,urls.length+1));
+  const upload=async(file,number)=>{
+   for(let attempt=0;;attempt++){
+    verify();
+    try{return await disk.publish(sku,{file,number});}
+    catch(error){
+     if(attempt>=2||!/^Не удалось загрузить фото на Диск$|^Нет ответа Яндекс Диска|^Яндекс Диск · HTTP (429|5\d\d)\b/.test(error.message))throw error;
+     progress(sku+' · повтор загрузки файла '+number+' на Диск после паузы');
+     await new Promise(resolve=>setTimeout(resolve,3000*(attempt+1)));
+    }
+   }
+  };
+  // Create the SKU folder before sending independent files in pairs.
+  const urls=[await upload(images[0],1)];
+  for(let offset=1;offset<images.length;offset+=2){
+   const results=await Promise.allSettled(images.slice(offset,offset+2).map((file,i)=>upload(file,offset+i+1)));
+   const failure=results.find(r=>r.status==='rejected');
+   if(failure)throw failure.reason;
+   urls.push(...results.map(r=>r.value));
+  }
   shared??=await upload(video,33);
   const body=build(urls,await upload(cover,32),shared);
   if(color)body.items[0].color_image=await upload(color,31);

@@ -1939,11 +1939,16 @@ dialog.buyout-costs{width:min(760px,94vw);max-height:88dvh;overflow:hidden;paddi
 .order-trend .buyout-actions button{min-height:44px;font-size:14px}
 .order-trend .buyout-actions button[aria-pressed=true]{background:#4f6e50;color:#fff}
 
-.ozon-video-batch { margin-block: 20px; overflow-wrap: anywhere; min-width: 0; }
-.ozon-video-batch summary { cursor: pointer; min-height: 44px; padding-block: 12px; font-weight: 600; }
-.ozon-video-batch label { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; margin-block: 20px; }
-.ozon-video-batch input, .ozon-video-batch button { min-height: 44px; min-width: 0; width: 100%; font-size: 15px; }
-.ozon-video-batch [role=status] { margin-top: 12px; }
-.ozon-video-batch input[type=file] { display: block; padding: 0 8px; line-height: 44px; cursor: pointer; }
-.ozon-video-batch input::file-selector-button { min-height: 44px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
-.ozon-video-batch :focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+:is(.ozon-video-batch,.wb-video-batch) { margin-block: 20px; overflow-wrap: anywhere; min-width: 0; }
+:is(.ozon-video-batch,.wb-video-batch) summary { cursor: pointer; min-height: 44px; padding-block: 12px; font-weight: 600; }
+:is(.ozon-video-batch,.wb-video-batch) label { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; margin-block: 20px; }
+:is(.ozon-video-batch,.wb-video-batch) input, :is(.ozon-video-batch,.wb-video-batch) button { min-height: 44px; min-width: 0; width: 100%; font-size: 15px; }
+:is(.ozon-video-batch,.wb-video-batch) [role=status] { margin-top: 12px; }
+:is(.ozon-video-batch,.wb-video-batch) input[type=file] { display: block; padding: 0 8px; line-height: 44px; cursor: pointer; }
+:is(.ozon-video-batch,.wb-video-batch) input::file-selector-button { min-height: 44px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+:is(.ozon-video-batch,.wb-video-batch) :focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+
+.wb-video-batch textarea { min-width: 0; width: 100%; font-size: 15px; min-height: 100px; }
+.wb-video-batch input[type=file] { color: transparent; }
+.wb-video-batch input::file-selector-button { color: var(--ink, #213b32); width: 100%; margin: 0; }
+.wb-video-batch output { font-size: 14px; overflow-wrap: anywhere; }
