@@ -187,7 +187,6 @@ def month_widget(name,title,end,values,balance,theme):
         head=j<0
         height='20dp' if head else '0dp'
         style='' if head else 'android:layout_weight="1"'
-        if j==6:style+=' android:background="@drawable/metric_panel"'
         suffix='Head' if head else str(j)
         def amount(key,value,series,ink):
             extra='android:layout_weight="1" android:layout_marginHorizontal="5dp"'
@@ -195,7 +194,7 @@ def month_widget(name,title,end,values,balance,theme):
             length=round(1000*abs(value)/max(1,max(map(abs,series))))
             split='visible' if min(series)<0 else 'gone'
             def bar(loss):
-                shade='#BD4145' if loss else ink
+                shade='#A46B86' if loss else ink
                 visibility=split if loss else 'visible'
                 id=key+('Loss' if loss else 'Bar')+suffix
                 return f'''<ProgressBar android:id="@+id/{id}" style="?android:attr/progressBarStyleHorizontal"
@@ -203,7 +202,7 @@ def month_widget(name,title,end,values,balance,theme):
  android:visibility="{visibility}" android:max="1000" android:progress="{length if loss==(value<0) else 0}" android:progressDrawable="@drawable/dash_money"
  android:progressTint="{shade}" android:progressBackgroundTint="#D7E2F8"/>'''
             return f'''<LinearLayout android:orientation="vertical" android:layout_width="0dp" android:layout_height="match_parent" {extra} android:paddingBottom="1dp">
- {text(key+suffix,rub(value),'match_parent','0dp',15,'#A42E33' if value<0 else fg,'end|center_vertical','android:layout_weight="1"',True)}
+ {text(key+suffix,rub(value),'match_parent','0dp',15,'#874E69' if value<0 else fg,'end|center_vertical','android:layout_weight="1"',True)}
  <LinearLayout android:layout_width="match_parent" android:layout_height="5dp" android:gravity="center_vertical" android:layoutDirection="ltr">
  {bar(True)}
  <TextView android:id="@+id/{key}Axis{suffix}" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="{split}" android:importantForAccessibility="no"/>
@@ -221,9 +220,12 @@ def month_widget(name,title,end,values,balance,theme):
 </layer-list>''')
     header=(r/'layout'/'preview_finance.xml').read_text().split('</LinearLayout>',1)[0]+'</LinearLayout>'
     header=header.replace('Финансы за вчера',title).replace('dash_4','dash_'+str(theme)).replace(colors[4][1],fg)
-    hero=f'''<LinearLayout android:layout_width="match_parent" android:layout_height="40dp" android:paddingHorizontal="12dp" android:id="@+id/financeTotal" android:background="@drawable/badge_{theme}">
- {text('monthCoverage','Итого за месяц' if name.endswith('previous') else 'Итого по 21.12','0dp','match_parent',13,bg,'start|center_vertical','android:layout_weight="1"',True)}
- {text('monthTotal',rub(balance+sum(values)),'0dp','match_parent',23,bg,'end|center_vertical','android:layout_weight="1.25"',True)}
+    drawable('badge_month_loss',f'<shape {xml}><solid android:color="#F3DFEA"/><corners android:radius="17dp"/></shape>')
+    badge='badge_month_loss' if totals[-1]<0 else f'badge_{theme}'
+    total_ink='#703F59' if totals[-1]<0 else bg
+    hero=f'''<LinearLayout android:layout_width="match_parent" android:layout_height="40dp" android:paddingHorizontal="12dp" android:id="@+id/financeTotal" android:background="@drawable/{badge}">
+ {text('monthCoverage','Итого за месяц' if name.endswith('previous') else 'Итого по 21.12','0dp','match_parent',13,total_ink,'start|center_vertical','android:layout_weight="1"',True)}
+ {text('monthTotal',rub(balance+sum(values)),'0dp','match_parent',23,total_ink,'end|center_vertical','android:layout_weight="1.25"',True)}
 </LinearLayout>'''
     rows=row(-1,'День','За день','С начала месяца')
     for j,value in enumerate(values):
@@ -241,5 +243,5 @@ def month_widget(name,title,end,values,balance,theme):
     (r/'layout'/f'preview_{name}.xml').write_text(header+'\n'+hero+'\n'+rows+'\n'+footer+'\n')
     provider=(r/'xml'/'widget_finance.xml').read_text().replace('preview_finance','preview_'+name).replace('240dp','288dp')
     (r/'xml'/f'widget_{name}.xml').write_text(provider)
-month_widget('finance_current','Декабрь 2026',21,[465,720,-126,940,380,1250,875],8210,2)
+month_widget('finance_current','Декабрь 2026',21,[465,720,-126,940,380,1250,875],-5140,2)
 month_widget('finance_previous','Ноябрь 2026',30,[910,645,0,1230,465,-180,1120],13150,2)

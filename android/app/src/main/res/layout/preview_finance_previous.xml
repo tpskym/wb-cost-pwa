@@ -31,7 +31,7 @@
  <ProgressBar android:id="@+id/monthNetLoss0" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
  android:visibility="visible" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
- android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ android:progressTint="#A46B86" android:progressBackgroundTint="#D7E2F8"/>
  <TextView android:id="@+id/monthNetAxis0" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="visible" android:importantForAccessibility="no"/>
  <ProgressBar android:id="@+id/monthNetBar0" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
@@ -46,7 +46,7 @@
  <ProgressBar android:id="@+id/monthRunLoss0" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
  android:visibility="gone" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
- android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ android:progressTint="#A46B86" android:progressBackgroundTint="#D7E2F8"/>
  <TextView android:id="@+id/monthRunAxis0" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="gone" android:importantForAccessibility="no"/>
  <ProgressBar android:id="@+id/monthRunBar0" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
@@ -64,7 +64,7 @@
  <ProgressBar android:id="@+id/monthNetLoss1" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
  android:visibility="visible" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
- android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ android:progressTint="#A46B86" android:progressBackgroundTint="#D7E2F8"/>
  <TextView android:id="@+id/monthNetAxis1" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="visible" android:importantForAccessibility="no"/>
  <ProgressBar android:id="@+id/monthNetBar1" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
@@ -79,7 +79,7 @@
  <ProgressBar android:id="@+id/monthRunLoss1" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
  android:visibility="gone" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
- android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ android:progressTint="#A46B86" android:progressBackgroundTint="#D7E2F8"/>
  <TextView android:id="@+id/monthRunAxis1" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="gone" android:importantForAccessibility="no"/>
  <ProgressBar android:id="@+id/monthRunBar1" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
@@ -97,7 +97,7 @@
  <ProgressBar android:id="@+id/monthNetLoss2" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
  android:visibility="visible" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
- android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ android:progressTint="#A46B86" android:progressBackgroundTint="#D7E2F8"/>
  <TextView android:id="@+id/monthNetAxis2" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="visible" android:importantForAccessibility="no"/>
  <ProgressBar android:id="@+id/monthNetBar2" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
@@ -112,7 +112,7 @@
  <ProgressBar android:id="@+id/monthRunLoss2" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
  android:visibility="gone" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
- android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ android:progressTint="#A46B86" android:progressBackgroundTint="#D7E2F8"/>
  <TextView android:id="@+id/monthRunAxis2" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="gone" android:importantForAccessibility="no"/>
  <ProgressBar android:id="@+id/monthRunBar2" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
@@ -130,7 +130,7 @@
  <ProgressBar android:id="@+id/monthNetLoss3" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
  android:visibility="visible" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
- android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ android:progressTint="#A46B86" android:progressBackgroundTint="#D7E2F8"/>
  <TextView android:id="@+id/monthNetAxis3" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="visible" android:importantForAccessibility="no"/>
  <ProgressBar android:id="@+id/monthNetBar3" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
@@ -145,7 +145,7 @@
  <ProgressBar android:id="@+id/monthRunLoss3" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
  android:visibility="gone" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
- android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ android:progressTint="#A46B86" android:progressBackgroundTint="#D7E2F8"/>
  <TextView android:id="@+id/monthRunAxis3" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="gone" android:importantForAccessibility="no"/>
  <ProgressBar android:id="@+id/monthRunBar3" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
@@ -163,7 +163,7 @@
  <ProgressBar android:id="@+id/monthNetLoss4" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
  android:visibility="visible" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
- android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ android:progressTint="#A46B86" android:progressBackgroundTint="#D7E2F8"/>
  <TextView android:id="@+id/monthNetAxis4" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="visible" android:importantForAccessibility="no"/>
  <ProgressBar android:id="@+id/monthNetBar4" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
@@ -178,7 +178,7 @@
  <ProgressBar android:id="@+id/monthRunLoss4" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
  android:visibility="gone" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
- android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ android:progressTint="#A46B86" android:progressBackgroundTint="#D7E2F8"/>
  <TextView android:id="@+id/monthRunAxis4" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="gone" android:importantForAccessibility="no"/>
  <ProgressBar android:id="@+id/monthRunBar4" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
@@ -191,12 +191,12 @@
  android:text="29" android:textColor="#48649B" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" />
  <LinearLayout android:orientation="vertical" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginHorizontal="5dp" android:paddingBottom="1dp">
  <TextView android:id="@+id/monthNet5" android:layout_width="match_parent" android:layout_height="0dp" android:gravity="end|center_vertical" android:includeFontPadding="false"
- android:text="-180 ₽" android:textColor="#A42E33" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1"/>
+ android:text="-180 ₽" android:textColor="#874E69" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" android:layout_weight="1"/>
  <LinearLayout android:layout_width="match_parent" android:layout_height="5dp" android:gravity="center_vertical" android:layoutDirection="ltr">
  <ProgressBar android:id="@+id/monthNetLoss5" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
  android:visibility="visible" android:max="1000" android:progress="146" android:progressDrawable="@drawable/dash_money"
- android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ android:progressTint="#A46B86" android:progressBackgroundTint="#D7E2F8"/>
  <TextView android:id="@+id/monthNetAxis5" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="visible" android:importantForAccessibility="no"/>
  <ProgressBar android:id="@+id/monthNetBar5" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
@@ -211,7 +211,7 @@
  <ProgressBar android:id="@+id/monthRunLoss5" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
  android:visibility="gone" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
- android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ android:progressTint="#A46B86" android:progressBackgroundTint="#D7E2F8"/>
  <TextView android:id="@+id/monthRunAxis5" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="gone" android:importantForAccessibility="no"/>
  <ProgressBar android:id="@+id/monthRunBar5" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
@@ -219,7 +219,7 @@
  android:progressTint="#48649B" android:progressBackgroundTint="#D7E2F8"/>
  </LinearLayout>
 </LinearLayout>
-</LinearLayout><LinearLayout android:id="@+id/monthRow6" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:background="@drawable/metric_panel" android:paddingHorizontal="6dp">
+</LinearLayout><LinearLayout android:id="@+id/monthRow6" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:paddingHorizontal="6dp">
  <TextView android:id="@+id/monthDay6" android:layout_width="38dp" android:layout_height="match_parent" android:gravity="start|center_vertical" android:includeFontPadding="false"
  android:text="30" android:textColor="#48649B" android:maxLines="1" android:textStyle="normal" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp" />
  <LinearLayout android:orientation="vertical" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginHorizontal="5dp" android:paddingBottom="1dp">
@@ -229,7 +229,7 @@
  <ProgressBar android:id="@+id/monthNetLoss6" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
  android:visibility="visible" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
- android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ android:progressTint="#A46B86" android:progressBackgroundTint="#D7E2F8"/>
  <TextView android:id="@+id/monthNetAxis6" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="visible" android:importantForAccessibility="no"/>
  <ProgressBar android:id="@+id/monthNetBar6" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"
@@ -244,7 +244,7 @@
  <ProgressBar android:id="@+id/monthRunLoss6" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="180" android:layout_height="4dp" android:importantForAccessibility="no"
  android:visibility="gone" android:max="1000" android:progress="0" android:progressDrawable="@drawable/dash_money"
- android:progressTint="#BD4145" android:progressBackgroundTint="#D7E2F8"/>
+ android:progressTint="#A46B86" android:progressBackgroundTint="#D7E2F8"/>
  <TextView android:id="@+id/monthRunAxis6" android:layout_width="1dp" android:layout_height="match_parent" android:background="#7B8FB9" android:visibility="gone" android:importantForAccessibility="no"/>
  <ProgressBar android:id="@+id/monthRunBar6" style="?android:attr/progressBarStyleHorizontal"
  android:layout_width="0dp" android:layout_weight="1" android:rotation="0" android:layout_height="4dp" android:importantForAccessibility="no"

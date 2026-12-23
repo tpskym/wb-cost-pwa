@@ -122,7 +122,11 @@ internal fun financeMonthView(c:Context,db:JSONObject,previous:Boolean,id:Int,to
             previous->"Итого за месяц"
             else->"Итого по "+to.format(DateTimeFormatter.ofPattern("dd.MM"))
         })
-        setInt(R.id.financeTotal,"setBackgroundResource",if(count>0 && d.optLong("subtotal")<0)R.drawable.badge_loss else R.drawable.badge_2)
+        val loss=count>0 && d.optLong("subtotal")<0
+        val totalInk=if(loss)0xff703f59.toInt() else 0xffedf2ff.toInt()
+        setInt(R.id.financeTotal,"setBackgroundResource",if(loss)R.drawable.badge_month_loss else R.drawable.badge_2)
+        setTextColor(R.id.monthCoverage,totalInk)
+        setTextColor(R.id.monthTotal,totalInk)
         setTextViewText(R.id.monthTotal,if(count==0)"—" else d.money("subtotal"))
         setTextViewText(R.id.monthPage,if(pages==0)"—" else "${pages-offset} / $pages")
         for(j in 0..6){
@@ -133,9 +137,9 @@ internal fun financeMonthView(c:Context,db:JSONObject,previous:Boolean,id:Int,to
             setViewVisibility(rowIds[j],if(day>0)View.VISIBLE else View.INVISIBLE)
             setTextViewText(dayCells[j],if(day>0)day.toString() else "")
             setTextViewText(netCells[j],row.money("net"))
-            setTextColor(netCells[j],if((row?.optLong("net")?:0)<0)0xffa42e33.toInt() else 0xff48649b.toInt())
+            setTextColor(netCells[j],if((row?.optLong("net")?:0)<0)0xff874e69.toInt() else 0xff48649b.toInt())
             setTextViewText(runCells[j],row.money("running"))
-            setTextColor(runCells[j],if((row?.optLong("running")?:0)<0)0xffa42e33.toInt() else 0xff48649b.toInt())
+            setTextColor(runCells[j],if((row?.optLong("running")?:0)<0)0xff874e69.toInt() else 0xff48649b.toInt())
         }
         fun arrow(cell:Int,action:String,enabled:Boolean){
             val intent=Intent(c,type).setAction(action).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,id)
