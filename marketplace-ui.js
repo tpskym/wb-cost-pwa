@@ -1,3 +1,4 @@
+import {updateGalleryBatch} from './gallery-update.js?v=0.2.551';
 import {publishOzonBatch} from './ozon-video-batch.js?v=0.2.549';
 import {diskClient} from './photo-batch.js?v=0.2.548';
 import {listFiles} from './attachments.js?v=0.2.392';
@@ -63,6 +64,34 @@ export function mountMarketplaceUI({container,product:p,owner,save,toast,lookupC
  const $=selector=>container.querySelector(selector),report=message=>{$('#api-status').textContent=message;};
  let running=false;const run=fn=>async()=>{if(running)return;running=true;const status=$('#api-status');const buttons=[...container.querySelectorAll('button,select')],disabled=buttons.map(b=>b.disabled);buttons.forEach(b=>b.disabled=true);try{await fn();}catch(e){report(redact(e.message,credentials));}finally{running=false;buttons.forEach((button,i)=>{button.disabled=disabled[i];});if(status===$('#api-status')){$('#api-next').disabled=!cursor;}}};
  const request=(operation,body)=>marketRequest(market,operation,credentials,body);
+ if(!settingsOnly){
+  const doc=container.ownerDocument,panel=doc.createElement('details');
+  panel.className='gallery-update';
+  panel.innerHTML=`<summary>Обновить карточки и сравнить фото · ${market==='wb'?'WB':'Ozon'}</summary>
+   <p>В каждой папке артикула нужны файл update.json, папка «До» с прежними фотографиями и «Фото» с новыми. Нумерация с 001.jpg. Для Ozon добавьте «Ozon/Видеообложка.mp4» и «Ozon/Образец цвета.jpg».</p>
+   <p>Проверим артикул, ID и порядок фотографий по изображениям. Если галерея отличается, отправка остановится. Проверьте содержимое пакета до подтверждения. Не повторяйте отправку до проверки результата.</p>
+   <label>Папка товаров<input type="file" webkitdirectory multiple><output>Папка не выбрана</output></label>
+   <label>Общий ролик MP4<input type="file" accept="video/mp4,.mp4"><output>Файл не выбран</output></label>
+   <button type="button">Сравнить фотографии</button><div role="status" aria-live="polite"></div>`;
+  $('#api-draft-editor').before(panel);
+  const [folder,movie]=panel.querySelectorAll('input'),status=panel.querySelector('[role=status]');
+  const [picked,clip]=panel.querySelectorAll('output');
+  folder.onchange=()=>{picked.textContent=folder.files.length?folder.files[0].webkitRelativePath.split('/')[0]+' · файлов: '+folder.files.length:'Папка не выбрана';};
+  movie.onchange=()=>{clip.textContent=movie.files[0]?.name||'Файл не выбран';};
+  panel.querySelector('button').onclick=run(async()=>{
+   const files=folder.files,video=movie.files[0];
+   const active=()=>{if(!panel.isConnected||files!==folder.files||video!==movie.files[0])throw Error('Форма изменилась. Выберите пакет заново.');};
+   const progress=text=>status.append(doc.createElement('br'),text);
+   status.textContent='Сверяю галереи…';
+   try{
+    const disk=market==='ozon'?diskClient(currentDisk()):null;
+    await updateGalleryBatch({market,files:[...files],video,request,active,progress,
+     confirm:async message=>{const ok=await confirmAction(message,{document:doc,title:'Обновить карточки?',accept:'Обновить карточки'});if(!ok)progress('Отменено');return ok;},
+     publish:(sku,change)=>disk.publish(sku,change),
+     upload:(id,n,file)=>uploadWBPhoto(credentials,id,n,file)});
+   }catch(error){progress('Остановлено. '+redact(error.message,credentials));throw error;}
+  });
+ }
  if(market==='wb'&&!settingsOnly){
   const doc=container.ownerDocument,panel=doc.createElement('details');
   panel.className='wb-video-batch';
