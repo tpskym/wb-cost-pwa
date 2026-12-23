@@ -1,4 +1,4 @@
-import {updateGalleryBatch} from './gallery-update.js?v=0.2.555';
+import {updateGalleryBatch} from './gallery-update.js?v=0.2.556';
 import {publishOzonBatch} from './ozon-video-batch.js?v=0.2.549';
 import {diskClient} from './photo-batch.js?v=0.2.548';
 import {listFiles} from './attachments.js?v=0.2.392';
@@ -69,7 +69,7 @@ export function mountMarketplaceUI({container,product:p,owner,save,toast,lookupC
   panel.className='gallery-update';
   panel.innerHTML=`<summary>Обновить карточки и сравнить фото · ${market==='wb'?'WB':'Ozon'}</summary>
    <p>В каждой папке артикула нужны файл update.json, папка «До» с прежними фотографиями и «Фото» с новыми. Нумерация с 001.jpg. Для Ozon добавьте «Ozon/Видеообложка.mp4» и «Ozon/Образец цвета.jpg».</p>
-   ${market==='ozon'?'<p>Для замены главного фото, образца и видеообложки задайте в update.json поле mode со значением «cover» и число текущих фото в count. В папках «До» и «Фото» оставьте только 001.jpg. Общий ролик не выбирайте.</p>':''}
+   ${market==='ozon'?'<p>Для замены главного фото, образца и видеообложки задайте в update.json поле mode со значением «cover» и число текущих фото в count. В папках «До» и «Фото» оставьте только 001.jpg. Общий ролик не выбирайте.</p><p>Чтобы заменить только ролик Ozon, выберите MP4 и папку одного артикула с update.json. Укажите mode «movie» и точное название прежнего видео в movieTitle. При совпадении нескольких названий отправка остановится.</p>':''}
    <p>Проверим артикул, ID и порядок фотографий по изображениям. Если галерея отличается, отправка остановится. Проверьте содержимое пакета до подтверждения. Не повторяйте отправку до проверки результата.</p>
    <label>Папка товаров<input type="file" webkitdirectory multiple><output>Папка не выбрана</output></label>
    <label>Общий ролик MP4<input type="file" accept="video/mp4,.mp4"><output>Файл не выбран</output></label>

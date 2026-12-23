@@ -71,3 +71,26 @@ test('Ozon cover mode changes only three media, rejects missing cover, count mis
   assert.equal(next.complex_attributes[1].attributes[0].values[0].value,'https://example.org/32');
  }
 });
+test('Ozon updates just one named movie and stops on ambiguous or stale data',async()=>{
+ for(const mode of ['ok','duplicate','changed','missing','cancel']){
+  const data=setup(),item={offer_id:'demo',id:1,model_info:{model_id:3},name:'Example',description_category_id:2,type_id:8,vat:'0',currency_code:'RUB',weight:8,height:10,width:20,depth:30,weight_unit:'g',dimension_unit:'mm',images:['https://example.org/a'],attributes:[{id:9048,values:[{value:'group'}]}],complex_attributes:[{attributes:[{id:21845,values:[{value:'cover'}]}]}]};
+  for(const name of ['different',mode==='missing'?'other':'target',mode==='duplicate'?'target':'final']){
+   item.complex_attributes.push({attributes:[{id:21837,values:[{value:name}]},{id:21841,values:[{value:'old'}]}]});
+  }
+  data.market='ozon';data.files=[Object.assign(new File([JSON.stringify({...p,type:8,market:'ozon',mode:'movie',movieTitle:'target'})],'update.json'),{webkitRelativePath:'batch/demo/update.json'})];
+  data.confirm=async text=>text.includes('«target»')&&mode!=='cancel';
+  let count=0;
+  data.publish=async(sku,{number})=>{assert.equal(number,33);return 'https://example.org/33';};
+  data.request=async(op,body)=>{
+   if(op==='info')return {items:[item]};
+   if(op==='details')return {result:[item]};
+   if(op==='prices')return {items:[{offer_id:'demo',price:{price:mode==='changed'&&count++?220:229,old_price:299,min_price:219,currency_code:'RUB'}}]};
+   assert.equal(op,'update');data.writes.push(body.items[0]);return {result:{task_id:1}};
+  };
+  if(['ok','cancel'].includes(mode))await updateGalleryBatch(data);else await assert.rejects(updateGalleryBatch(data));
+  if(mode!=='ok'){assert.deepEqual(data.writes,[]);continue;}
+  const next=data.writes[0],expected=structuredClone(item.complex_attributes);
+  expected[2].attributes[1].values[0].value='https://example.org/33';
+  assert.deepEqual(next.complex_attributes,expected);assert.deepEqual(next.images,item.images);
+ }
+});
