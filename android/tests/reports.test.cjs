@@ -117,6 +117,7 @@ test('Виджет «Заказы сегодня» и список исполь�
    box.querySelector('button').click()
    assert.ok(box.hidden)
    assert.equal(a.w.document.querySelectorAll('#orders-chart .h-order').length,14)
+   assert.equal(a.w.document.querySelectorAll('#orders-chart [aria-current=date] .has-total').length,1)
    assert.equal(a.w.document.querySelectorAll('#orders-chart svg,[data-chart-type]').length,0)
    assert.deepEqual(a.errors,[])
  }finally{a.w.close()}
@@ -1958,10 +1959,13 @@ test('Выкупы · за неделю только продажи WB и нач
    assert.equal(rows[0].querySelector('time').textContent,day().slice(5).split('-').reverse().join('.'))
    assert.equal(rows[0].querySelector('b').textContent,'2')
    assert.equal(rows[2].querySelector('b').textContent,'0')
+   assert.equal(rows[0].getAttribute('aria-current'),'date')
+   assert.equal(rows[2].querySelector('.has-total').style.width,'0%')
    assert.equal(rows[0].querySelector('.h-average').textContent,'1')
    const buttons=chart.querySelectorAll('button')
    buttons[0].click()
    assert.equal(chart.querySelector('.bar-head b').textContent,'—')
+   assert.equal(chart.querySelector('[aria-current=date]'),null)
    buttons[2].click()
    assert.equal(chart.querySelector('.bar-head b').textContent,'8 шт.')
    buttons[1].click()
@@ -1985,6 +1989,7 @@ test('Выкупы · пропуски и незакрытый день не р�
    const row=a.w.document.querySelectorAll('#buyout-chart .h-order')[1]
    assert.equal(row.querySelector('span.wb').textContent,'0')
    assert.equal(row.querySelector('span.oz').textContent,'—')
+   assert.equal(row.querySelector('.has-total'),null)
    assert.equal(row.querySelector('b').textContent,'—')
  }finally{a.w.close()}
 })

@@ -96,21 +96,32 @@ html.dark .mobile img{filter:hue-rotate(-160deg) invert(1)}
 .mobile #orders-chart-range{display:block;font-size:13px;margin:6px 0}
 .mobile #sales-workspace .orders-chart-types{display:flex;width:100%}
 .mobile #sales-workspace .orders-chart-types button{flex:1;padding-inline:4px;min-width:0}
-.mobile :is(#orders-chart,#buyout-chart){padding:14px 10px;display:block;font-variant-numeric:tabular-nums}
+.mobile #orders-chart{--paper:#e6f5ed;--ink:#246850;--soft:#cbe6d9;--stem:#91c8b0;--muted:#476d60}
+.mobile #buyout-chart{--paper:#edf2ff;--ink:#48649b;--soft:#d9e3fa;--stem:#a7bfe9;--muted:#52688a}
+.mobile :is(#orders-chart,#buyout-chart){padding:16px 12px;display:block;font-variant-numeric:tabular-nums;background:var(--paper);color:var(--ink);border:0;border-radius:26px;box-shadow:none}
 .mobile :is(.bar-head,.report-heading,.promotion-day-heading){display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:16px;letter-spacing:-.3px;font-weight:650;color:#1a4938}
-.mobile .bar-head b{font-size:14px;background:#d7f0dc;border-radius:20px;padding:5px 10px}
-.mobile :is(.h-order,.bar-legend){display:grid;grid-template-columns:3em minmax(24px,1fr) 2em 2.8em 3em 4.2em;align-items:center;gap:3px;text-align:center;min-height:32px;font-size:clamp(11px,3.3vw,14px)}
-.mobile .bar-legend{color:#526a5c;font-size:clamp(11px,3.3vw,14px);margin-top:5px}
+.mobile .bar-head{color:var(--ink);padding:0 3px;flex-wrap:wrap;font-size:18px}
+.mobile .bar-head b{font-size:21px;font-weight:650}
+.mobile :is(.h-order,.bar-legend){display:grid;grid-template-columns:3em minmax(24px,1fr) 2em 2.8em 3em 4.2em;align-items:center;gap:3px;text-align:center;min-height:34px;font-size:clamp(11px,3.3vw,14px)}
+.mobile .bar-legend{color:var(--muted);margin-top:5px;font-weight:550}
 .mobile .bar-legend :first-child{grid-column:3}
 .mobile .h-order time{text-align:left}
-.mobile .h-order+.h-order{border-top:1px solid #eef2ed}
-.mobile .h-track{display:flex;height:13px;border-radius:12px;overflow:hidden;background:#eff3ef}
+.mobile .h-order[aria-current=date] time,.mobile .h-order b{font-weight:700;color:var(--ink)}
+.mobile .h-track{display:block;margin-inline:7px;height:10px}
+.mobile .h-fill{position:relative;display:flex;height:100%}
+.mobile .h-fill i{height:100%}
+.mobile .h-fill i:first-child{border-radius:4px 0 0 4px}
+.mobile .h-fill.has-total:after{content:'';position:absolute;top:50%;right:0;transform:translate(50%,-50%);width:12px;height:12px;box-sizing:border-box;border-radius:50%;background:var(--ink)}
+.mobile .h-order[aria-current=date] .h-fill.has-total:after{background:var(--paper);border:2.5px solid var(--ink);width:14px;height:14px}
 .mobile .wb{color:#744098}
 .mobile .oz{color:#2c609e}
-.mobile .h-track i.wb{background:#a67acf}
-.mobile .h-track i.ozon{background:#658dd7}
-.mobile .h-average{padding:2px;border-radius:6px;background:linear-gradient(to right,#dcf0d7 var(--avg),#f3f8f2 var(--avg));color:#245333}
-.mobile :is(#orders-chart,#buyout-chart) small,.mobile .today-list small{display:block;color:#577062;margin-top:8px;line-height:1.45}
+.mobile .h-track i.wb{background:var(--stem)}
+.mobile .h-track i.ozon{background:var(--soft)}
+.mobile .h-average{padding:3px 1px;border-radius:10px;background:linear-gradient(to right,var(--soft) var(--avg),transparent var(--avg));color:var(--ink)}
+.mobile :is(#orders-chart,#buyout-chart) small,.mobile .today-list small{display:block;color:var(--muted,#577062);margin-top:8px;line-height:1.45}
+.mobile #buyout-chart button{border:0;background:var(--soft);color:var(--ink);border-radius:22px}
+.mobile #buyout-chart button:disabled{opacity:.55}
+.mobile #buyout-chart .buyout-history{color:white;background:var(--ink)}
 .mobile .report-list{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
 .mobile .report-card,.mobile #analytics-workspace .mobile-results tbody tr{background:white;border:1px solid #dee7de;border-radius:22px;padding:14px;min-width:0;overflow-wrap:anywhere;box-shadow:0 2px 6px #18342a08}
 .mobile .report-total{background:#e1f1df;border-color:transparent}
@@ -343,5 +354,18 @@ html.dark .mobile dialog.product-sheet{filter:invert(.92) hue-rotate(160deg)}
 .mobile .buyout-controls{display:flex;gap:10px;margin-top:16px;flex-wrap:wrap}
 .mobile .buyout-controls button{flex:1;min-width:84px;min-height:44px;font-size:14px;padding:10px 6px}
 
-.mobile #buyout-chart .buyout-coverage{margin-top:20px;padding-top:14px;border-top:1px solid #dfe6d7}
+.mobile #buyout-chart .buyout-coverage{margin-top:16px;padding-top:12px;border-top:1px solid var(--soft)}
 .mobile #buyout-chart .buyout-history{width:100%;margin-top:12px;min-height:44px}
+
+/* Size the labels to the actual card, including on narrow split screens. */
+.mobile :is(#orders-chart,#buyout-chart){container-type:inline-size}
+.mobile :is(#orders-chart,#buyout-chart) .bar-head{min-height:0;border:0;padding:2px 2px 6px}
+.mobile :is(#orders-chart,#buyout-chart) .bar-head strong{font-weight:650}
+.mobile .bar-legend .avg{font-size:.9em;text-align:right;white-space:nowrap}
+@container (max-width:330px){
+  .mobile :is(.h-order,.bar-legend){font-size:clamp(11px,4cqw,13px);grid-template-columns:2.9em minmax(22px,1fr) 2em 2.8em 3em 4.2em;gap:3px}
+  .mobile .buyout-controls{gap:4px}
+  .mobile .buyout-controls button{min-width:0;padding-inline:2px;font-size:clamp(11px,4.6cqw,14px)}
+  .mobile .bar-head{font-size:clamp(15px,5.6cqw,18px)}
+  .mobile .bar-head b{font-size:clamp(17px,6cqw,20px)}
+}

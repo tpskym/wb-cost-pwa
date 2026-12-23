@@ -159,6 +159,24 @@ export function accrualCards(table,periods=[]){
   position?.()
 }
 
+function dailyTrack(row,d,peak,complete,today){
+  const track=el('span','h-track')
+  track.setAttribute('aria-hidden','true')
+  if(d.day===today)row.setAttribute('aria-current','date')
+  const sum=(d.wb??0)+(d.ozon??0)
+  if(!complete&&!sum)return track
+  const fill=el('span','h-fill')
+  fill.style.width=sum/peak*100+'%'
+  for(const market of ['wb','ozon']){
+    const bar=el('i',market)
+    bar.style.width=sum?(d[market]??0)/sum*100+'%':'0%'
+    fill.append(bar)
+  }
+  if(complete)fill.classList.add('has-total')
+  track.append(fill)
+  return track
+}
+
 export function horizontalOrders(chart,items,averages,period){
   chart.replaceChildren()
   if(!items.length){chart.textContent='Загрузите заказы, чтобы увидеть динамику';return}
@@ -169,16 +187,12 @@ export function horizontalOrders(chart,items,averages,period){
   const legend=el('div','bar-legend')
   legend.append(el('span','wb','WB'),el('span','oz','Ozon'),el('span','','Всего'),el('span','avg','Ср. 5 дн.'))
   chart.append(heading,legend)
+  const today=dayKey(new Date())
   for(let i=items.length-1;i>=0;i--){
     const d=items[i],v=averages[i]?.average??0
     const name=period==='months'?d.day.slice(5,7)+'.'+d.day.slice(2,4):d.day.slice(5).split('-').reverse().join('.')
-    const row=el('div','h-order'),track=el('span','h-track')
+    const row=el('div','h-order'),track=dailyTrack(row,d,peak,true,period==='days'?today:null)
     row.title=d.day
-    for(const m of ['wb','ozon']){
-      const bar=el('i',m)
-      bar.style.width=d[m]/peak*100+'%'
-      track.append(bar)
-    }
     const avg=el('span','h-average',v.toLocaleString('ru-RU'))
     avg.style.setProperty('--avg',v/averagePeak*100+'%')
     row.append(el('time','',name),track,el('span','wb',d.wb),el('span','oz',d.ozon),el('b','',d.wb+d.ozon),avg)
@@ -373,13 +387,9 @@ export function buyoutChart(root,read,load){
     legend.append(el('span','wb','WB'),el('span','oz','Ozon'),el('span','','Всего'),el('span','avg','Ср. 5 дн.'))
     const date=day=>day.split('-').reverse().join('.')
     content.replaceChildren(heading,el('small','',date(items[0].day)+' — '+date(items.at(-1).day)+' · Москва'),legend)
+    const today=dayKey(new Date())
     for(let i=days.length-1;i>=Math.max(0,days.length-7);i--){
-      const d=days[i],row=el('div','h-order'),track=el('span','h-track')
-      for(const m of ['wb','ozon']){
-        const bar=el('i',m)
-        bar.style.width=(d[m]??0)/peak*100+'%'
-        track.append(bar)
-      }
+      const d=days[i],row=el('div','h-order'),track=dailyTrack(row,d,peak,d.total!=null,today)
       const v=d.rolling
       const avg=el('span','h-average',v?.toLocaleString('ru-RU')??'—')
       avg.style.setProperty('--avg',Math.min(100,(v??0)/peak*100)+'%')
