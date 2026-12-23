@@ -42,6 +42,14 @@ internal class OrderInbox(context:Context):SQLiteOpenHelper(context,"order-inbox
     }
     fun unread(space:String)=DatabaseUtils.longForQuery(readableDatabase,
         "SELECT COUNT(*) FROM notices WHERE account=? AND seen=0",arrayOf(space))
+    fun markAllRead(space:String):Int {
+        val values=ContentValues().apply{put("seen",1)}
+        val count=writableDatabase.update("notices",values,"account=? AND seen=0",arrayOf(space))
+        if(count>0)revision.update{it+1}
+        return count
+    }
+    fun isRead(space:String,key:String)=DatabaseUtils.longForQuery(readableDatabase,
+        "SELECT COUNT(*) FROM notices WHERE account=? AND token=? AND seen=1",arrayOf(space,key))>0L
     fun mark(space:String,key:String,read:Boolean):Boolean {
         val values=ContentValues().apply{put("seen",if(read)1 else 0)}
         if(writableDatabase.update("notices",values,"account=? AND token=?",arrayOf(space,key))==0)return false

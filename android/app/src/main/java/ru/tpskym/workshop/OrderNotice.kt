@@ -57,6 +57,14 @@ internal object OrderNotice {
         }finally{conn.disconnect()}
     }
 
+    private fun orderIntent(app:Workshop,space:String,id:String)=Intent(app,MainActivity::class.java)
+        .setAction("workshop.order").setData(android.net.Uri.Builder().scheme("workshop").authority("order")
+            .appendPath(space).appendPath(id).build())
+    fun belongsTo(app:Workshop,space:String,id:String,notice:Notification):Boolean {
+        val existing=PendingIntent.getActivity(app,91,orderIntent(app,space,id),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE)?:return false
+        return existing==notice.contentIntent
+    }
     fun show(app:Workshop,space:String,order:JSONObject,test:Boolean=false):Boolean {
         if(!enabled(app)||space!=app.keys.space)return false
         val rows=order.getJSONArray("lines")
@@ -75,13 +83,8 @@ internal object OrderNotice {
             val name=it.optString("name")
             "$sku · "+it.getLong("quantity")+" шт."+(if(name.isBlank()||name==sku)"" else " · "+name.take(120))
         }
-        val intent=Intent(app,MainActivity::class.java)
-        if(test)intent.action=if(probe)"workshop.settings" else "workshop.sales" else {
-            // Intent extras alone do not distinguish PendingIntents for two orders.
-            intent.action="workshop.order"
-            intent.data=android.net.Uri.Builder().scheme("workshop").authority("order")
-                .appendPath(space).appendPath(id).build()
-        }
+        val intent=if(test)Intent(app,MainActivity::class.java).setAction(if(probe)"workshop.settings" else "workshop.sales")
+            else orderIntent(app,space,id)
         val pending=PendingIntent.getActivity(app,91,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val builder=Notification.Builder(app,channel).setSmallIcon(R.drawable.workshop).setContentTitle(title)
             .setContentText(text.replace('\n',' ')).setStyle(Notification.BigTextStyle().bigText(text))

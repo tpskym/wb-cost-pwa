@@ -168,6 +168,8 @@ class NoticeCheck: Instrumentation() {
             check(OrderNotice.show(app,space,second))
             val wb=nm.activeNotifications.single{it.tag=="wb-fbs:fixture"}.notification
             check(wb.contentIntent!=notice.contentIntent)
+            check(OrderNotice.belongsTo(app,space,"wb-fbs:fixture",wb))
+            check(!OrderNotice.belongsTo(app,"other-space","wb-fbs:fixture",wb))
             nm.cancel("wb-fbs:fixture",91)
             check(inbox.unread(space)==2L)
             startActivitySync(Intent(app,MainActivity::class.java).setAction("workshop.sales").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -201,6 +203,15 @@ class NoticeCheck: Instrumentation() {
                 runOnMainSync{web.evaluateJavascript(code){value.complete(it)}}
                 return value.get(4,TimeUnit.SECONDS)
             }
+            runOnMainSync{app.navigate(0,"inbox")}
+            Thread.sleep(800)
+            val readAll="document.querySelector('.notice-actions button:last-child')"
+            check(js("!$readAll.hidden")=="true")
+            js("$readAll.click()")
+            check(inbox.unread(space)==0L && inbox.isRead(space,token))
+            check(js("$readAll.hidden")=="true")
+            check(JSONArray(inbox.page(space,0,"read")).length()==2)
+            result.putString("bulk","PASS read all from WebView")
             check(inbox.find(space,noNotice)==null)
             runOnMainSync{app.navigate(0,"orders")}
             Thread.sleep(800)

@@ -228,6 +228,23 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
         @JavascriptInterface fun financeWidgets()=!closed && app.hasFinanceWidgets()
         @JavascriptInterface fun cartWidgets()=!closed && app.hasCartWidgets()
         @JavascriptInterface fun inboxPage(before:Long,filter:String):String?=if(closed)null else runCatching{app.inbox.page(keys.space,before,filter)}.getOrNull()
+        @JavascriptInterface fun unreadCount():Long =
+            if(closed || keys.space!=app.keys.space)0L else runCatching{app.inbox.unread(keys.space)}.getOrDefault(-1L)
+        @JavascriptInterface fun markAllRead():Boolean {
+            if(closed || keys.space!=app.keys.space)return false
+            if(runCatching{app.inbox.markAllRead(keys.space)}.isFailure)return false
+            // Only dismiss order alerts that now have a read record in this account.
+            runCatching {
+                val manager=app.getSystemService(android.app.NotificationManager::class.java)
+                for(alert in manager.activeNotifications){
+                    val token=alert.tag?:continue
+                    if(alert.id==91 && keys.space==app.keys.space && app.inbox.isRead(keys.space,token) &&
+                        OrderNotice.belongsTo(app,keys.space,token,alert.notification))
+                        manager.cancel(token,91)
+                }
+            }
+            return true
+        }
         @JavascriptInterface fun markNotice(token:String,read:Boolean):Boolean {
             if(closed||keys.space!=app.keys.space)return false
             return runCatching{

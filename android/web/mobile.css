@@ -247,6 +247,9 @@ html.dark .mobile img{filter:hue-rotate(-160deg) invert(1)}
 .mobile .notice-footer b{color:#245e42;white-space:nowrap}
 .mobile .order-state{display:inline-block;font-size:13px;font-weight:600;color:#1d553d;padding:6px 10px;background:#e1f1df;border-radius:12px}
 .mobile button.open-order{display:block;width:100%;margin-top:12px;border:0;border-radius:24px;color:#18442d;background:#e6f0e5;white-space:normal}
+.mobile .notice-actions{display:flex;flex-wrap:wrap;gap:8px}
+.mobile .notice-actions .queue-button{flex:1 1 auto;width:auto;min-height:44px}
+.mobile .notice-error{color:#a52a21}
 .mobile .notice-filters{display:flex;flex-wrap:wrap;gap:6px}
 .mobile .notice-filters button{border:0;flex:auto;padding:8px;font-size:13px;border-radius:22px}
 .mobile .notice-filters button[aria-pressed=false]{background:#e2ece2;color:#234737}

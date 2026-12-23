@@ -69,7 +69,23 @@ export function orderPages(db,sales){
       button.onclick=()=>{filter=id;pages=1;history()}
       filters.append(button)
     }
-    section.replaceChildren(all,filters,list,more)
+    const actions=node('div','notice-actions')
+    const mark=node('button','queue-button','Прочитать все')
+    mark.hidden=Android.unreadCount?.()===0
+    const error=node('p','notice-error')
+    error.setAttribute('role','alert')
+    error.hidden=true
+    mark.onclick=()=>{
+      if(!Android.markAllRead()){
+        error.textContent='Не удалось отметить уведомления прочитанными. Попробуйте ещё раз.'
+        error.hidden=false
+        return
+      }
+      pages=1
+      history()
+    }
+    actions.append(all,mark)
+    section.replaceChildren(actions,filters,error,list,more)
     let cursor=0
     function append(){
       const batch=JSON.parse(Android.inboxPage(cursor,filter))

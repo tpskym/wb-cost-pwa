@@ -2157,3 +2157,36 @@ test('Выкупы · при возобновлении очереди WB заг
    assert.deepEqual(a.errors,[])
  }finally{a.w.close()}
 })
+
+test('Прочитать все сохраняет фильтр, охватывает все страницы и не скрывает новые уведомления',()=>{
+ const notices=Array.from({length:31},(_,i)=>({source:'wb-fbs',id:String(i),sequence:31-i,read:i<25,
+   sentAt:Date.now(),lines:[{sku:'S',quantity:1}],total:'100 ₽'}))
+ let ok=false
+ const a=open(base(),null,{
+   inboxPage:(before,filter)=>JSON.stringify(notices.filter(n=>(!before||n.sequence<before)&&(filter==='all'||n.read===(filter==='read'))).slice(0,26)),
+   unreadCount:()=>notices.filter(n=>!n.read).length,
+   markAllRead:()=>{if(ok)notices.forEach(n=>n.read=true);return ok}
+ })
+ try{
+   const d=a.w.document,mark=()=>d.querySelector('.notice-actions button:last-child')
+   const filter=i=>d.querySelectorAll('.notice-filters button')[i].click()
+   a.w.mobile.show(0,'inbox')
+   assert.equal(mark().hidden,false)
+   mark().click()
+   assert.equal(d.querySelector('.notice-error').hidden,false)
+   assert.equal(notices.filter(n=>!n.read).length,6)
+   filter(1)
+   ok=true
+   mark().click()
+   assert.equal(mark().hidden,true)
+   assert.match(d.querySelector('.order-pages').textContent,/Нет непрочитанных/)
+   assert.ok(notices.every(n=>n.read))
+   notices.unshift({...notices[0],sequence:32,id:'new',read:false})
+   filter(1)
+   assert.equal(mark().hidden,false)
+   assert.equal(d.querySelectorAll('.inbox-notice').length,1)
+   filter(2)
+   assert.equal(d.querySelectorAll('.inbox-notice').length,25)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
