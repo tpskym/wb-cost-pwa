@@ -2,7 +2,7 @@ import {filterStockArticles,presenceMatches,stockPresence} from './availability-
 import {skuCopyButton} from './sku-copy.js?v=0.2.392';
 import {queueOutstanding} from './print-queue-state.js?v=0.2.392';
 import {renderFreshness,mountFreshness} from './data-freshness.js?v=0.2.392';
-import {renderStockAddition,mountStockAdditions} from './stock-additions.js?v=0.2.392';
+import {renderStockAddition,mountStockAdditions} from './stock-additions.js?v=0.2.552';
 import {tableProductPhoto,bindTablePhotos,enrichRowPhotos} from './marketplace-metrics.js?v=0.2.392';
 import {blankProduct} from './calc.js?v=0.2.430';
 import {marketRequest,readAllWBCards,listBody,redact} from './marketplace-api.js?v=0.2.392';
