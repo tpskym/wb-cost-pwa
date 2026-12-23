@@ -46,6 +46,10 @@
         <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
         <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_ozon"/>
         </receiver>
+    <receiver android:name=".BuyoutTrend" android:exported="false" android:label="Выкупы по дням · WB + Ozon">
+        <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+        <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_buyouts"/>
+    </receiver>
     <receiver android:name=".Trend" android:exported="false" android:label="Заказы по дням · WB + Ozon">
         <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
         <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_trend"/>

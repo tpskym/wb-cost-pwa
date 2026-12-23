@@ -160,7 +160,15 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
         if(!ready)scopedLaunch=waiters.first().scope.isNotEmpty()
         else startSync()
     }
-    fun forget(run:ReportRun){waiters.remove(run)}
+    fun forget(run:ReportRun,timedOut:Boolean=false){
+        if(!waiters.remove(run)||!timedOut||waiters.isNotEmpty()||running!=null)return
+        // Discard both the native activeScope and the pending JS Promise. Keep
+        // foreground forms, history jobs and other clients intact.
+        if(app.engine===this && MainActivity.visible==null && web.parent==null){
+            close()
+            app.engine=null
+        }
+    }
 
     private fun startHistory(task:HistoryRun) {
         eval("window.mobile.historyStep("+JSONObject.quote(task.id)+")")
@@ -215,6 +223,8 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
         @JavascriptInterface fun snapshot(value:String){
             if(!closed) runCatching { saveSnapshot(app,keys.space,value,!activeScope.isNullOrEmpty()||(!ready&&scopedLaunch)) }
         }
+        @JavascriptInterface fun buyoutWidgets()=!closed && android.appwidget.AppWidgetManager.getInstance(app)
+            .getAppWidgetIds(android.content.ComponentName(app,BuyoutTrend::class.java)).isNotEmpty()
         @JavascriptInterface fun financeWidgets()=!closed && app.hasFinanceWidgets()
         @JavascriptInterface fun cartWidgets()=!closed && app.hasCartWidgets()
         @JavascriptInterface fun inboxPage(before:Long,filter:String):String?=if(closed)null else runCatching{app.inbox.page(keys.space,before,filter)}.getOrNull()
@@ -243,15 +253,16 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
         @JavascriptInterface fun ordersEnabled()=!closed && OrderNotice.enabled(app)
         @JavascriptInterface fun inBackground()=MainActivity.visible==null
         @JavascriptInterface fun ordersOnly()=!app.hasWidgets()
-        @JavascriptInterface fun orderCheck(completed:Int,total:Int){
+        @JavascriptInterface fun orderCheck(completed:Int,total:Int,issues:String){
             if(closed||total<=0)return
             val result=when(completed){
                 total->"Проверены все схемы ($total)"
                 0->"Не удалось проверить заказы"
                 else->"Проверено схем: $completed из $total"
             }
-            OrderChecks.record(app,keys.space,result)
-            post{waiters.filter{it.scope.isEmpty()}.forEach{it.orderResult=result}}
+            val detail=if(issues.isBlank())result else result+"\n"+issues.take(200)
+            OrderChecks.record(app,keys.space,detail)
+            post{waiters.filter{it.scope.isEmpty()}.forEach{it.orderResult=detail}}
         }
         @JavascriptInterface fun testNotice(line:String){
             if(closed)return
@@ -280,8 +291,10 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
                 // A foreground startup refresh may already have owned the WebView.
                 val completed=waiters.filter{it.scope==scope}
                 waiters.removeAll(completed.toSet())
-                activeScope=null
-                startSync()
+                if(activeScope==scope){
+                    activeScope=null
+                    startSync()
+                }
                 if(scope.isEmpty())app.refreshWidgets()
                 if(batch.isEmpty())completed.forEach{it.finish(retrySeconds)}
                 else notices.execute{
@@ -290,6 +303,9 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
                     completed.forEach{it.finish(retrySeconds)}
                 }
             }
+        }
+        @JavascriptInterface fun orderPause(id:Int,ms:Int){
+            handler.postDelayed({eval("window.answer($id,{})")},ms.coerceIn(1,5000).toLong())
         }
         @JavascriptInterface fun cancel(id:Int){active.remove(id)?.disconnect()}
         @JavascriptInterface fun request(id:Int,url:String,method:String,body:String){

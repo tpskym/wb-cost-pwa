@@ -12,6 +12,7 @@ internal fun widgetScope(index:Int):String=when(index){
     14 -> "finance"
     15 -> "current"
     16 -> "previous"
+    17 -> "buyouts"
     else -> error("Unknown widget")
 }
 

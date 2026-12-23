@@ -19,12 +19,12 @@ import java.util.concurrent.TimeUnit
 private val zone=ZoneId.of("Europe/Moscow")
 private val widgetTypes=listOf(Advertising::class.java,Sales::class.java,Wildberries::class.java,Ozon::class.java,
     Trend::class.java,WbTrend::class.java,OzonTrend::class.java,Rolling::class.java,WbRolling::class.java,OzonRolling::class.java,TodayOrders::class.java,
-    CartTrend::class.java,CombinedTrend::class.java,OzonPromotion::class.java,TodayFinance::class.java,CurrentFinance::class.java,PreviousFinance::class.java)
+    CartTrend::class.java,CombinedTrend::class.java,OzonPromotion::class.java,TodayFinance::class.java,CurrentFinance::class.java,PreviousFinance::class.java,BuyoutTrend::class.java)
 private val layouts=listOf(R.layout.preview_ads,R.layout.preview_sales,R.layout.preview_wb,R.layout.preview_ozon,
         R.layout.preview_trend,R.layout.preview_wb_trend,R.layout.preview_ozon_trend,R.layout.preview_rolling,
         R.layout.preview_wb_rolling,R.layout.preview_ozon_rolling,R.layout.preview_today,
         R.layout.preview_cart,R.layout.preview_combined,R.layout.preview_promotion,R.layout.preview_finance,
-        R.layout.preview_finance_current,R.layout.preview_finance_previous)
+        R.layout.preview_finance_current,R.layout.preview_finance_previous,R.layout.preview_buyouts)
 private fun Workshop.registerPreviews(){
     if(Build.VERSION.SDK_INT<35)return
     val prefs=getSharedPreferences("previews",Context.MODE_PRIVATE)
@@ -43,7 +43,7 @@ internal fun Context.hasCartWidgets():Boolean {
     }
 }
 internal fun Context.hasFinanceWidgets():Boolean =
-    widgetTypes.drop(14).any { AppWidgetManager.getInstance(this).getAppWidgetIds(ComponentName(this,it)).isNotEmpty() }
+    widgetTypes.slice(14..16).any { AppWidgetManager.getInstance(this).getAppWidgetIds(ComponentName(this,it)).isNotEmpty() }
 internal fun Context.hasWidgets():Boolean {
     val manager=AppWidgetManager.getInstance(this)
     return widgetTypes.any{manager.getAppWidgetIds(ComponentName(this,it)).isNotEmpty()}
@@ -101,6 +101,7 @@ class ReportWorker(context:Context,params:WorkerParameters):Worker(context,param
         }
         if(manual)beginFeedback(app,widget,token)
         var problem=""
+        var timedOut=false
         val main=Handler(Looper.getMainLooper())
         val run=ReportRun(scope=scope)
         fun retryAfter(seconds:Int) {
@@ -129,6 +130,7 @@ class ReportWorker(context:Context,params:WorkerParameters):Worker(context,param
             val local=scope=="previous"&&!first||scope=="current"&&first
             if(!local&&cm.activeNetwork==null){
                 problem="Нет сети"
+                if(scope.isEmpty())OrderChecks.record(app,space,"Нет сети. Заказы не проверены.")
                 if(retrySpace!=null && runAttemptCount==0)return Result.retry()
                 retryAfter(1)
                 return Result.success()
@@ -143,13 +145,14 @@ class ReportWorker(context:Context,params:WorkerParameters):Worker(context,param
                 retryAfter(run.retrySeconds)
             }
             else {
+                timedOut=true
                 problem="Таймаут"
-                if(scope.isEmpty()&&app.keys.space==space)OrderChecks.record(app,space,"Истекло время проверки")
+                if(scope.isEmpty()&&app.keys.space==space&&run.orderResult==null)OrderChecks.record(app,space,"Истекло время проверки")
                 retryAfter(65)
             }
             return Result.success()
         } finally {
-            main.post { app.engine?.forget(run) }
+            main.post { app.engine?.forget(run,timedOut) }
             if(app.keys.space==space){
                 if(manual)endFeedback(app,widget,token,problem)
                 else if(scope.isNotEmpty())app.refreshWidgets(widget)
@@ -213,17 +216,19 @@ private fun RemoteViews.plot(d:JSONObject,rolling:Boolean,color:Int,graph:Graph=
     }
 }
 internal fun widgetView(c:Context,index:Int,db:JSONObject,widgetId:Int=0):RemoteViews {
-    if(index>=15)return financeMonthView(c,db,index==16,widgetId,LocalDate.now(zone))
+    if(index in 15..16)return financeMonthView(c,db,index==16,widgetId,LocalDate.now(zone))
+    val buyouts=index==17
     val finance=index==14
     val promotion=index==13
     val ad=index==0 || promotion
     val cart=index==11
     val combined=index==12
-    val part=if(cart||combined||finance)0 else (index-1).coerceAtLeast(0)%3
+    val part=if(cart||combined||finance||buyouts)0 else (index-1).coerceAtLeast(0)%3
     val rolling=index in 7..9
     val created=index==10
-    val chart=index in 4..9
+    val chart=index in 4..9||buyouts
     val section=when {
+        buyouts->"buyouts"
         finance->"finance"
         combined->"combined"
         cart->"cart"
@@ -254,6 +259,8 @@ internal fun widgetView(c:Context,index:Int,db:JSONObject,widgetId:Int=0):Remote
     val updated=widgetStatus(loading,connected,stamp,current,d.optBoolean("partial"),
         d.optBoolean("failed"),d.optString("reason",""),manual,feedback.problem,WidgetFeedback.writeFailed)
     view.setTextViewText(R.id.fresh,if(finance && !current && !loading && connected && feedback.problem.isBlank())"Ждём отчёт за вчера" else updated)
+    if(buyouts&&updated.startsWith("Обновлено в "))view.setTextViewText(R.id.fresh,
+        "Сегодня предварительно · "+updated.removePrefix("Обновлено в ").removeSuffix(" МСК"))
     if(finance){
         val label=d.optString("costLabel","").takeIf{current && it.isNotBlank()}?:"Себестоимость выкупов"
         view.setTextViewText(R.id.n5,label)
@@ -271,12 +278,17 @@ internal fun widgetView(c:Context,index:Int,db:JSONObject,widgetId:Int=0):Remote
     fields.forEachIndexed { i,k->
         val text=if(finance)promotionValue("sales",if(current && !d.isNull(k))d.optDouble(k)/100.0 else null)
             else if(promotion)promotionValue(k,if(current && !d.isNull(k))d.optDouble(k) else null)
-            else if(d.isNull(k)||(!current&&(created||cart||ad||i==0||i==1||i==4))) "—" else d.getString(k).replace('.',',')+if(k=="ratio")"%" else ""
+            else if(d.isNull(k)||(!current&&(buyouts||created||cart||ad||i==0||i==1||i==4))) "—" else d.getString(k).replace('.',',')+if(k=="ratio")"%" else ""
         val label=if(k=="rank" && text!="—")text+"/"+d.optInt("days") else text
         view.setTextViewText(cells[i],label)
     }
     val cartColor=0xff89e8e1.toInt()
-    if(chart)view.plot(d,rolling,accent)
+    if(buyouts)view.setTextViewText(R.id.market,when{
+        keys.wb.isBlank()->"Ozon"
+        keys.client.isBlank()->"WB"
+        else->"WB + Ozon"
+    })
+    if(chart)view.plot(if(buyouts&&!current)JSONObject().put("day",expected.toString()) else d,rolling,accent)
     val campaignMode=d.optBoolean("campaignMode")
     if(cart){
         view.setTextViewText(R.id.title,if(campaignMode)"Корзина · Ozon из рекламы" else "В корзину по дням")
@@ -288,6 +300,7 @@ internal fun widgetView(c:Context,index:Int,db:JSONObject,widgetId:Int=0):Remote
         view.plot(d,false,cartColor,cartGraph)
     }
     val action=when {
+        buyouts->"workshop.buyouts"
         finance->"workshop.finance"
         cart||combined->"workshop.week"
         created->"workshop.today"
@@ -338,3 +351,4 @@ class CartTrend:Dashboard()
 class CombinedTrend:Dashboard()
 class OzonPromotion:Dashboard()
 class TodayFinance:Dashboard()
+class BuyoutTrend:Dashboard()

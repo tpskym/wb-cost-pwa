@@ -35,8 +35,8 @@ test('Сводки и дни · 48 дней, 4 схемы, один заказ �
  for(let i=0;i<31;i++)oz.rows.push(row(oz.source,200+i,i<4?0:-1-i%4))
  const a=open(db)
  try{
-   assert.equal(a.data.wb.avg,1.6);assert.equal(a.data.ozon.avg,3.2)
-   assert.equal(a.data.all.total,230);assert.equal(a.data.all.avg,4.8);assert.equal(a.data.all.today,4)
+   assert.equal(a.data.wb.avg,1.6);assert.equal(a.data.ozon.avg,3.19)
+   assert.equal(a.data.all.total,230);assert.equal(a.data.all.avg,4.79);assert.equal(a.data.all.today,4)
    assert.equal(a.data.all.rolling,6.2);assert.equal(a.data.all.bars.length,14)
    assert.equal(a.data.all.rank,1+a.data.all.bars.filter(n=>n>4).length+
     Array.from({length:34},(_,i)=>[...wb.rows.slice(0,77),...oz.rows].filter(r=>r.orderedAt.startsWith(day(i-47))).length).filter(n=>n>4).length)
@@ -116,7 +116,7 @@ test('Виджет «Заказы сегодня» и список исполь�
    assert.match(box.textContent,/Wildberries/);assert.match(box.textContent,/Ozon/);assert.match(box.textContent,/Вторая позиция/)
    box.querySelector('button').click()
    assert.ok(box.hidden)
-   assert.equal(a.w.document.querySelectorAll('.h-order').length,14)
+   assert.equal(a.w.document.querySelectorAll('#orders-chart .h-order').length,14)
    assert.equal(a.w.document.querySelectorAll('#orders-chart svg,[data-chart-type]').length,0)
    assert.deepEqual(a.errors,[])
  }finally{a.w.close()}
@@ -773,7 +773,7 @@ test('Фон без виджетов и без экрана продаж про�
  try{
   a.w.document.querySelector('#orders-refresh').onclick=()=>assert.fail('кнопка использована')
   await a.w.mobile.sync(true)
-  assert.deepEqual(checks,[[4,4]])
+  assert.deepEqual(checks,[[4,4,'']])
   assert.equal(messages.length,1)
   assert.equal(messages[0].lines[0].imageUrl,small)
   assert.equal(messages[0].total,'199 ₽')
@@ -1527,8 +1527,8 @@ test('WB · пополнения исключаются из вчерашнег�
    const b=open(a.db,monthsReply,bothMonths)
    try{
      const active=b.w.mobile.sync(true)
-     b.w.mobile.sync(true,false,true)
-     await active
+     const requested=b.w.mobile.sync(true,false,true)
+     await Promise.all([active,requested])
      assert.equal(b.requests.filter(u=>u.includes('/accrual/by-day')).length,1)
      assert.equal(b.requests.filter(u=>u.includes('/supplier/sales')).length,1)
      assert.equal(b.data.financePrevious.rows[1].net,amount)
@@ -1882,5 +1882,213 @@ test('Возврат Ozon · старая история предупрежда�
    assert.equal(b.data.finance.tax,800)
    assert.deepEqual(b.errors,[])
   }finally{b.w.close()}
+ }finally{a.w.close()}
+})
+
+test('Фоновый опрос сохраняет новый заказ со склада WB, даже если отдельно недоступны выкупы',async()=>{
+ const db=base(),messages=[],checks=[]
+ db.alertsSince=Date.now()-60000
+ db.products[0].imageUrl='https://basket-01.wbbasket.ru/vol1/246.webp'
+ const a=open(db,(url,body)=>{
+   if(url.pathname.endsWith('/supplier/orders'))return [{srid:'demo-new',warehouseType:'Склад WB',
+     supplierArticle:'article',date:new Date(Date.now()-10000).toISOString(),finishedPrice:190}]
+   if(url.pathname.endsWith('/supplier/sales'))return {__native:{status:429,retry:'90',body:'{}'}}
+   return funnelReply(url,body)
+ },{inBackground:()=>true,ordersOnly:()=>true,ordersEnabled:()=>true,
+    orderNotice:s=>messages.push(JSON.parse(s)),orderCheck:(...args)=>checks.push(args)})
+ try{
+   await a.w.mobile.sync(true)
+   assert.deepEqual(messages.map(x=>x.id),['demo-new'])
+   assert.equal(a.db.orderSnapshots.find(s=>s.source==='wb-fbw').rows[0].orderId,'demo-new')
+   assert.deepEqual(checks,[[4,4,'']])
+   assert.equal(a.db.wbBuyouts,undefined)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+
+test('Фон с виджетом · ошибка выкупов WB не теряет заказ, причину сбоя Ozon видно без текста API',async()=>{
+ const db=base(),messages=[],checks=[]
+ db.alertsSince=Date.now()-60000
+ db.products[0].imageUrl='https://basket-01.wbbasket.ru/vol1/246.webp'
+ const a=open(db,(url,body)=>{
+   if(url.pathname.endsWith('/supplier/orders'))return [{srid:'demo-new',warehouseType:'Склад WB',
+     supplierArticle:'article',date:new Date(Date.now()-10000).toISOString(),finishedPrice:190}]
+   if(url.pathname.endsWith('/supplier/sales'))return {__native:{status:429,retry:'90',body:'{}'}}
+   if(url.pathname.endsWith('/fbo/list'))return {__native:{status:403,body:'sensitive server text'}}
+   return funnelReply(url,body)??monthsReply(url,body)
+ },{...bothMonths,ordersEnabled:()=>true,orderNotice:s=>messages.push(JSON.parse(s)),orderCheck:(...args)=>checks.push(args)})
+ try{
+   await a.w.mobile.sync(true)
+   assert.deepEqual(messages.map(x=>x.id),['demo-new'])
+   assert.deepEqual(checks,[[3,4,'Ozon FBO · нет доступа']])
+   assert.equal(a.db.wbBuyouts,undefined)
+   assert.equal(a.requests.filter(u=>u.includes('/supplier/sales')).length,1)
+   assert.equal(a.db.orderSnapshots.find(s=>s.source==='wb-fbw').wbSellerPricesRefreshed,undefined)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+
+test('Выкупы · за неделю только продажи WB и начисления Ozon, штуки, повторы, отмены и нулевой день',async()=>{
+ const asked=[]
+ const a=open(base(),(url,body)=>{
+   asked.push([url.pathname,body?.date])
+   if(url.pathname.endsWith('/supplier/sales'))assert.equal(url.searchParams.get('dateFrom').slice(0,10),day(-6))
+   if(url.pathname.endsWith('/accrual/by-day')&&body.date===day(-2))return {accruals:[],last_id:''}
+   return monthsReply(url,body)
+ },{buyoutWidgets:()=>true,inBackground:()=>true})
+ try{
+   await a.w.mobile.sync(true,false,'buyouts')
+   assert.equal(asked.filter(([p])=>p.endsWith('/supplier/sales')).length,1)
+   assert.equal(asked.filter(([p])=>p.endsWith('/accrual/by-day')).length,7)
+   assert.equal(asked.filter(([p])=>p.endsWith('/accrual/types')).length,1)
+   assert.ok(asked.every(([p])=>/supplier\/sales|accrual\//.test(p)))
+   assert.deepEqual(a.data.buyouts.bars,[2,1,1,1,0,1,2])
+   assert.equal(a.data.buyouts.total,8)
+   assert.equal(a.data.buyouts.avg,1.14)
+   assert.equal(a.data.buyouts.day,day())
+   assert.equal(a.data.buyouts.today,2)
+   assert.equal(a.data.buyouts.rank,1)
+   assert.equal(a.data.buyouts.rolling,1)
+   assert.ok(!a.db.wbBuyouts.days.some(d=>d.day===day()))
+   assert.equal(a.db.wbBuyouts.preview.day,day())
+   const doc=a.w.document,chart=doc.querySelector('#buyout-chart')
+   assert.ok(chart.previousElementSibling.matches('.orders-chart-grid'))
+   const rows=chart.querySelectorAll('.h-order')
+   assert.equal(rows.length,7)
+   assert.equal(rows[0].querySelector('time').textContent,day().slice(5).split('-').reverse().join('.'))
+   assert.equal(rows[0].querySelector('b').textContent,'2')
+   assert.equal(rows[2].querySelector('b').textContent,'0')
+   assert.equal(rows[0].querySelector('.h-average').textContent,'1')
+   const buttons=chart.querySelectorAll('button')
+   buttons[0].click()
+   assert.equal(chart.querySelector('.bar-head b').textContent,'—')
+   buttons[2].click()
+   assert.equal(chart.querySelector('.bar-head b').textContent,'8 шт.')
+   buttons[1].click()
+   assert.deepEqual(a.db.history.parts.map(p=>p.source),['wb-buyouts','ozon','ozon','ozon','ozon'])
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Выкупы · пропуски и незакрытый день не равны нулю, известна только часть площадок',()=>{
+ const db=base(),updatedAt=new Date().toISOString()
+ db.wbBuyouts={days:[{day:day(-1),updatedAt,items:[]},{day:day(-2),updatedAt,items:[{quantity:1}]}]}
+ db.ozonAnalytics={accounts:[{clientId:keys.ozonClient,days:[
+   {date:day(-1),updatedAt:day(-1)+'T10:00:00+03:00',buyouts:[],rows:[]},
+   {date:day(-2),updatedAt,buyouts:[{quantity:3}],rows:[]}]}]}
+ const a=open(db)
+ try{
+   assert.deepEqual(a.data.buyouts.bars,[null,null,null,null,4,null,null])
+   assert.equal(a.data.buyouts.total,null)
+   assert.equal(a.data.buyouts.rolling,null)
+   assert.equal(a.data.buyouts.rank,null)
+   const row=a.w.document.querySelectorAll('#buyout-chart .h-order')[1]
+   assert.equal(row.querySelector('span.wb').textContent,'0')
+   assert.equal(row.querySelector('span.oz').textContent,'—')
+   assert.equal(row.querySelector('b').textContent,'—')
+ }finally{a.w.close()}
+})
+test('Среднее заказов · 168 и 169 за 48 дней, несколько позиций, явная формула, общие даты с запоздалым WB',()=>{
+ const db=base(),orders=db.orderSnapshots[0]
+ for(let i=0;i<168;i++)orders.rows.push(row(orders.source,i,-1-i%47))
+ orders.rows.push({...orders.rows[0],id:'additional-item'})
+ const a=open(db)
+ try{
+   assert.equal(a.data.all.avg,3.5)
+   assert.equal(a.data.all.total,168)
+   assert.match(a.w.document.querySelector('.orders-average-total').textContent,/168 заказов ÷ 48 дн/)
+ }finally{a.w.close()}
+ orders.rows.push(row(orders.source,900))
+ const b=open(db)
+ try{
+   assert.equal(b.data.all.avg,3.52)
+   assert.match(b.w.document.querySelector('.orders-average-total strong').textContent,/3,52/)
+ }finally{b.w.close()}
+ db.orderSnapshots[1].to=day(-1)
+ const c=open(db)
+ try{
+   assert.equal(c.data.all.avg,3.57)
+   assert.equal(c.data.all.days,47)
+   assert.equal(c.data.all.total,168)
+   assert.equal(c.data.all.today,1)
+   assert.equal(c.data.all.rank,null)
+   assert.match(c.w.document.querySelector('.orders-average-total strong').textContent,/3,57/)
+ }finally{c.w.close()}
+})
+test('Выкупы · обновление сегодня, продажа без цены, повторный запрос не вызывает ложный лимит WB',async()=>{
+ const a=open(base(),(url,body)=>{
+   if(url.pathname.endsWith('/supplier/sales'))return [{saleID:'S77',date:day()+'T00:01:00',supplierArticle:'article'}]
+   return monthsReply(url,body)??funnelReply(url,body)
+ },{buyoutWidgets:()=>true,inBackground:()=>true})
+ try{
+   await a.w.mobile.sync(true)
+   assert.equal(a.data.buyouts.reason,'')
+   assert.equal(a.data.buyouts.today,2)
+   assert.equal(a.data.buyouts.avg,1.14)
+   assert.equal(a.requests.filter(u=>u.includes('/supplier/sales')).length,1)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Выкупы · сегодняшние данные не переходят в закрытые дни при смене даты и не меняют вчерашнюю прибыль',async()=>{
+ const a=open(base(),monthsReply,{buyoutWidgets:()=>true,inBackground:()=>true})
+ try{
+   await a.w.mobile.sync(true,false,'buyouts')
+   const db=a.db
+   const wb=db.wbBuyouts
+   assert.equal(wb.days.length,6)
+   wb.days=wb.days.filter(d=>d.day!==day(-1))
+   wb.preview.day=day(-1)
+   const b=open(db,monthsReply,{inBackground:()=>true})
+   try{
+     assert.equal(b.data.buyouts.bars.at(-2),null)
+     assert.equal(b.data.finance.cost,null)
+     assert.match(b.data.finance.costLabel,/Ждём выкупы · WB/)
+     assert.equal(b.data.buyouts.today,null)
+   }finally{b.w.close()}
+ }finally{a.w.close()}
+})
+test('Выкупы · неудавшаяся дата Ozon восстанавливается очередью и снимает предупреждение',async()=>{
+ let fail=true
+ const a=open(base(),(url,body)=>{
+   if(fail&&url.pathname.endsWith('/accrual/by-day')&&body.date===day(-3))
+     return {__native:{status:403,body:'{}'}}
+   return monthsReply(url,body)
+ },{buyoutWidgets:()=>true,inBackground:()=>true})
+ try{
+   await a.w.mobile.sync(true,false,'buyouts')
+   assert.match(a.data.buyouts.reason,/нет доступа/)
+   fail=false
+   a.w.document.querySelector('#buyout-chart .queue-button').click()
+   // Only simulate the wait needed by the shared WB endpoint, if it is in the queue.
+   const now=a.w.Date.now
+   try{
+     a.w.Date.now=()=>now()+62000
+     for(let i=0;i<18&&a.db.history.parts.length;i++)await a.w.mobile.historyStep('partial')
+   }finally{a.w.Date.now=now}
+   assert.equal(a.db.history.parts.length,0)
+   assert.equal(a.data.buyouts.reason,'')
+   assert.equal(a.data.buyouts.total,9)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Выкупы · ответ за сегодня, начатый до московской полуночи, не закрывает вчерашний день',async()=>{
+ const a=open(base(),monthsReply,{buyoutWidgets:()=>true,inBackground:()=>true})
+ try{
+   const RealDate=a.w.Date
+   const before=Date.parse(day()+'T23:59:58+03:00')
+   let clock=before
+   a.w.Date=class extends RealDate{
+     constructor(...args){super(...(args.length?args:[clock]))}
+     static now(){return clock}
+   }
+   const answer=a.w.answer
+   a.w.answer=(...args)=>{clock=before+4000;answer(...args)}
+   const delays=[]
+   a.w.Android.finished=(_,delay)=>delays.push(delay)
+   await a.w.mobile.sync(true,false,'buyouts')
+   assert.equal(a.data.buyouts.day,day(1))
+   assert.equal(a.data.buyouts.bars.at(-2),null)
+   assert.ok(!a.db?.wbBuyouts?.days?.some(d=>d.day===day()))
+   assert.ok(!a.db?.ozonAnalytics?.accounts?.[0]?.days?.some(d=>d.date===day()))
+   assert.ok(delays[0]>=61)
  }finally{a.w.close()}
 })

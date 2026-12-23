@@ -3,7 +3,7 @@ After a layout change run scripts/render_previews.sh with a test emulator for AP
 """
 from pathlib import Path
 r=Path('app/src/main/res')
-names=['ads','sales','wb','ozon','trend','wb_trend','ozon_trend','rolling','wb_rolling','ozon_rolling','today','cart','combined','promotion','finance']
+names=['ads','sales','wb','ozon','trend','wb_trend','ozon_trend','rolling','wb_rolling','ozon_rolling','today','cart','combined','promotion','finance','buyouts']
 colors=[('#123A31','#C9F49D'),('#33264C','#E7C5FF'),('#152E51','#B6DBFF'),('#123943','#91F0E3')]
 xml='xmlns:android="http://schemas.android.com/apk/res/android"'
 def drawable(name,body):
@@ -73,6 +73,11 @@ for i,name in enumerate(names):
         ys=([[7,10,4,6,7,5,9],[2,4,2,3,1,2,3],[5,6,2,3,6,3,6]] if i<7 else
             [[5.4,6.2,6,6,6.8,6.4,6.2],[1.6,2.2,2.2,2.4,2.4,2.4,2.2],[3.8,4,3.8,3.6,4.4,4,4]])[part]
         graph=chart_view(name,ys,fg)
+    if name=='buyouts':
+        title='Выкупы по дням'
+        labels=['Сегодня','Место','В день','Всего','Ср. 5 дн.']
+        values=['8','2/7','5,57','39','5,8']
+        graph=chart_view(name,[4,6,3,9,5,4,8],fg)
     if name=='cart':
         title='В корзину по дням'
         labels=['Сегодня','Вчера','В день','За 7 дн.','Пик']
@@ -86,7 +91,7 @@ for i,name in enumerate(names):
  {text(key+'Sum',str(sum(ys))+' за 7 дней','102dp','match_parent',12,'#E1EBEA','end|center_vertical')}
 </LinearLayout>'''+chart_view(name+'_'+key,ys,color,key,True)
         graph=series('orders','Заказы',[7,10,4,6,7,5,9],fg)+series('cart','Добавили в корзину',cart_values,cart_color)
-    link='За неделю' if i>=11 else 'К заказам' if created else 'К рекламе' if not i else 'К продажам'
+    link='К выкупам' if name=='buyouts' else 'За неделю' if i>=11 else 'К заказам' if created else 'К рекламе' if not i else 'К продажам'
     summary='' if name=='combined' else f''' <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
   {''.join(cell(j,v,n) for j,(v,n) in enumerate(zip(values,labels),1))}
  </LinearLayout>'''
@@ -121,10 +126,12 @@ for i,name in enumerate(names):
  {graph}
 {summary}
  <LinearLayout android:layout_width="match_parent" android:layout_height="29dp" android:gravity="center_vertical" android:paddingHorizontal="5dp">
-  {text('fresh','Обновлено в 17:27 МСК','0dp','match_parent',12,'#D2E3DE','start|center_vertical','android:layout_weight="1"')}
+  {text('fresh','Сегодня предварительно · 17:27' if name=='buyouts' else 'Обновлено в 17:27 МСК','0dp','match_parent',12,'#D2E3DE','start|center_vertical','android:layout_weight="1"')}
   {text('link',link+'  ›','90dp','match_parent',13,fg,'end|center_vertical','',True)}
  </LinearLayout>
 </LinearLayout>\n''')
+
+(r/'xml'/'widget_buyouts.xml').write_text((r/'xml'/'widget_trend.xml').read_text().replace('preview_trend','preview_buyouts'))
 
 # Month widgets share the real layout with their picker previews.
 def month_widget(name,title,end,values,balance,theme):

@@ -62,7 +62,7 @@ class Workshop: Application() {
         navigate(0,if(salesDetail?.startsWith("order:")==true)orderOrigin else null)
     }
     internal fun navigate(target:Int, name:String?=null,openDaily:Boolean=false,month:Int=0) {
-        salesDetail=name?.takeIf{target==0 && (it in listOf("today","week","orders","inbox") || it.startsWith("order:"))}
+        salesDetail=name?.takeIf{target==0 && (it in listOf("today","week","orders","inbox","buyouts") || it.startsWith("order:"))}
         if(name!=null && target==1) report=name
         tab=target
         if(keys.ready && tab!=2) reports().show(tab,salesDetail?:report,openDaily,month)
@@ -130,6 +130,7 @@ class MainActivity: ComponentActivity() {
             "workshop.financePrevious" -> app.navigate(1,"accruals",openDaily=true,month=2)
             "workshop.finance" -> app.navigate(1,"accruals",openDaily=true)
             "workshop.ads" -> app.navigate(1,"promotion",openDaily=true)
+            "workshop.buyouts" -> app.navigate(0,"buyouts")
             "workshop.week" -> app.navigate(0,"week")
             "workshop.today" -> app.navigate(0,"today")
             "workshop.order" -> {

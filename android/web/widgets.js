@@ -1,4 +1,4 @@
-import {financeSnapshots} from './finance.js'
+import {buyoutWeek,financeSnapshots} from './finance.js'
 import {cartSnapshot} from './cart.js'
 import {createdOrders,completeToday} from './cards.js'
 import {dailyOrderCounts} from 'pwa/marketplace-orders.js'
@@ -34,6 +34,11 @@ export function widgetResult(id,error){
   else reason='ошибка '+status
   issues.set(id,{reason,retry})
 }
+// Only return fixed labels, never a marketplace response or an order ID.
+export function orderIssues(ids){
+  const names={'wb-fbs':'WB FBS','wb-fbw':'WB FBW','ozon-fbs':'Ozon FBS','ozon-fbo':'Ozon FBO'}
+  return ids.filter(id=>names[id]&&issues.has(id)).map(id=>names[id]+' · '+issues.get(id).reason).join('\n')
+}
 export function widgetRetrySeconds(ids=issues.keys()){
   const delay=Math.max(0,...[...ids].map(id=>issues.get(id)?.retry||0))
   return delay<900?Math.ceil(delay):0
@@ -58,10 +63,14 @@ export function salesMetrics(snapshots,expected){
   const counts=new Map(dailyOrderCounts(sources.flatMap(s=>s.rows)).map(s=>[s.day,s.wb+s.ozon]))
   const n=1+(Date.parse(day)-Date.parse(start))/86400000
   const days=Array.from({length:n},(_,i)=>counts.get(shiftDay(start,i))??0)
-  const total=days.reduce((a,b)=>a+b,0),today=days.at(-1)
+  // Match sharedOrderPeriod in the report. Keep today's graph when one feed
+  // is a day late, but don't include that partial day in the historical mean.
+  const through=sources.map(s=>s.to).sort()[0]
+  const covered=through>=start?days.slice(0,1+(Date.parse(through)-Date.parse(start))/86400000):[]
+  const total=covered.length?covered.reduce((a,b)=>a+b,0):null,today=days.at(-1)
   const bars=days.slice(-14)
   const smooth=bars.map((_,i)=>days.slice(Math.max(0,n-bars.length+i-4),n-bars.length+i+1).reduce((a,b)=>a+b,0)/5)
-  return {day,start,days:n,stamp,partial:sources.filter(s=>s.to===day).length<expected.length,...health(expected),total,today,avg:round(total/n),rank:n>1?1+days.filter(v=>v>today).length:null,
+  return {day,start,through,days:covered.length,stamp,partial:sources.filter(s=>s.to===day).length<expected.length,...health(expected),total,today,avg:covered.length?Math.round(total*100/covered.length)/100:null,rank:n>1&&through===day?1+days.filter(v=>v>today).length:null,
     bars,smooth,rolling:smooth.at(-1)}
 }
 
@@ -83,5 +92,5 @@ export function snapshot(db,credentials,now=new Date()){
   const created={day:today,stamp:updated(current),partial:!completeToday(db,credentials,today),...health(ids),
     total:current.length?orders.length:null,wb:count('wb'),ozon:count('ozon')}
   const all=sales(ids)
-  return {created,ads,all,...financeSnapshots(db,credentials,today,health),wb:sales(wb),ozon:sales(ozon),...cartSnapshot(db,today,all,health)}
+  return {created,ads,all,buyouts:buyoutWeek(db,credentials,today,health),...financeSnapshots(db,credentials,today,health),wb:sales(wb),ozon:sales(ozon),...cartSnapshot(db,today,all,health)}
 }

@@ -7,7 +7,7 @@ import {loadOzonPerformance} from 'pwa/ozon-performance.js'
 import {campaignSnapshot,groupCampaignProducts} from 'pwa/ozon-promotion.js'
 import {mergeDailyReport} from 'pwa/ozon-promotion-ui.js'
 import {wbBuyouts} from './finance.js'
-import {adsRequest} from './network.js'
+import {adsRequest,orderPause} from './network.js'
 
 const fetchWith=signal=>(url,options)=>fetch(url,{...options,signal:AbortSignal.any([signal,options.signal].filter(Boolean))})
 const redraw=name=>document.querySelector('[data-analytics-report-panel="'+name+'"]')?.mobileDraw?.()
@@ -18,7 +18,12 @@ export function historyLoader({db,keys,commit,commitAds,commitDay,commitWbDays,s
     period.ordersOnly=ordersOnly
     if(source==='wb-fbw')period.known=new Set(db.orderSnapshots.find(s=>s.source===source)?.rows.map(row=>row.id))
     const request=(op,body)=>orderRequest(op,keys,body,fetchWith(signal))
-    const rows=await loadOrderSource(source,period,request)
+    // A failed optional sales report must not discard a valid WB orders feed.
+    if(background)period.salesUnavailable=error=>{
+      period.ordersOnly=true
+      window.widgetResult('wb-buyouts',error)
+    }
+    const rows=await loadOrderSource(source,period,request,undefined,orderPause)
     signal.throwIfAborted()
     const saved=db.orderSnapshots.find(s=>s.source===source)
     const {merged}=mergeOrderRows(saved?.rows??[],rows,new Map())
@@ -36,15 +41,17 @@ export function historyLoader({db,keys,commit,commitAds,commitDay,commitWbDays,s
       entry.from=saved?.resumeFrom&&saved.from<from?saved.from:from
     }
     if(source==='wb-fbs')entry.wbOrderIdsRefreshed=true
-    if(source==='wb-fbw'&&!ordersOnly)entry.wbSellerPricesRefreshed=true
+    if(source==='wb-fbw'&&!period.ordersOnly)entry.wbSellerPricesRefreshed=true
     if(!commit('orderSnapshots',[...db.orderSnapshots.filter(s=>s.source!==source),entry],{source,rows}))throw Error('storage')
     if(!background)sales.mobileDraw?.()
   }
   async function money({source,from,to,types={},dates:selected},signal){
     if(source==='ozon'){
       const call=(op,body)=>marketRequest('ozon',op,keys,body,fetchWith(signal))
+      const started=dayKey(new Date())
       types.value??=parseAccrualTypes(await call('accrualTypes',{}))
       const day=await fetchAccrualDay(from,call,types.value,{signal})
+      if(from===started&&started!==dayKey(new Date()))throw Error('busy')
       signal.throwIfAborted()
       if(!commitDay(keys.ozonClient,day))throw Error('storage')
     }else{
@@ -62,7 +69,9 @@ export function historyLoader({db,keys,commit,commitAds,commitDay,commitWbDays,s
   async function finance(part,signal){
     if(part.source!=='wb-buyouts')return money({...part,types:financeTypes},signal)
     const filter={dateFrom:part.from+'T00:00:00.000',flag:0}
+    const started=dayKey(new Date())
     const rows=await orderRequest('wbReportSales',keys,filter,fetchWith(signal))
+    if(part.to===started&&started!==dayKey(new Date()))throw Error('busy')
     signal.throwIfAborted()
     if(!Array.isArray(rows)||rows.length>=80000)throw Error('empty')
     const report=wbBuyouts(rows,part.to,part.from,db.wbBuyouts,part.dates)

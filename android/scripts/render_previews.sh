@@ -31,7 +31,8 @@ if [[ -n "${ANDROID_DEBUG_STORE_PASSWORD:-}" ]]; then
 fi
 "${signPreview[@]}" --out "$d/test.apk" "$d/demo.apk"
 previewDevice install -r "$d/test.apk"
-names="ads,sales,wb,ozon,trend,wb_trend,ozon_trend,rolling,wb_rolling,ozon_rolling,today,cart,combined,promotion,finance,finance_current,finance_previous"
+names="ads,sales,wb,ozon,trend,wb_trend,ozon_trend,rolling,wb_rolling,ozon_rolling,today,cart,combined,promotion,finance,finance_current,finance_previous,buyouts"
+if [[ "${1:-}" == buyouts ]]; then names=buyouts; fi
 if [[ "${1:-}" == months ]]; then names=finance_current,finance_previous; fi
 if [[ "${1:-}" == finance ]]; then names=finance; fi
 if [[ "${1:-}" == promotion ]]; then names=promotion; fi

@@ -14,9 +14,12 @@ import android.content.pm.PackageInstaller
 internal fun NoticeCheck.checkUpdateRetry(app:Workshop) {
     check(app.packageName=="ru.tpskym.workshop.debug")
     check(!app.packageManager.canRequestPackageInstalls()){"Use a test emulator without install permission"}
-    val fixture=File(app.cacheDir,"candidate.apk").readBytes()
+    val fixtureFile=File(app.cacheDir,"candidate.apk")
+    val fixture=fixtureFile.readBytes()
     val hash=MessageDigest.getInstance("SHA-256").digest(fixture).joinToString(""){"%02x".format(it)}
-    val version="1.3.12"
+    val candidate=requireNotNull(app.packageManager.getPackageArchiveInfo(fixtureFile.path,0))
+    check(candidate.longVersionCode>BuildConfig.VERSION_CODE){"Regenerate candidate.apk with a newer version"}
+    val version=requireNotNull(candidate.versionName)
     val xml="""<feed xmlns="http://www.w3.org/2005/Atom"><title>Release notes</title><entry>
         <link rel="alternate" href="https://github.com/tpskym/wb-cost-pwa/releases/tag/android-v$version"/>
         <title>Мастерская для Android $version</title>

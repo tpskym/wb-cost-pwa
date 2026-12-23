@@ -12,10 +12,12 @@ import org.json.JSONObject
 
 /** Isolated emulator-only smoke test. Never import or write production credentials. */
 class NoticeCheck: Instrumentation() {
+    private var workerOnly=false
     private var financeOnly=false
     private var filesOnly=false
     private var updatesOnly=false
     override fun onCreate(arguments:Bundle?){
+        workerOnly=arguments?.getString("mode")=="worker"
         financeOnly=arguments?.getString("mode")=="finance"
         filesOnly=arguments?.getString("mode")=="files"
         updatesOnly=arguments?.getString("mode")=="updates"
@@ -26,6 +28,10 @@ class NoticeCheck: Instrumentation() {
         val result=Bundle()
         val ok=runCatching{
             val app=targetContext.applicationContext as Workshop
+            if(workerOnly){
+                checkScheduledOrder(app,result)
+                return@runCatching
+            }
             if(financeOnly){
                 val today=java.time.LocalDate.now(java.time.ZoneId.of("Europe/Moscow"))
                 val data=JSONObject("""{"finance":{"wbCredit":10200,"wbHeld":1500,"ozonCredit":31700,"ozonHeld":15125,"cost":3747,"tax":1200,"taxRate":4,"net":20328}}""")
@@ -44,6 +50,20 @@ class NoticeCheck: Instrumentation() {
                 check(values(today.minusDays(1)).all{it=="—"})
                 checkMonthViews(app)
                 val host=android.widget.FrameLayout(app)
+                val week=JSONObject().put("day",today.toString())
+                    .put("bars",JSONArray("[0,1,null,3,4,5,6]")).put("today",6).put("days",7).put("rolling",JSONObject.NULL)
+                data.put("buyouts",week)
+                fun buyouts()=widgetView(app,17,data).apply(app,host)
+                val chart=buyouts()
+                fun android.view.View.value(id:Int)=findViewById<android.widget.TextView>(id).text.toString()
+                check(chart.value(R.id.amount0)=="0"&&chart.value(R.id.amount2)=="—"&&chart.value(R.id.amount6)=="6")
+                check(chart.value(R.id.c1)=="6"&&chart.value(R.id.c4)=="—")
+                week.put("bars",JSONArray("[4,6,3,9,5,4,8]")).put("today",8).put("rank",2)
+                    .put("avg",5.57).put("total",39).put("rolling",5.8)
+                val completed=buyouts()
+                check(fields.take(5).map{completed.value(it)}==listOf("8","2/7","5,57","39","5,8"))
+                week.put("day",today.minusDays(1).toString())
+                check(buyouts().value(R.id.amount6)=="—"&&buyouts().value(R.id.c1)=="—")
                 fun spinning(index:Int,id:Int):Boolean{
                     val v=widgetView(app,index,data,id).apply(app,host)
                     val loading=v.findViewById<android.view.View>(R.id.loading).visibility==android.view.View.VISIBLE
@@ -52,14 +72,14 @@ class NoticeCheck: Instrumentation() {
                 }
                 check(refreshAction(app,Sales::class.java,701)!=refreshAction(app,Sales::class.java,702))
                 check(WidgetFeedback.begin(701,"first",1,1))
-                for(i in 0..16)check(!spinning(i,702+i))
+                for(i in 0..17)check(!spinning(i,702+i))
                 check(spinning(1,701))
                 check(WidgetFeedback.begin(750,"second",1,1))
                 check(spinning(16,750))
                 check(WidgetFeedback.finish(701,"first",""))
                 check(!spinning(1,701)&&spinning(16,750))
                 WidgetFeedback.reset()
-                result.putString("isolated","PASS 17 providers and duplicate instances")
+                result.putString("isolated","PASS 18 providers and duplicate instances")
                 result.putString("result","PASS 4% tax + net, yesterday + months, 31 days, partial pages, leap year, stale days and null net")
                 return@runCatching
             }

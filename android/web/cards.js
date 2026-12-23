@@ -339,3 +339,60 @@ export function weeklyReport(){
     content.append(el('small','',data.campaignMode?'Заказы по всем товарам до вычета возвратов.':'Заказы до вычета возвратов. Добавления в корзину по всем товарам из воронки продаж.'))
   }
 }
+
+// Shares the order chart's grid, colours and newest-first direction. A dash
+// means that a source is missing, including inside the five-day moving mean.
+export function buyoutChart(root,read,load){
+  const chart=el('section','orders-daily-chart')
+  chart.id='buyout-chart'
+  const controls=el('div','buyout-controls')
+  const earlier=el('button','','← Раньше'),later=el('button','','Позже →')
+  const refresh=el('button','queue-button','Обновить')
+  const content=el('div')
+  let offset=0
+  earlier.onclick=()=>{offset+=7;draw()}
+  later.onclick=()=>{offset-=7;draw()}
+  refresh.onclick=()=>load(read(offset))
+  controls.append(earlier,refresh,later)
+  chart.append(content,controls)
+  root.after(chart)
+  function draw(){
+    const days=read(offset),items=days.slice(-7)
+    const sum=rows=>rows.some(d=>d.total==null)?null:rows.reduce((s,d)=>s+d.total,0)
+    const total=sum(items)
+    const peak=Math.max(1,...items.map(d=>(d.wb??0)+(d.ozon??0)))
+    const heading=el('header','bar-head')
+    heading.append(el('strong','','Динамика выкупов'),el('b','',total==null?'—':total+' шт.'))
+    const legend=el('div','bar-legend')
+    legend.append(el('span','wb','WB'),el('span','oz','Ozon'),el('span','','Всего'),el('span','avg','Ср. 5 дн.'))
+    const date=day=>day.split('-').reverse().join('.')
+    content.replaceChildren(heading,el('small','',date(items[0].day)+' — '+date(items.at(-1).day)+' · Москва'),legend)
+    for(let i=days.length-1;i>=4;i--){
+      const d=days[i],row=el('div','h-order'),track=el('span','h-track')
+      for(const m of ['wb','ozon']){
+        const bar=el('i',m)
+        bar.style.width=(d[m]??0)/peak*100+'%'
+        track.append(bar)
+      }
+      const count=sum(days.slice(i-4,i+1)),v=count==null?null:count/5
+      const avg=el('span','h-average',v?.toLocaleString('ru-RU')??'—')
+      avg.style.setProperty('--avg',Math.min(100,(v??0)/peak*100)+'%')
+      row.append(el('time','',date(d.day).slice(0,5)),track,el('span','wb',d.wb??'—'),
+        el('span','oz',d.ozon??'—'),el('b','',d.total??'—'),avg)
+      content.append(row)
+    }
+    const note=(offset?'По дате выкупа. ':'Сегодня — предварительные данные. ')+(items.some(d=>d.review)?'Проверьте возвраты Ozon. ':'')
+    content.append(el('small','',note+(total==null?'Прочерк означает, что данных нет.':'Среднее за 5 дней показано при полной загрузке.')))
+    earlier.disabled=offset>=77
+    later.disabled=offset===0
+    refresh.textContent=days.some(d=>d.total==null)?'Догрузить':'Обновить'
+  }
+  return {draw,open(){
+    offset=0
+    draw()
+    // A worker can create the WebView before it has a window or a width.
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      if(chart.clientWidth)chart.scrollIntoView?.({block:'start',behavior:'instant'})
+    }))
+  }}
+}

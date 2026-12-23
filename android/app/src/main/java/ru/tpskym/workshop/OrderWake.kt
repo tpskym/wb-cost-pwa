@@ -116,12 +116,14 @@ class OrderProbe(context:Context,params:WorkerParameters):Worker(context,params)
             else->{
                 save("Идёт проверка заказов…")
                 val run=ReportRun(diagnostic=true)
+                var timedOut=false
                 try {
                     app.mainExecutor.execute {if(current())app.reports().sync(run) else run.finish(0)}
                     val finished=run.done.await(6,TimeUnit.MINUTES)
+                    timedOut=!finished
                     save(run.orderResult?:if(finished)"Завершилось другое обновление. Отдельная проверка в фоне не подтверждена." else "Время проверки истекло.")
                 } finally {
-                    app.mainExecutor.execute{app.engine?.forget(run)}
+                    app.mainExecutor.execute{app.engine?.forget(run,timedOut)}
                 }
             }
         }

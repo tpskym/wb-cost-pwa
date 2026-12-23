@@ -20,7 +20,7 @@ public class RenderPreviews extends Activity {
    for(String name:getIntent().getStringExtra("names").split(",")){
     int id=getResources().getIdentifier("preview_"+name,"layout",getPackageName());
     View view=new RemoteViews(getPackageName(),id).apply(ctx,null);
-    boolean chart=name.contains("trend")||name.contains("rolling")||name.equals("cart");
+    boolean chart=name.contains("trend")||name.contains("rolling")||name.equals("cart")||name.equals("buyouts");
     for(int width:new int[]{376,260}){
      int w=width*2,h=2*(name.startsWith("finance_")?(width==260?288:356):name.equals("promotion")?(width==260?268:328):(name.equals("combined")||name.equals("finance"))?(width==260?240:304):width==260?(chart?200:124):(chart?252:180));
      view.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));

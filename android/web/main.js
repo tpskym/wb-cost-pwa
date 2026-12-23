@@ -7,16 +7,16 @@ import {orderAlerts} from './alerts.js'
 import {mountHistory} from './history.js'
 import {historyLoader} from './backfill.js'
 import {mountAnalyticsWorkspace} from 'pwa/ozon-analytics-ui.js'
-import {financePage} from './finance-history.js'
-import {financeDay,monthRange,wbBuyouts,readCosts} from './finance.js'
+import {financePage,financePlan} from './finance-history.js'
+import {buyoutDays,financeDay,monthRange,wbBuyouts,readCosts} from './finance.js'
 import {orderRequest,mountMarketplaceOrders} from 'pwa/marketplace-orders.js'
 import {marketRequest,readAllWBCards} from 'pwa/marketplace-api.js'
 import {installSkuCopy} from 'pwa/sku-copy.js'
 import {dayKey} from 'pwa/ozon-analytics.js'
-import {snapshot,widgetResult,widgetRetrySeconds,recentWidgetSource} from './widgets.js'
+import {snapshot,widgetResult,orderIssues,widgetRetrySeconds,recentWidgetSource} from './widgets.js'
 import {nativeFetch,adsRequest} from './network.js'
 
-import {weeklyReport,reportFeedback,promotionCards,refreshCard,accrualCards,horizontalOrders,todayList,watchReports} from './cards.js'
+import {buyoutChart,weeklyReport,reportFeedback,promotionCards,refreshCard,accrualCards,horizontalOrders,todayList,watchReports} from './cards.js'
 Object.assign(window,{reportFeedback,promotionCards,refreshCard,accrualCards,horizontalOrders})
 const byId=id=>document.getElementById(id)
 const sales=byId('sales-workspace'), analytics=byId('analytics-workspace'),notice=byId('notice')
@@ -32,13 +32,14 @@ const alerts=orderAlerts(db,keys)
 if(firstWatch&&!Android.save(JSON.stringify(db)))message('Не удалось сохранить дату начала наблюдения за заказами')
 const showCreated=todayList(db,keys)
 const showWeek=weeklyReport()
-let todayOnly=false,weekOnly=false
+let purchases,todayOnly=false,weekOnly=false
 watchReports(analytics)
 const profit=profitPage(db,keys,job=>historyQueue.enqueue(job))
 const finances=financePage(db,keys,job=>historyQueue.enqueue(job),refresh)
 function refresh(){
   const data=snapshot(db,keys)
   finances.draw(data)
+  purchases?.draw()
   profit.draw()
   if(weekOnly)showWeek(data.combined)
   Android.snapshot(JSON.stringify(data))
@@ -64,6 +65,7 @@ function commitAds(next,fresh){
 function commit(key,value,checked){
   const old=db[key]
   db[key]=value
+  if(key==='wbBuyouts'&&value.preview&&value.preview!==old?.preview)widgetResult('wb-buyouts')
   if(save(checked))return true
   db[key]=old
   return false
@@ -76,14 +78,15 @@ function costList(text,apply=false){
   return [next.items.length,next.stamp]
 }
 // Extend only the sales request, leaving order dates and notification filters alone.
-let salesFrom=''
+let salesFrom='',salesTo='',salesDay=''
 window.financeSalesFilter=filter=>salesFrom && filter.dateFrom>salesFrom?
   {...filter,dateFrom:salesFrom}:filter
 window.recordSales=(sales,filter)=>{
   // Hold the same Moscow date across requests that cross midnight.
-  const day=salesFrom.slice(0,10)||financeDay()
-  if(filter.dateFrom>day+'T00:00:00.000')return
-  const report=wbBuyouts(sales,day,day,db.wbBuyouts)
+  if(salesDay&&salesTo===salesDay&&dayKey(new Date())!==salesDay){widgetResult('wb-buyouts',Error('busy'));return}
+  const day=salesTo||financeDay()
+  if(filter.dateFrom>(salesFrom.slice(0,10)||day)+'T00:00:00.000')return
+  const report=wbBuyouts(sales,day,salesFrom.slice(0,10)||day,db.wbBuyouts)
   if(!report){widgetResult('wb-buyouts',Error('empty'));return}
   widgetResult('wb-buyouts')
   if(!commit('wbBuyouts',report))widgetResult('wb-buyouts',Error('storage'))
@@ -104,9 +107,10 @@ installSkuCopy(document,{writeClipboard:sku=>{
 const common={database:db,getCredentials:()=>keys,getProducts:()=>db.products,getSelectedProductId:()=>'',
   hydrateProductImages:window.hydrate,onOpenApi:()=>Android.settings(),save}
 const state={promotion:{tab:'daily'}}
-let disposeAnalytics,loadingCatalogue,syncing
+let disposeAnalytics,loadingCatalogue,syncing,syncScope
 const commitDay=(clientId,day)=>{
         if(day.date===financeDay())widgetResult('ozon-money')
+        if(day.date===dayKey(new Date()))widgetResult('ozon-today')
         const accounts=db.ozonAnalytics?.accounts??[]
         const previous=accounts.find(a=>a.clientId===clientId)?.days??[]
         return commit('ozonAnalytics',{accounts:[...accounts.filter(a=>a.clientId!==clientId),
@@ -141,7 +145,11 @@ function show(tab,report,openDaily=false,month=0){
   if(orderScreens.show(page)||todayOnly||weekOnly)return
   if(daily){profit.draw();window.scrollTo(0,0);return}
   if(finance){finances.draw(snapshot(db,keys));window.scrollTo(0,0);return}
-  if(!reports){sales.mobileDraw?.();return}
+  if(!reports){
+    sales.mobileDraw?.()
+    if(report==='buyouts')purchases.open()
+    return
+  }
   if(!disposeAnalytics){
     state.report=report
     disposeAnalytics=mountAnalyticsWorkspace({...common,root:analytics,state,
@@ -295,14 +303,17 @@ function resumeOrders(){
   salesDirty=false
   sales.mobileDraw?.()
 }
-async function backgroundOrders(withFinance,scope,requested){
+function checkedSources(count,sources){
+  Android.orderCheck?.(count,sources.length,orderIssues(sources))
+}
+async function backgroundOrders(withFinance,scope,requested,onlyOrders){
   const today=dayKey(new Date()),first=shiftDay(today,-89)
   const sources=requested??['wb-fbs','wb-fbw','ozon-fbs','ozon-fbo'].filter(id=>id.startsWith('wb')?keys.wbToken:keys.ozonKey)
   if(!sources.length)return
   const button=byId('orders-refresh')
   if(button.disabled){
     for(const source of sources)widgetResult(source,Error('busy'))
-    if(!scope)Android.orderCheck?.(0,sources.length)
+    if(!scope)checkedSources(0,sources)
     return
   }
   button.disabled=true
@@ -325,7 +336,7 @@ async function backgroundOrders(withFinance,scope,requested){
       }
       const from=last<first?first:last>today?today:last
       try{
-        await run('sales',{source,from,to:today,background:true,ordersOnly:!!scope,narrow:scope==='today'||scope==='combined'},AbortSignal.timeout(105000))
+        await run('sales',{source,from,to:today,background:true,ordersOnly:!!scope||onlyOrders,narrow:scope==='today'||scope==='combined'},AbortSignal.timeout(105000))
         salesDirty=true
         widgetResult(source)
         completed++
@@ -333,7 +344,7 @@ async function backgroundOrders(withFinance,scope,requested){
     }))
   }finally{
     button.disabled=false
-    if(!scope)Android.orderCheck?.(completed,sources.length)
+    if(!scope)checkedSources(completed,sources)
     if(!Android.inBackground?.())resumeOrders()
   }
 }
@@ -350,33 +361,54 @@ async function pollOrders(){
 }
 // Monthly history is filled only by the explicit finance queue. All widgets
 // share a single yesterday refresh regardless of which months are on screen.
-async function syncFinance(orders,started,yesterday,needed){
+async function syncFinance(orders,started,yesterday,needed,finance,week){
   // Let the current history step finish first. The queue checks syncing
   // before beginning the next step, so the widget cannot be starved.
   while(historyQueue.running('money')||historyQueue.running('finance')||byId('analytics-refresh')?.disabled){
     if(Date.now()-started>150000){
-      if(keys.wbToken)widgetResult('wb-money',Error('busy'))
+      if(keys.wbToken)widgetResult(finance?'wb-money':'wb-buyouts',Error('busy'))
       if(keys.ozonKey)widgetResult('ozon-money',Error('busy'))
       return
     }
     await new Promise(resolve=>setTimeout(resolve,300))
   }
-  const sources=[keys.wbToken&&'wb',keys.ozonKey&&'ozon'].filter(Boolean)
-  const loads=sources.filter(source=>needed(source+'-money')).map(async source=>{
-    const id=source+'-money'
-    try{
-      await run('money',{source,from:yesterday,to:yesterday},AbortSignal.timeout(155000))
-      widgetResult(id)
-    }catch(error){widgetResult(id,error)}
-  })
+  const loads=[]
+  if(finance&&keys.wbToken&&needed('wb-money'))loads.push(
+    run('money',{source:'wb',from:yesterday,to:yesterday},AbortSignal.timeout(155000))
+      .then(()=>widgetResult('wb-money'),e=>widgetResult('wb-money',e)))
+  if(keys.ozonKey)loads.push((async()=>{
+    const signal=AbortSignal.timeout(155000),types={}
+    const today=shiftDay(yesterday,1)
+    const dates=week?buyoutDays(db,keys,shiftDay(yesterday,-1),5)
+      .filter(d=>d.ozon==null).map(d=>d.day).reverse():[]
+    if(needed('ozon-money'))dates.unshift(yesterday)
+    if(week&&needed('ozon-today'))dates.unshift(today)
+    if(week&&!dates.some(d=>d<yesterday))widgetResult('ozon-week')
+    for(const date of dates){
+      if(week&&dayKey(new Date())!==today){widgetResult('ozon-today',Error('busy'));return}
+      const id=date===today?'ozon-today':date===yesterday?'ozon-money':'ozon-week'
+      try{
+        await run('money',{source:'ozon',from:date,to:date,types},signal)
+        widgetResult(id)
+      }catch(error){
+        widgetResult(id,error)
+        // Today can be unavailable even when all prior dates are ready.
+        if(date!==today||signal.aborted||[401,403,429].includes(error.status))return
+      }
+    }
+  })())
   if(keys.wbToken)loads.push(orders.catch(()=>{}).then(async()=>{
     const recent=db.wbBuyouts?.days?.find(d=>d.day===yesterday)
-    if(Date.parse(recent?.updatedAt)>started-61000 && recent.items?.every(i=>Number.isSafeInteger(i.paid))){
+    const preview=db.wbBuyouts?.preview
+    const covered=!week||(preview?.day===salesTo&&Date.parse(preview.updatedAt)>started-61000&&
+      Array.from({length:6},(_,i)=>shiftDay(yesterday,-i))
+        .every(date=>db.wbBuyouts?.days?.some(d=>d.day===date&&Array.isArray(d.items))))
+    if(covered&&Date.parse(recent?.updatedAt)>started-61000&&Array.isArray(recent.items)){
       widgetResult('wb-buyouts')
       return
     }
     try{
-      const filter={dateFrom:yesterday+'T00:00:00.000',flag:0}
+      const filter={dateFrom:salesFrom,flag:0}
       const rows=await orderRequest('wbReportSales',keys,filter)
       if(!Array.isArray(rows)||rows.length>=80000)throw Error('empty')
       window.recordSales(rows,filter)
@@ -389,7 +421,10 @@ async function syncFinance(orders,started,yesterday,needed){
 function sync(worker=false,diagnostic=false,scope=''){
   if(scope===true)scope='finance'
   if(!scope)scope=''
-  if(syncing)return syncing
+  // A worker can arrive during an automatic foreground sync. A different
+  // scope needs its own completion callback and its own requests.
+  if(syncing)return scope!==syncScope?syncing.then(()=>sync(worker,diagnostic,scope)):syncing
+  syncScope=scope
   const started=Date.now(),today=dayKey(new Date(started))
   const background=worker&&(diagnostic||Android.inBackground?.())
   const onlyOrders=!scope&&background&&Android.ordersOnly?.()
@@ -399,6 +434,7 @@ function sync(worker=false,diagnostic=false,scope=''){
   const moneyIds=[...(keys.wbToken?['wb-money','wb-buyouts']:[]),...(keys.ozonKey?['ozon-money']:[])]
   const withFinance=wantsFinance&&!onlyOrders&&Android.financeWidgets?.()&&
     (!scope||!moneyIds.every(id=>recentWidgetSource(id,started)))
+  const week=scope==='buyouts'||(!scope&&!onlyOrders&&Android.buyoutWidgets?.())
   const wantsOrders=!scope||['sales','wb','ozon','today','combined'].includes(scope)
   const wantsCart=!onlyOrders&&(!scope||scope==='cart'||scope==='combined')
   const wantsAds=!onlyOrders&&(!scope||scope==='ads')
@@ -406,36 +442,51 @@ function sync(worker=false,diagnostic=false,scope=''){
     id.startsWith('wb')?scope!=='ozon'&&keys.wbToken:scope!=='wb'&&keys.ozonKey)
   const needed=id=>!scope||!recentWidgetSource(id,started)
   const relevant=[...(wantsOrders?orderIds:[]),...(wantsCart?['wb-cart','ozon-cart']:[]),
-    ...(wantsAds?['ads']:[]),...(withFinance?moneyIds:[])]
-  salesFrom=withFinance?yesterday+'T00:00:00.000':''
+    ...(wantsAds?['ads']:[]),...(withFinance?moneyIds:[]),
+    ...(week?[keys.wbToken&&'wb-buyouts',keys.ozonKey&&'ozon-money',keys.ozonKey&&'ozon-today',keys.ozonKey&&'ozon-week'].filter(Boolean):[])]
+  salesDay=today
+  salesTo=week?today:withFinance?yesterday:''
+  salesFrom=salesTo?(week?shiftDay(today,-6):yesterday)+'T00:00:00.000':''
   const needsOrders=id=>{
     if(needed(id)||scope==='today')return needed(id)
     const saved=db.orderSnapshots.find(s=>s.source===id)
     return !!saved?.resumeFrom&&(scope!=='combined'||saved.from>shiftDay(today,-6))
   }
   const orders=!wantsOrders?Promise.resolve():scope||background?
-    backgroundOrders(withFinance,scope,orderIds.filter(needsOrders)):pollOrders()
+    backgroundOrders(withFinance,scope,orderIds.filter(needsOrders),onlyOrders):pollOrders()
   // The cart only needs Performance when the seller API cannot provide carts.
   let live
   const ads=()=>live??=(needed('ads')?adsToday():Promise.resolve())
-  const advertising=wantsAds?ads():null
-  const cart=wantsCart?syncCart(db,keys,commit,widgetResult,week=>campaignWeek(week,ads()),
-    ['wb','ozon'].filter(m=>needed(m+'-cart'))):null
-  const money=withFinance?syncFinance(orders,started,yesterday,needed):null
+  // Give order notifications the network and WebView first on scheduled runs.
+  const afterOrders=load=>background?orders.catch(()=>{}).then(load):load()
+  const advertising=wantsAds?afterOrders(ads):null
+  const cart=wantsCart?afterOrders(()=>syncCart(db,keys,commit,widgetResult,week=>campaignWeek(week,ads()),
+    ['wb','ozon'].filter(m=>needed(m+'-cart')))):null
+  const money=withFinance||week?afterOrders(()=>syncFinance(orders,started,yesterday,needed,withFinance,week)):null
   syncing=Promise.allSettled([orders,advertising,cart,money]).then(results=>{
     if(results[0].status==='rejected')for(const id of orderIds)widgetResult(id,results[0].reason)
     if(results[1].status==='rejected'&&results[1].reason.message!=='partial')widgetResult('ads',results[1].reason)
     refresh()
     if(wantsOrders)return alerts.drain()
   }).finally(()=>{
-    salesFrom='';syncing=null
+    salesFrom=salesTo=salesDay='';syncing=null
     Android.finished(started,widgetRetrySeconds(relevant),scope)
   })
   return syncing
 }
 mountMarketplaceOrders({...common,root:sales})
 // Keep the chart and its period controls together above the sales summaries.
-sales.querySelector('.orders-chart-grid').after(byId('orders-statistics'))
+const charts=sales.querySelector('.orders-chart-grid')
+charts.after(byId('orders-statistics'))
+purchases=buyoutChart(charts,offset=>buyoutDays(db,keys,shiftDay(dayKey(new Date()),-offset),11),days=>{
+  const dates=days.map(d=>d.day)
+  const range={from:dates[0],to:dates.at(-1),dates}
+  const sources=[]
+  if(keys.wbToken)sources.push({id:'wb-buyouts',missing:days.filter(d=>d.wb==null).map(d=>d.day)})
+  if(keys.ozonKey)sources.push({id:'ozon',missing:days.filter(d=>d.ozon==null).map(d=>d.day)})
+  const replace=!sources.some(s=>s.missing.length)
+  historyQueue.enqueue(financePlan(db,keys,range,replace,sources))
+})
 sales.querySelector('.table-browser').prepend(sales.querySelector('.orders-analytics'))
 const rail=sales.querySelector('.table-filter-rail')
 const options=document.createElement('details')

@@ -8,6 +8,16 @@ function delaySeconds(header){
 }
 let serial=0
 window.answer=(id,result)=>pending.get(id)?.(result)
+// WebView may suspend JS timers while hidden. Keep API pacing on the Android
+// handler, just like network callbacks, without blocking the main thread.
+export function orderPause(ms){
+  if(!Android.orderPause)return new Promise(resolve=>setTimeout(resolve,ms))
+  return new Promise(resolve=>{
+    const id=++serial
+    pending.set(id,()=>{pending.delete(id);resolve()})
+    Android.orderPause(id,ms)
+  })
+}
 export function nativeFetch(url,{method='GET',body='',signal}={}){
   return new Promise((resolve,reject)=>{
     signal?.throwIfAborted()

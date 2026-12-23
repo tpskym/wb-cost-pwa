@@ -40,7 +40,7 @@ class WidgetStatusTest {
         }finally{WidgetFeedback.reset()}
     }
     @Test fun eachProviderRequestsOnlyItsSource(){
-        assertEquals("ads sales wb ozon sales wb ozon sales wb ozon today cart combined ads finance current previous",
-            (0..16).joinToString(" "){widgetScope(it)})
+        assertEquals("ads sales wb ozon sales wb ozon sales wb ozon today cart combined ads finance current previous buyouts",
+            (0..17).joinToString(" "){widgetScope(it)})
     }
 }

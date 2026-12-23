@@ -54,8 +54,23 @@ function compactStatus(name,s){
   return s
 }
 function adapt(name,s){
+  if(name==='daily-finance.js'){
+    // Only the Android buyout chart can opt into today's provisional postings.
+    // Daily profit still requires a report fetched after midnight.
+    s=change(s,'function ozonSales(days){','function ozonSales(days,previewDay){')
+    s=change(s,'filter(day=>closedOzonDay(day,day.date))',
+      'filter(day=>day.date===previewDay||closedOzonDay(day,day.date))')
+    s=change(s,'function financeReports(db,keys){','function financeReports(db,keys,previewDay){')
+    s=change(s,'ozon:ozonSales(ozon)','ozon:ozonSales(ozon,previewDay)')
+  }
   if(name==='marketplace-orders.js'){
-    s=change(s,"const sales=checkedWBReport(await request('wbReportSales',filter));", "const salesFilter=window.financeSalesFilter(filter); const sales=period.ordersOnly?[]:checkedWBReport(await request('wbReportSales',salesFilter)); if(!period.ordersOnly)window.recordSales(sales,salesFilter);")
+    s=change(s,"const sales=checkedWBReport(await request('wbReportSales',filter));", `let sales=[];
+    if(!period.ordersOnly){
+      const salesFilter=window.financeSalesFilter(filter);
+      try{sales=checkedWBReport(await request('wbReportSales',salesFilter));}
+      catch(error){if(!period.salesUnavailable)throw error;period.salesUnavailable(error);}
+      if(!period.ordersOnly)window.recordSales(sales,salesFilter);
+    }`)
   }
   if(name==='sales-funnel.js'){
     s=change(s,/export function openFunnelProductPicker[\s\S]*?(?=export function mountSalesFunnel)/,
@@ -82,6 +97,8 @@ function adapt(name,s){
     s=change(s,'if(controller)return;',`if(controller)return;if(window.showRunningHistory('money'))return;`)
   }
   if(name==='marketplace-orders.js'){
+    s=change(s,'chartNumber(count/days)'," (count/days).toLocaleString('ru-RU',{maximumFractionDigits:2})")
+    s=change(s,'<br>Включая дни без заказов','<br>${totals.wb+totals.ozon} ${orderWord(totals.wb+totals.ozon)} ÷ ${days} дн. · с нулевыми днями')
     s=change(s,'возвраты: −${stat.returns}', 'возвраты: ${stat.returns?"−"+stat.returns:"0"}')
     // Place the averages first in every render, including refreshes and scheme changes.
     s=change(s,'</p>${renderOrderAverage(rows,period)}','</p>')
