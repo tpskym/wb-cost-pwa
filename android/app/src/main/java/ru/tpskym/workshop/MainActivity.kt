@@ -165,7 +165,7 @@ class MainActivity: ComponentActivity() {
                         labels.forEachIndexed { index,title ->
                             NavigationBarItem(selected=tab==index,onClick={app.navigate(index)},
                                 colors=NavigationBarItemDefaults.colors(selectedIconColor=colors.primary,
-                                    selectedTextColor=colors.primary,indicatorColor=colors.secondaryContainer),
+                                     unselectedIconColor=colors.onSurfaceVariant,unselectedTextColor=colors.onSurfaceVariant,selectedTextColor=colors.primary,indicatorColor=colors.secondaryContainer),
                                 label={Text(title,fontWeight=if(tab==index)FontWeight.SemiBold else FontWeight.Normal)},icon={ Icon(icons[index],null) })
                         }
                     }
@@ -232,7 +232,7 @@ class MainActivity: ComponentActivity() {
             if(k.wb.isNotEmpty()||k.client.isNotEmpty())OrderControls(app,notificationRevision)
             else Text("Новые заказы WB и Ozon · подключите WB или Ozon Seller",style=MaterialTheme.typography.titleMedium)
             Card(colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.secondaryContainer),
-                shape=RoundedCornerShape(24.dp)) {
+                shape=MaterialTheme.shapes.medium) {
                 Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                     Text(if(k.ready) "Доступы" else "Подключите площадки",style=MaterialTheme.typography.titleLarge)
                     Text("В «Мастерской» выберите «Поделиться токенами». Вставьте скопированный набор сюда. Если перенесли его файлом, скопируйте весь текст файла.")
@@ -248,7 +248,7 @@ class MainActivity: ComponentActivity() {
             }
             Text("История хранится на этом устройстве. После импорта удалите файл с ключами и очистите буфер обмена.",
                 style=MaterialTheme.typography.bodyMedium)
-            if(k.ready) OutlinedButton(onClick={app.reports().catalogue();app.navigate(0)},modifier=Modifier.fillMaxWidth()){
+            if(k.ready) FilledTonalButton(onClick={app.reports().catalogue();app.navigate(0)},modifier=Modifier.fillMaxWidth()){
                 Text("Обновить список товаров")
             }
             if(k.wb.isNotEmpty()||k.client.isNotEmpty())CostSettings(app)
@@ -288,6 +288,6 @@ private fun workshopColors(tab:Int,dark:Boolean):ColorScheme {
         onSurfaceVariant=Color(0xFF43586B),outline=Color(0xFF7C8FA2),error=Color(0xFFA42E33))
     val inverse=if(dark)Color(0xFF10252B) else Color.White
     return base.copy(primary=accent,onPrimary=inverse,secondary=accent,onSecondary=inverse,
-        surfaceTint=accent,primaryContainer=tint,secondaryContainer=tint,
+        surfaceTint=accent,surfaceContainerHighest=if(dark)Color(0xFF202F40) else Color(0xFFEBF1FA),primaryContainer=tint,secondaryContainer=tint,
         onPrimaryContainer=accent,onSecondaryContainer=accent)
 }

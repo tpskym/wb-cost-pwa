@@ -11,10 +11,10 @@ def drawable(name,body):
 def shape(name,bg,radius):
     drawable(name,f'<shape {xml}><solid android:color="{bg}"/><corners android:radius="{radius}dp"/></shape>')
 for i,(bg,fg) in enumerate(colors):
-    shape('dash_'+str(i),bg,26)
+    shape('dash_'+str(i),bg,28)
     shape('badge_'+str(i),fg,17)
 shape('badge_loss','#953B42',17)
-shape('metric_panel','#90FFFFFF',17)
+shape('metric_panel','#90FFFFFF',16)
 drawable('dash_refresh',f'''<inset {xml} android:inset="5dp">
  <shape android:shape="oval"><solid android:color="#77FFFFFF"/></shape>
 </inset>''')

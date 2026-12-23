@@ -485,3 +485,65 @@ body.mobile{
 }
 .mobile #analytics-workspace .analytics-heading{background:var(--wash);padding:var(--inset);border:none;box-shadow:none}
 .mobile #analytics-workspace .analytics-controls{padding:var(--inset);box-shadow:none;border:0}
+
+/* Material 3 Expressive. Keep connected choices distinct from wrapping filter chips. */
+.mobile #sales-workspace .orders-chart-types,
+.mobile #analytics-workspace :is(.analytics-view,.funnel-tabs,.product-orders-period),
+.mobile :is(.notice-filters,.order-status-filters){
+  display:flex;flex-wrap:wrap;gap:8px;padding:0;background:none;border:0;box-shadow:none
+}
+.mobile :is(#sales-workspace,#analytics-workspace,.order-pages) :is(button,select,input:not([type=checkbox],[type=radio]),.ui-select,summary){
+  min-height:48px;box-sizing:border-box
+}
+.mobile :is(.report-heading,.product-sheet header) button{width:48px;height:48px}
+.mobile #sales-workspace .orders-chart-types{gap:2px;flex-wrap:nowrap}
+.mobile #sales-workspace .orders-chart-types button,
+.mobile #analytics-workspace :is(.analytics-view,.funnel-tabs,.product-orders-period) button,
+.mobile :is(.notice-filters,.order-status-filters) button[aria-pressed]{
+  background:var(--chip);color:var(--accent);border:0;box-shadow:none;border-radius:20px;
+  min-height:48px;min-width:48px;font-weight:600;line-height:1.3;overflow-wrap:anywhere
+}
+.mobile #sales-workspace .orders-chart-types button{border-radius:8px}
+.mobile #sales-workspace .orders-chart-types button:first-child{border-radius:28px 8px 8px 28px}
+.mobile #sales-workspace .orders-chart-types button:last-child{border-radius:8px 28px 28px 8px}
+.mobile :is(#sales-workspace,#analytics-workspace,.order-pages) :is(.orders-chart-types,.analytics-view,.funnel-tabs,.product-orders-period,.notice-filters,.order-status-filters) button:is([aria-pressed=true],[aria-selected=true]){
+  background:var(--accent);color:white;border-radius:28px
+}
+.mobile #orders-chart-position{accent-color:var(--accent)}
+.mobile :is(button,input,select):disabled{opacity:.5}
+@media (prefers-reduced-motion:no-preference){
+  .mobile button{transition:background-color .15s,color .15s,border-radius .15s}
+  .mobile button:enabled:active{border-radius:12px}
+}
+
+/* One surface for the whole period. Keep the date and calculation at full width. */
+.mobile #sales-workspace .orders-average{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 12px;
+  background:var(--wash);border:0;border-radius:28px;overflow-wrap:anywhere
+}
+.mobile #sales-workspace .orders-average>div{
+  display:flex;flex-direction:column;align-items:stretch;gap:6px;border:0;padding:0;background:none
+}
+.mobile #sales-workspace .orders-average .chart-main-metric{gap:12px}
+.mobile #sales-workspace .orders-average-total{display:grid;gap:6px}
+.mobile #sales-workspace .orders-average :is(span,small,time){font-size:13px;line-height:1.4;color:var(--caption)}
+.mobile #sales-workspace .orders-average strong{font-size:24px;color:var(--accent)}
+.mobile #sales-workspace .orders-average-total strong{font-size:32px}
+.mobile #sales-workspace .orders-last-day{
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;
+  padding:12px 16px;border-radius:16px;background:var(--chip);color:var(--accent)
+}
+.mobile #sales-workspace .orders-last-day small{flex-basis:100%}
+.mobile #sales-workspace .orders-average .chart-wb{background:#8653a9}
+.mobile #sales-workspace .orders-average .chart-ozon{background:#48649b}
+.mobile :is(#orders-chart,#buyout-chart){border-radius:28px}
+.mobile #analytics-workspace .product-orders-period{
+  padding:var(--inset);background:white;border-radius:24px;gap:12px
+}
+.mobile #analytics-workspace .product-orders-period label{color:var(--caption);flex-grow:1}
+.mobile #analytics-workspace .product-orders-period :is(input,select){
+  background:#f6f7f9;border:1px solid #dfe5ec;color:#253945;border-radius:17px
+}
+.mobile #analytics-workspace :is(.product-orders-actions,.analytics-heading) button{
+  background:var(--chip);color:var(--accent);border:0;border-radius:24px
+}

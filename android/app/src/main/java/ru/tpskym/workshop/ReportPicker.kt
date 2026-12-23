@@ -48,8 +48,8 @@ private fun ReportIcon(item:ReportOption,active:Boolean) {
     val dark=colors.surface.luminance()<0.5f
     val bg=if(active && !dark)item.ink else if(dark)item.ink.copy(alpha=0.36f) else item.pastel
     val fg=if(active && !dark)Color.White else if(dark)item.pastel else item.ink
-    Box(Modifier.size(42.dp).background(bg,CircleShape),contentAlignment=Alignment.Center){
-        Icon(painterResource(item.icon),null,tint=fg,modifier=Modifier.size(23.dp))
+    Box(Modifier.size(48.dp).background(bg,CircleShape),contentAlignment=Alignment.Center){
+        Icon(painterResource(item.icon),null,tint=fg,modifier=Modifier.size(24.dp))
     }
 }
 
@@ -62,7 +62,7 @@ internal fun ReportPicker(current:String,modifier:Modifier=Modifier,onSelect:(St
     val screen=LocalConfiguration.current
     val compact=screen.screenWidthDp<360 || screen.fontScale>1.15f
     val short=screen.screenHeightDp<660 || screen.fontScale>1.15f
-    Row(modifier.clip(RoundedCornerShape(20.dp)).background(colors.surface)
+    Row(modifier.clip(MaterialTheme.shapes.medium).background(colors.surface)
         .clickable(role=Role.Button,onClickLabel="Выбрать отчёт"){open=true}
         .padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
         if(!compact)ReportIcon(selected,true)
@@ -96,7 +96,7 @@ internal fun ReportPicker(current:String,modifier:Modifier=Modifier,onSelect:(St
             for(item in reportOptions){
                 val active=item==selected
                 val ink=if(active)colors.onSecondaryContainer else colors.onSurface
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
                     .background(if(active)colors.secondaryContainer else colors.surfaceContainerHigh.copy(alpha=.6f))
                     .selectable(selected=active,role=Role.RadioButton){
                         if(!closing && !active)onSelect(item.id)

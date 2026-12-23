@@ -41,7 +41,7 @@ internal fun MainActivity.OrderControls(workshop:Workshop,revision:Int){
     val restricted=remember(revision){getSystemService(ActivityManager::class.java).isBackgroundRestricted}
     val exempt=remember(revision){getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)}
     val vivo=android.os.Build.MANUFACTURER.equals("vivo",true)||android.os.Build.BRAND.equals("iQOO",true)
-    Card(Modifier.fillMaxWidth(),shape=androidx.compose.foundation.shape.RoundedCornerShape(24.dp)){
+    Card(Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.medium){
         Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
             Text("Новые заказы WB и Ozon",style=MaterialTheme.typography.titleMedium)
             Text("Проверка примерно раз в 15 минут. Android может отложить её во время сна.",style=MaterialTheme.typography.bodyMedium)
@@ -57,13 +57,13 @@ internal fun MainActivity.OrderControls(workshop:Workshop,revision:Int){
                 Text("Тестовое уведомление")
             }
             if(allowed){
-                OutlinedButton(onClick={
+                FilledTonalButton(onClick={
                     OrderProbe.schedule(workshop)
                     probe=OrderProbe.status(workshop)
                 },modifier=Modifier.fillMaxWidth()){Text("Проверить фон через $probeDelayMinutes минут")}
                 probe?.let{Text(it,style=MaterialTheme.typography.bodyMedium)}
             }
-            OutlinedButton(onClick={
+            FilledTonalButton(onClick={
                 val settings=if(getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
                     Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID,OrderNotice.channel)
                 else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)

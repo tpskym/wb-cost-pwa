@@ -120,7 +120,7 @@ internal fun CostSettings(app:Workshop) {
                 }
             }
         }
-        Card(shape=RoundedCornerShape(24.dp)){
+        Card(shape=MaterialTheme.shapes.medium){
             Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                 Text("Себестоимость",style=MaterialTheme.typography.titleLarge)
                 Text("На компьютере скачайте себестоимость для Android. Отправьте JSON себе и в мессенджере выберите «Поделиться» → «Мастерская».")
