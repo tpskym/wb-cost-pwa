@@ -52,6 +52,17 @@ async function load(market,p,request){
  return {gallery,body,minimum:price.min_price};
 }
 
+function updateCover(source,p,media){
+ const body=structuredClone(source.body),item=body.items[0];
+ check(item.offer_id===p.sku&&item.images?.length===p.count,'Состав галереи изменился');
+ const fields=(item.complex_attributes||[]).flatMap(g=>g.attributes||[]).filter(a=>Number(a.id)===21845);
+ check(fields.length===1&&fields[0].values?.length===1,'Нужна одна существующая видеообложка');
+ item.images[0]=media.images[0];
+ item.color_image=media.color;
+ fields[0].values=[{value:media.cover}];
+ return prepareOzonUpdate(body);
+}
+
 export function updateFields(market,source,p,media){
  const body=structuredClone(source.body);
  check(p.title?.trim()&&p.desc?.trim()&&p.kit?.trim()&&p.pack?.length===3&&p.pack.every(x=>Number.isSafeInteger(x)&&x>0)&&Number.isFinite(p.weight)&&p.weight>0&&Number.isSafeInteger(p.gross)&&p.gross>p.weight,'Проверьте текст, размеры и вес');
@@ -98,23 +109,29 @@ export async function updateGalleryBatch({market,files,video,request,publish,upl
  }
  check(folders.size>0&&folders.size<=50,'Нужна общая папка с 1–50 артикулами');
  const movie=async f=>check(f?.type==='video/mp4'&&f.size>12&&await f.slice(4,8).text()==='ftyp','Проверьте MP4');
- await movie(video);
+ let coverOnly;
  const rows=[];
  for(const [sku,group] of folders){
   active();progress(sku+' · чтение карточки');
   check(group.has('update.json'),'Не найден update.json для '+sku);
   const p=JSON.parse(await group.get('update.json').text());
   check(p.sku===sku&&p.market===market&&Number.isSafeInteger(p.model)&&p.model>0,'Проверьте артикул, группу и площадку');
+  check(p.mode===undefined||p.mode==='cover','Неизвестный режим обновления');
+  if(coverOnly===undefined)coverOnly=p.mode==='cover';
+  check(coverOnly===(p.mode==='cover'),'Не смешивайте режимы в одной папке');
+  if(coverOnly)check(market==='ozon'&&!video&&Number.isSafeInteger(p.count)&&p.count>0&&p.count<=30,'Для замены обложки Ozon укажите число фото и не выбирайте общий ролик');
+  else await movie(video);
   const pictures=dir=>[...group].filter(([key])=>key.startsWith(dir+'/')).sort(([a],[b])=>a.localeCompare(b)).map(([key,file],i)=>{
    check(key===dir+'/'+String(i+1).padStart(3,'0')+'.jpg'&&file.type==='image/jpeg'&&file.size,'Нужны JPG с 001 по порядку');
    return file;
   });
   const old=pictures('До'),images=pictures('Фото');
+  if(coverOnly)check(old.length===1&&images.length===1,"Для обложки нужна только фотография 001");
   check(old.length&&images.length>=old.length&&images.length<=30,'Проверьте число фотографий');
   const cover=group.get('Ozon/Видеообложка.mp4'),color=group.get('Ozon/Образец цвета.jpg');
   if(market==='ozon'){await movie(cover);check(color?.size&&color.type==='image/jpeg','Нужен образец цвета');}
   const source=await load(market,p,request);
-  check(source.gallery.images.length===old.length,sku+' · изменилось число фото. Проверьте дополнительные материалы');
+  check(source.gallery.images.length===(coverOnly?p.count:old.length),sku+' · изменилось число фото. Проверьте дополнительные материалы');
   for(let i=0;i<old.length;i++){
    active();
    let equal=false;
@@ -122,7 +139,7 @@ export async function updateGalleryBatch({market,files,video,request,publish,upl
    check(equal,sku+' · не совпадает фото '+(i+1)+'. Проверьте галерею');
   }
   const sample='https://example.org/media';
-  const preview=updateFields(market,source,p,{images:images.map(()=>sample),color:sample,cover:sample,movie:sample});
+  const preview=coverOnly?updateCover(source,p,{images:[sample],color:sample,cover:sample}):updateFields(market,source,p,{images:images.map(()=>sample),color:sample,cover:sample,movie:sample});
   const errors=validateListing(market,'update',preview);
   check(!errors.length,errors.join(', '));
   rows.push({p,source,images,color,cover});
@@ -131,7 +148,10 @@ export async function updateGalleryBatch({market,files,video,request,publish,upl
  active();
  const warning=market==='wb'?'Прежнее видео WB будет заменено.':'Будет заменена видеообложка и добавлен ролик Ozon. Прежние ролики сохранятся.';
  const list=rows.map(({p,images})=>p.sku+' · ID '+p.id+' · '+images.length+' фото · '+p.title);
- if(!await confirm('Обновить тексты, комплектацию, вес, размеры упаковки и фото? '+warning+' Файл «'+video.name+'».\n'+list.join('\n')))return;
+ if(coverOnly){
+  const summary=rows.map(({p})=>p.sku+' · ID '+p.id+' · фото 001 из '+p.count).join('\n');
+  if(!await confirm('Заменить главное фото, образец цвета и видеообложку Ozon? Остальные фото и ролики сохранятся.\n'+summary))return;
+ }else if(!await confirm('Обновить тексты, комплектацию, вес, размеры упаковки и фото? '+warning+' Файл «'+video.name+'».\n'+list.join('\n')))return;
  let movieURL;
  for(const {p,source,images,color,cover} of rows){
   active();progress(p.sku+' · подготовка файлов');
@@ -144,13 +164,13 @@ export async function updateGalleryBatch({market,files,video,request,publish,upl
   };
   const media={images:[]};
   if(market==='ozon'){
-   movieURL??=await put(video,33);media.movie=movieURL;
+   if(!coverOnly){movieURL??=await put(video,33);media.movie=movieURL;}
    media.cover=await put(cover,32);media.color=await put(color,31);
    for(const file of images)media.images.push(await put(file,media.images.length+1));
   }
   active();const fresh=await load(market,p,request);
   check(unchanged(fresh,source),p.sku+' · карточка изменилась. Проверьте заново');
-  const body=updateFields(market,fresh,p,media);
+  const body=coverOnly?updateCover(fresh,p,media):updateFields(market,fresh,p,media);
   active();progress(p.sku+' · отправка изменений, перед повтором проверьте площадку');
   const result=await request('update',body);
   if(market==='wb'){

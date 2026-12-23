@@ -46,3 +46,28 @@ test('Ozon updates preserve original group, other videos, attributes and current
  assert.deepEqual(next.complex_attributes.map(x=>x.attributes[0].values[0].value),['old movie','next cover','new movie']);
  assert.equal(next.weight,16);assert.equal(next.color_image,media.color);assert.equal(item.complex_attributes.length,2);
 });
+test('Ozon cover mode changes only three media, rejects missing cover, count mismatch or an extra video',async()=>{
+ for(const mode of ['ok','missing','count','extra','cancel']){
+  const data=setup(),item={offer_id:'demo',id:1,model_info:{model_id:3},name:'Example',description_category_id:2,type_id:8,vat:'0',currency_code:'RUB',weight:8,height:10,width:20,depth:30,weight_unit:'g',dimension_unit:'mm',images:['https://example.org/a','https://example.org/b'],attributes:[{id:9048,values:[{value:'group'}]}],complex_attributes:[{attributes:[{id:21841,values:[{value:'movie'}]}]}]};
+  if(mode!=='missing')item.complex_attributes.push({attributes:[{id:21845,values:[{value:'cover'}]}]});
+  const f=(name,text,type)=>Object.assign(new File([text],name.split('/').pop(),{type}),{webkitRelativePath:'batch/demo/'+name});
+  data.market='ozon';if(mode!=='extra')data.video=undefined;
+  data.files[0]=f('update.json',JSON.stringify({...p,type:8,market:'ozon',mode:'cover',count:mode==='count'?3:2}),'application/json');
+  data.files.push(f('Ozon/Видеообложка.mp4','0000ftypisom0000','video/mp4'),f('Ozon/Образец цвета.jpg','color','image/jpeg'));
+  data.confirm=async text=>text.includes('фото 001 из 2')&&mode!=='cancel';
+  data.publish=async(sku,{number})=>{data.writes.push(number);return 'https://example.org/'+number;};
+  data.request=async(op,body)=>{
+   if(op==='info')return {items:[item]};
+   if(op==='details')return {result:[item]};
+   if(op==='prices')return {items:[{offer_id:'demo',price:{price:229,old_price:299,min_price:229,currency_code:'RUB'}}]};
+   assert.equal(op,'update');data.writes.push(body.items[0]);return {result:{task_id:1}};
+  };
+  if(['ok','cancel'].includes(mode))await updateGalleryBatch(data);else await assert.rejects(updateGalleryBatch(data));
+  if(mode!=='ok'){assert.deepEqual(data.writes,[]);continue;}
+  assert.deepEqual(data.writes.slice(0,3),[32,31,1]);
+  const next=data.writes[3];assert.deepEqual(next.images,['https://example.org/1',item.images[1]]);
+  assert.equal(next.color_image,'https://example.org/31');assert.equal(next.price,'229');assert.equal(next.old_price,'299');
+  assert.equal(next.complex_attributes.length,2);assert.deepEqual(next.complex_attributes[0],item.complex_attributes[0]);
+  assert.equal(next.complex_attributes[1].attributes[0].values[0].value,'https://example.org/32');
+ }
+});
