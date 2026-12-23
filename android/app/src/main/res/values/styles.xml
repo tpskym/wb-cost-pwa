@@ -1,6 +1,7 @@
 <resources>
+    <color name="workshop_start">#F6F7F9</color>
     <style name="Workshop" parent="android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#183D33</item>
+        <item name="android:windowBackground">@color/workshop_start</item>
         <item name="android:windowSoftInputMode">adjustResize</item>
     </style>
 </resources>

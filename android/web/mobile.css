@@ -1,9 +1,12 @@
 html,body.mobile{margin:0;padding:0;width:100%;min-width:0;background:#f2f6f1;overflow-x:hidden;font:15px/1.45 Roboto,system-ui,sans-serif}
-body.mobile{box-sizing:border-box;padding:0 12px 32px}
+body.mobile{
+  --edge:clamp(14px,5vw,24px);--inset:clamp(16px,5vw,22px);--block-gap:clamp(14px,4vw,20px);
+  box-sizing:border-box;padding:8px var(--edge) 32px
+}
 .mobile [hidden]{display:none!important}
 .mobile :is(.panel,.table-browser,.table-filter-rail,.orders-chart-grid,.analytics-controls,.analytics-heading,.orders-period-toolbar,.orders-chart-navigation,.orders-attention,.orders-average,.orders-period-stats){min-width:0;max-width:100%;position:static;height:auto}
 .mobile .panel{border:0;background:none;padding:0;box-shadow:none}
-.mobile :is(.table-filter-rail,.orders-daily-chart,.orders-period-stats>div,.orders-average,.analytics-controls,.analytics-heading,.accrual-chart,.analytics-cluster-results,#notice){border:0;border-radius:20px;padding:14px;background:white;margin:0 0 12px;box-shadow:0 1px 3px #142b2212}
+.mobile :is(.table-filter-rail,.orders-daily-chart,.orders-period-stats>div,.orders-average,.analytics-controls,.analytics-heading,.accrual-chart,.analytics-cluster-results,:where(#notice)){border:0;border-radius:20px;padding:14px;background:white;margin:0 0 12px;box-shadow:0 1px 3px #142b2212}
 .mobile h1{font-size:21px;line-height:1.2;letter-spacing:-.4px;margin:0}
 .mobile h2{font-size:18px;line-height:1.25}
 .mobile :is(button,input:not([type=checkbox],[type=radio]),select,.ui-select){min-height:46px;font-size:14px;border-radius:15px;max-width:100%;white-space:normal}
@@ -369,3 +372,112 @@ html.dark .mobile dialog.product-sheet{filter:invert(.92) hue-rotate(160deg)}
   .mobile .bar-head{font-size:clamp(15px,5.6cqw,18px)}
   .mobile .bar-head b{font-size:clamp(17px,6cqw,20px)}
 }
+
+/* Section accents are inherited by the cards, sheets and controls of each report. */
+html,body.mobile{background:#f6f7f9}
+body.mobile{
+  --accent:#246850;--wash:#e6f5ed;--chip:#d2ecdf;--caption:#435e56;
+  color:#20333b;font-variant-numeric:tabular-nums;accent-color:var(--accent)
+}
+.mobile[data-tone=analytics]{--accent:#156560;--wash:#def4f2;--chip:#c7e9e7;--caption:#415e61}
+.mobile[data-tone=finance]{--accent:#79521e;--wash:#fff2dc;--chip:#f5e4c4;--caption:#685638}
+.mobile[data-tone=promotion]{--accent:#684796;--wash:#f1eafe;--chip:#e4d8f6;--caption:#615371}
+.mobile :is(.table-filter-rail,.orders-period-stats>div,.orders-average,.analytics-controls,.analytics-heading,.accrual-chart,.analytics-cluster-results,.report-card,.profit-days article,.finance-history section,.history-job,.order-options,:where(#notice)),
+.mobile #analytics-workspace .mobile-results tbody tr,.mobile #orders-table .stock-item-row{
+  border:none;border-radius:24px;box-shadow:none;background:#fff
+}
+.mobile :is(.analytics-heading,.orders-period-stats>div,.orders-average,.report-total,.finance-history section,.history-job,.order-view,.today-list article),
+.mobile #analytics-workspace .mobile-results tbody tr{background:var(--wash);color:var(--accent)}
+.mobile :is(.analytics-heading,.finance-history,.orders-average,.report-value,.orders-period-stats,.profit-page,.report-card) :is(h1,h2,.report-heading,.report-more summary,.report-value b),
+.mobile :is(.report-heading,.promotion-day-heading,.order-options summary,.report-more summary,.report-value b,.money-list .report-value b,.orders-period-stats strong){color:var(--accent)}
+.mobile .report-heading,.mobile .report-more summary{font-weight:650}
+.mobile .report-value b,.mobile .report-more summary b{font-size:18px;line-height:1.28;letter-spacing:-.3px}
+.mobile :is(.report-value,.campaign-values,.money-list .report-more,.money-list .report-value,.profit-nav button,.order-options summary,.product-option[aria-current],.order-state,.product-tile){background:var(--wash);border-color:transparent;color:var(--accent)}
+.mobile .money-list .report-blocks>.report-value:last-child,.mobile .report-total .report-value,.mobile .order-view .report-value,
+.mobile #analytics-workspace .mobile-results td[data-caption]{background:#ffffffb8;border-radius:16px}
+.mobile .report-value span,.mobile #analytics-workspace .mobile-results td[data-caption]:before,.mobile .finance-note,.mobile .report-card small{color:var(--caption)}
+.mobile :is(.orders-average,.orders-period-stats,.report-card,.finance-history,.profit-page) :is(.loss,.negative):not(.money-track),
+.mobile .profit-banner.loss,.mobile .profit-out.loss,.mobile #notice[data-state=error]:not([hidden]),.mobile .notice-error{background:#ffe5e4;color:#942c33}
+.mobile .profit-banner{background:var(--wash);color:var(--accent)}
+.mobile .profit-banner strong{font-weight:700;letter-spacing:-.6px}
+.mobile .profit-out:not(.loss){background:#e6f5ed;color:#246850}
+.mobile .money-track:not(.negative){background:var(--chip)}
+.mobile .money-track:not(.negative) i,.mobile .finance-coverage progress::-webkit-progress-value{background:var(--accent)}
+.mobile :is(.order-pages,.today-list,.analytics-controls,.order-options,.orders-period-toolbar,.table-filter-rail,.analytics-view) :is(input:not([type=checkbox],[type=radio],[type=range]),select,.ui-select){
+  background:#f6f7f9;border:1px solid #dfe5ec;color:#253945;border-radius:17px
+}
+.mobile :is(button,.order-options summary){border-radius:24px;box-shadow:none}
+.mobile :is(button,summary,input,select):focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.mobile :is(.history-job,.promotion-actions,.orders-chart-navigation,.table-pagination,.profit-quick,.finance-history,.report-heading,.notice-actions) button,
+.mobile button.queue-button,.mobile .notice-filters button[aria-pressed=false],.mobile #orders-status [data-status-reset],.mobile .profit-page button.profit-data{
+  border:0;background:var(--chip);color:var(--accent);border-radius:24px
+}
+.mobile .report-heading button{border-radius:50%}
+.mobile :is(button.primary,#orders-refresh,button[aria-pressed=true],button[aria-selected=true],button.open-order,.notice-actions button:last-child,.history-job button:first-child):enabled:not(:where(#orders-attention)){
+  background:var(--accent);color:white;border-color:transparent
+}
+.mobile .notice-filters button,.mobile .notice-actions button{min-height:46px;font-size:14px}
+.mobile .inbox-notice[data-read=false]{background:var(--wash);border:0}
+.mobile .inbox-notice[data-read=true]{background:white}
+.mobile .inbox-notice:active{background:var(--chip)}
+.mobile :is(.notice-footer,.today-item,.report-more){border-color:#25394518}
+.mobile .notice-read,.mobile .notice-toggle{color:var(--accent)}
+.mobile .product-sheet header button{background:var(--chip);color:var(--accent)}
+.mobile .product-sheet::backdrop{background:#12203955}
+.mobile :is(.stock-data-table,.analytics-cluster-table,.accrual-table) thead th{background:var(--wash);color:var(--accent)}
+.mobile #orders-table .stock-item-row :is(td,th){background:transparent}
+.mobile #orders-attention:not(.has-actions){background:var(--wash);border:0;border-radius:24px}
+.mobile #orders-attention[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--accent)}
+.mobile #notice[data-state=loading]{background:#edf2ff;color:#425d8f}
+@media(prefers-reduced-motion:no-preference){
+ .mobile :is(button,summary,.product-option){transition:background-color .16s ease,color .16s ease}
+}
+.mobile .finance-history :is(header,strong,p),.mobile .profit-page .profit-nav{color:var(--accent)}
+.mobile .finance-history .finance-coverage progress::-webkit-progress-bar{background:var(--chip)}
+.mobile .finance-history button:disabled,.mobile .profit-quick button:disabled{background:#edf0f3;color:#526370}
+.mobile .finance-history header{border-color:var(--chip)}
+.mobile .finance-history section{border:0;box-shadow:none;background:var(--wash)}
+.mobile #orders-attention[aria-pressed=true]{background:var(--wash);color:var(--accent)}
+.mobile .profit-page .profit-days article{color:#293942}
+.mobile .profit-page .profit-days .profit-out.loss{background:#ffe5e4;color:#942c33}
+.mobile .finance-history strong.loss{color:#942c33}
+.mobile .week-list .report-grid .report-value{background:#ffffffb8}
+.mobile .week-list .report-grid .report-value:last-child{--accent:#156560;background:#def4f2}
+.mobile .promotion-cart-chart{border:none;background:var(--wash);border-radius:24px;color:var(--accent)}
+.mobile .promotion-cart-track{background:none;box-shadow:inset 0 -1px var(--chip)}
+.mobile .promotion-cart-point{height:10px;width:10px}
+.mobile .promotion-cart-day{color:var(--caption)}
+.mobile .money-track.negative{background:#ffdfdf}
+
+/* Common spacing for report, order and notification surfaces. */
+.mobile :is(.table-filter-rail,.analytics-controls,.analytics-heading,.accrual-chart,.analytics-cluster-results,.orders-average,.history-job,.promotion-cart-chart){
+  padding:var(--inset);margin-block:0 var(--block-gap)
+}
+.mobile :is(.analytics-controls,.analytics-heading,.analytics-view,.promotion-actions,.orders-period-toolbar,.orders-chart-types,.table-pagination,.analytics-cluster-filters,.profit-nav,.history-job){gap:12px}
+.mobile :is(.report-list,.order-pages,.profit-days,.profit-page,.finance-history){gap:var(--block-gap)}
+.mobile .order-pages,.mobile .profit-page,.mobile .finance-history{padding:0 0 var(--block-gap)}
+.mobile .report-card,.mobile .order-pages .report-card,.mobile .profit-days article,.mobile .finance-history section,.mobile .profit-banner,
+.mobile #analytics-workspace .mobile-results tbody tr,.mobile #orders-attention{padding:var(--inset)}
+.mobile #analytics-workspace .mobile-results tbody tr,.mobile #orders-table .stock-item-row,.mobile .today-list article{margin-block:var(--block-gap)}
+.mobile :is(.report-grid,.notice-actions,.market-summary,.profit-markets,.profit-quick,.orders-period-stats),.mobile #analytics-workspace .mobile-results tbody tr{gap:10px}
+.mobile :is(.report-value,.orders-period-stats>div,.profit-markets section),.mobile #analytics-workspace .mobile-results td[data-caption]{padding:12px}
+.mobile .report-heading,.mobile .profit-days h2{margin-bottom:14px}
+.mobile .notice-meta,.mobile .report-blocks>.report-value{margin-top:10px}
+.mobile .order-pages .notice-footer,.mobile .today-item{margin-top:14px;padding-top:14px}
+.mobile .notice-filters{gap:8px}
+.mobile dialog.product-sheet{padding:var(--inset);gap:12px;background:#f6f7f9;border-radius:28px 28px 0 0;color:#20333b}
+.mobile #orders-table .stock-item-row{padding:14px}
+.mobile :is(#orders-chart,#buyout-chart){padding:var(--inset) clamp(12px,4vw,20px);margin-bottom:var(--block-gap)}
+.mobile .h-order{min-height:36px}
+.mobile .buyout-controls{margin-top:var(--block-gap)}
+.mobile .profit-days dl{gap:10px;margin-block:16px 0}
+.mobile :is(.history-job,.finance-history,.order-pages,.profit-page,.analytics-controls,.order-options) button:not(.profit-nav button,.sku-copy-button,.report-card){min-height:48px}
+@media(max-width:359px){
+ body.mobile{--edge:12px;--inset:14px;--block-gap:14px}
+ .mobile :is(.report-grid,.notice-actions,.profit-markets,.orders-period-stats,.market-summary,.promotion-actions,.notice-filters){gap:8px}
+ .mobile :is(.report-value,.orders-period-stats>div,.profit-markets section){padding:10px 8px}
+ .mobile .orders-period-stats{grid-template-columns:repeat(auto-fit,minmax(min(108px,100%),1fr))}
+ .mobile .notice-filters button{padding-inline:6px}
+}
+.mobile #analytics-workspace .analytics-heading{background:var(--wash);padding:var(--inset);border:none;box-shadow:none}
+.mobile #analytics-workspace .analytics-controls{padding:var(--inset);box-shadow:none;border:0}

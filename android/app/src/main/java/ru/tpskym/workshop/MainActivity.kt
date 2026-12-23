@@ -151,26 +151,27 @@ class MainActivity: ComponentActivity() {
         if(lastNonConfigurationInstance==null && (savedInstanceState==null || (intent.action!="workshop.order" && intent.action!=Intent.ACTION_SEND))) route(intent)
         setContent {
             val dark=isSystemInDarkTheme()
-            val colors=if(dark) darkColorScheme(primary=Color(0xFFA9D7AC),surface=Color(0xFF13221D),
-                background=Color(0xFF101A16), secondaryContainer=Color(0xFF375644),onSecondaryContainer=Color(0xFFD8F6DC))
-            else lightColorScheme(primary=Color(0xFF2E624B),surface=Color(0xFFF7FAF6),
-                background=Color(0xFFF2F6F1), secondaryContainer=Color(0xFFD6EBD4),onSecondaryContainer=Color(0xFF153827))
-            MaterialTheme(colorScheme=colors) {
+            val tab=if(app.keys.ready) app.tab else 2
+            val colors=workshopColors(tab,dark)
+            val shapes=Shapes(small=RoundedCornerShape(16.dp),medium=RoundedCornerShape(24.dp),
+                large=RoundedCornerShape(28.dp),extraLarge=RoundedCornerShape(32.dp))
+            MaterialTheme(colorScheme=colors,shapes=shapes) {
                 app.costRequest?.let{request->key(request){CostImport(app,request)}}
-                val tab=if(app.keys.ready) app.tab else 2
                 val labels=listOf("Продажи","Аналитика","Настройки")
                 val icons=listOf(Icons.Default.ShoppingCart,Icons.AutoMirrored.Filled.List,Icons.Default.Settings)
                 BackHandler(enabled=(tab!=0 || app.salesDetail!=null) && app.keys.ready){app.goBack()}
                 Scaffold(bottomBar={
-                    if(app.keys.ready) NavigationBar(containerColor=colors.surface){
+                    if(app.keys.ready) NavigationBar(containerColor=colors.surface,tonalElevation=0.dp){
                         labels.forEachIndexed { index,title ->
                             NavigationBarItem(selected=tab==index,onClick={app.navigate(index)},
-                                label={Text(title)},icon={ Icon(icons[index],null) })
+                                colors=NavigationBarItemDefaults.colors(selectedIconColor=colors.primary,
+                                    selectedTextColor=colors.primary,indicatorColor=colors.secondaryContainer),
+                                label={Text(title,fontWeight=if(tab==index)FontWeight.SemiBold else FontWeight.Normal)},icon={ Icon(icons[index],null) })
                         }
                     }
                 }) { padding ->
                     Column(Modifier.padding(padding).fillMaxSize()) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal=if(tab==0)12.dp else 20.dp,vertical=10.dp),
+                        Row(Modifier.fillMaxWidth().padding(horizontal=if(tab==0)16.dp else 20.dp,vertical=12.dp),
                             verticalAlignment=Alignment.CenterVertically) {
                             val page=app.salesDetail
                             if(tab==0 && page!=null)IconButton(onClick={app.goBack()}){
@@ -226,8 +227,8 @@ class MainActivity: ComponentActivity() {
         var pending by remember { mutableStateOf<Keys?>(null) }
         var error by remember { mutableStateOf("") }
         val k=app.keys
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp),
-            verticalArrangement=Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=20.dp,vertical=12.dp),
+            verticalArrangement=Arrangement.spacedBy(20.dp)) {
             if(k.wb.isNotEmpty()||k.client.isNotEmpty())OrderControls(app,notificationRevision)
             else Text("Новые заказы WB и Ozon · подключите WB или Ozon Seller",style=MaterialTheme.typography.titleMedium)
             Card(colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.secondaryContainer),
@@ -236,7 +237,7 @@ class MainActivity: ComponentActivity() {
                     Text(if(k.ready) "Доступы" else "Подключите площадки",style=MaterialTheme.typography.titleLarge)
                     Text("В «Мастерской» выберите «Поделиться токенами». Вставьте скопированный набор сюда. Если перенесли его файлом, скопируйте весь текст файла.")
                     if(k.ready) Text(describe(k))
-                    if(app.vaultError) Text("Не удалось открыть хранилище. Импортируйте ключи повторно.")
+                    if(app.vaultError) Text("Не удалось открыть хранилище. Импортируйте ключи повторно.",color=MaterialTheme.colorScheme.error)
                     Button(onClick={
                         val text=getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text
                         pending=runCatching{Keys.parse(text?.toString().orEmpty(),k)}.getOrNull()
@@ -264,4 +265,29 @@ class MainActivity: ComponentActivity() {
     }
     private fun describe(k:Keys)=listOf("Wildberries" to k.wb,"Ozon Seller" to k.client,"Ozon Performance" to k.adsId)
         .joinToString("\n"){(title,value)->"$title  ·  "+if(value.isBlank()) "нет ключа" else "ключ указан"}
+}
+
+private fun workshopColors(tab:Int,dark:Boolean):ColorScheme {
+    val accent=when(tab){
+        1 -> if(dark)Color(0xFF92DDD7) else Color(0xFF156560)
+        2 -> if(dark)Color(0xFFB5CBEE) else Color(0xFF415F89)
+        else -> if(dark)Color(0xFF9DDFC1) else Color(0xFF246850)
+    }
+    val tint=when(tab){
+        1 -> if(dark)Color(0xFF193E40) else Color(0xFFD8F1EF)
+        2 -> if(dark)Color(0xFF263B54) else Color(0xFFE1EBFA)
+        else -> if(dark)Color(0xFF204638) else Color(0xFFD5EFE2)
+    }
+    val base=if(dark)darkColorScheme(
+        background=Color(0xFF12191D),surface=Color(0xFF192328),surfaceContainerHigh=Color(0xFF253139),
+        surfaceContainerHighest=Color(0xFF233244),onSurface=Color(0xFFECF1F4),onBackground=Color(0xFFECF1F4),
+        onSurfaceVariant=Color(0xFFCBD6DF),outline=Color(0xFF92A6BB),error=Color(0xFFFFB4AE))
+    else lightColorScheme(
+        background=Color(0xFFF6F7F9),surface=Color.White,surfaceContainerHigh=Color(0xFFF0F4FA),
+        surfaceContainerHighest=Color(0xFFEBF0F8),onSurface=Color(0xFF20333B),onBackground=Color(0xFF20333B),
+        onSurfaceVariant=Color(0xFF43586B),outline=Color(0xFF7C8FA2),error=Color(0xFFA42E33))
+    val inverse=if(dark)Color(0xFF10252B) else Color.White
+    return base.copy(primary=accent,onPrimary=inverse,secondary=accent,onSecondary=inverse,
+        surfaceTint=accent,primaryContainer=tint,secondaryContainer=tint,
+        onPrimaryContainer=accent,onSecondaryContainer=accent)
 }

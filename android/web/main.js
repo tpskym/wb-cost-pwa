@@ -127,6 +127,8 @@ function show(tab,report,openDaily=false,month=0){
   purchases?.leave()
   document.querySelector('dialog.product-sheet[open]')?.close()
   const reports=tab===1
+  document.body.dataset.tone=!reports||report==='product-orders'?'orders':
+    report==='promotion'?'promotion':['finance','profit','accruals','price-profit'].includes(report)?'finance':'analytics'
   todayOnly=!reports&&report==='today'
   weekOnly=!reports&&report==='week'
   showWeek(weekOnly?snapshot(db,keys).combined:null)

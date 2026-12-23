@@ -1,3 +1,3 @@
 <inset xmlns:android="http://schemas.android.com/apk/res/android" android:inset="5dp">
- <shape android:shape="oval"><solid android:color="#21FFFFFF"/></shape>
+ <shape android:shape="oval"><solid android:color="#77FFFFFF"/></shape>
 </inset>

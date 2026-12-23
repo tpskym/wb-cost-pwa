@@ -42,7 +42,7 @@ internal fun MainActivity.OrderControls(workshop:Workshop,revision:Int){
     val exempt=remember(revision){getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)}
     val vivo=android.os.Build.MANUFACTURER.equals("vivo",true)||android.os.Build.BRAND.equals("iQOO",true)
     Card(Modifier.fillMaxWidth(),shape=androidx.compose.foundation.shape.RoundedCornerShape(24.dp)){
-        Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
             Text("Новые заказы WB и Ozon",style=MaterialTheme.typography.titleMedium)
             Text("Проверка примерно раз в 15 минут. Android может отложить её во время сна.",style=MaterialTheme.typography.bodyMedium)
             if(!allowed)Text("Уведомления о заказах выключены",color=MaterialTheme.colorScheme.error)

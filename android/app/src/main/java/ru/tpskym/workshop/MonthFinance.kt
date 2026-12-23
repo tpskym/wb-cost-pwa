@@ -5,7 +5,6 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
 import android.view.View
 import android.widget.RemoteViews
 import org.json.JSONObject
@@ -91,6 +90,7 @@ internal fun financeMonthView(c:Context,db:JSONObject,previous:Boolean,id:Int,to
             previous->"Итого за месяц"
             else->"Итого по "+to.format(DateTimeFormatter.ofPattern("dd.MM"))
         })
+        setInt(R.id.financeTotal,"setBackgroundResource",if(count>0 && d.optLong("subtotal")<0)R.drawable.badge_loss else R.drawable.badge_4)
         setTextViewText(R.id.monthTotal,if(count==0)"—" else d.money("subtotal"))
         setTextViewText(R.id.monthPage,if(pages==0)"—" else "${pages-offset} / $pages")
         for(j in 0..6){
@@ -99,12 +99,13 @@ internal fun financeMonthView(c:Context,db:JSONObject,previous:Boolean,id:Int,to
             setViewVisibility(rowIds[j],if(day>0)View.VISIBLE else View.INVISIBLE)
             setTextViewText(dayCells[j],if(day>0)day.toString() else "")
             setTextViewText(netCells[j],row.money("net"))
-            setTextColor(netCells[j],if((row?.optLong("net")?:0)<0)0xffffb9ad.toInt() else Color.WHITE)
+            setTextColor(netCells[j],if((row?.optLong("net")?:0)<0)0xffa42e33.toInt() else 0xff674b26.toInt())
             setTextViewText(runCells[j],row.money("running"))
+            setTextColor(runCells[j],if((row?.optLong("running")?:0)<0)0xffa42e33.toInt() else 0xff79521e.toInt())
         }
         fun arrow(cell:Int,action:String,enabled:Boolean){
             val intent=Intent(c,type).setAction(action).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,id)
-            setTextColor(cell,if(!enabled)0xff76a09b.toInt() else if(previous)0xff91f0e3.toInt() else 0xffc9f49d.toInt())
+            setTextColor(cell,if(!enabled)0xff99876e.toInt() else 0xff79521e.toInt())
             setBoolean(cell,"setEnabled",enabled)
             setOnClickPendingIntent(cell,PendingIntent.getBroadcast(c,id,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         }

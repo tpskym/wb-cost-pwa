@@ -32,23 +32,23 @@ import kotlinx.coroutines.launch
 internal data class ReportOption(val id:String,val title:String,val detail:String,val icon:Int,val ink:Color,val pastel:Color)
 
 internal val reportOptions=listOf(
-    ReportOption("accruals","Начисления WB и Ozon","Выручка, комиссии и выплаты",R.drawable.report_receipt,Color(0xFF22634E),Color(0xFFCCEDDB)),
-    ReportOption("profit","Прибыль по дням","Удержания, себестоимость, налог и итог",R.drawable.report_tag,Color(0xFF245337),Color(0xFFD8EFCE)),
-    ReportOption("finance","Финансы виджетов","Загрузка текущего и прошлого месяца",R.drawable.report_finance,Color(0xFF156057),Color(0xFFC6EFE7)),
-    ReportOption("product-orders","Заказы по товарам","Количество и сумма по артикулам",R.drawable.report_box,Color(0xFF395E9B),Color(0xFFDCE8FF)),
-    ReportOption("price-profit","Цены","Цены товаров на обеих площадках",R.drawable.report_tag,Color(0xFF90501B),Color(0xFFFFE6C9)),
-    ReportOption("clusters","Кластеры Ozon","Заказы и остатки по кластерам",R.drawable.report_map,Color(0xFF6D499C),Color(0xFFEDE0FF)),
-    ReportOption("funnel","Воронка","От просмотров до заказов",R.drawable.report_funnel,Color(0xFF126675),Color(0xFFC9EEF4)),
-    ReportOption("promotion","Поиск и продвижение Ozon","Запросы и рекламные кампании",R.drawable.report_search,Color(0xFF9A405D),Color(0xFFFFDFE9))
+    ReportOption("accruals","Начисления WB и Ozon","Выручка, комиссии и выплаты",R.drawable.report_receipt,Color(0xFF79521E),Color(0xFFFFF0D5)),
+    ReportOption("profit","Прибыль по дням","Удержания, себестоимость, налог и итог",R.drawable.report_tag,Color(0xFF79521E),Color(0xFFFFF0D5)),
+    ReportOption("finance","Финансы виджетов","Загрузка текущего и прошлого месяца",R.drawable.report_finance,Color(0xFF79521E),Color(0xFFFFF0D5)),
+    ReportOption("product-orders","Заказы по товарам","Количество и сумма по артикулам",R.drawable.report_box,Color(0xFF246850),Color(0xFFD7F1E5)),
+    ReportOption("price-profit","Цены","Цены товаров на обеих площадках",R.drawable.report_tag,Color(0xFF79521E),Color(0xFFFFF0D5)),
+    ReportOption("clusters","Кластеры Ozon","Заказы и остатки по кластерам",R.drawable.report_map,Color(0xFF136664),Color(0xFFD5F2F1)),
+    ReportOption("funnel","Воронка","От просмотров до заказов",R.drawable.report_funnel,Color(0xFF136664),Color(0xFFD5F2F1)),
+    ReportOption("promotion","Поиск и продвижение Ozon","Запросы и рекламные кампании",R.drawable.report_search,Color(0xFF684796),Color(0xFFEEE4FC))
 )
 
 @Composable
 private fun ReportIcon(item:ReportOption,active:Boolean) {
     val colors=MaterialTheme.colorScheme
     val dark=colors.surface.luminance()<0.5f
-    val bg=if(active)colors.primary else if(dark)item.ink.copy(alpha=0.36f) else item.pastel
-    val fg=if(active)colors.surface else if(dark)item.pastel else item.ink
-    Box(Modifier.size(42.dp).background(bg,RoundedCornerShape(14.dp)),contentAlignment=Alignment.Center){
+    val bg=if(active && !dark)item.ink else if(dark)item.ink.copy(alpha=0.36f) else item.pastel
+    val fg=if(active && !dark)Color.White else if(dark)item.pastel else item.ink
+    Box(Modifier.size(42.dp).background(bg,CircleShape),contentAlignment=Alignment.Center){
         Icon(painterResource(item.icon),null,tint=fg,modifier=Modifier.size(23.dp))
     }
 }
@@ -64,7 +64,7 @@ internal fun ReportPicker(current:String,modifier:Modifier=Modifier,onSelect:(St
     val short=screen.screenHeightDp<660 || screen.fontScale>1.15f
     Row(modifier.clip(RoundedCornerShape(20.dp)).background(colors.surface)
         .clickable(role=Role.Button,onClickLabel="Выбрать отчёт"){open=true}
-        .padding(8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+        .padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
         if(!compact)ReportIcon(selected,true)
         Column(Modifier.weight(1f)){
             Text("Аналитика",color=colors.primary,style=MaterialTheme.typography.labelMedium)
@@ -92,16 +92,16 @@ internal fun ReportPicker(current:String,modifier:Modifier=Modifier,onSelect:(St
             IconButton(onClick={close()}){Icon(Icons.Default.Close,"Закрыть",tint=colors.onSurface)}
         }
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).selectableGroup()
-            .padding(start=12.dp,end=12.dp,top=10.dp,bottom=18.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            .padding(start=20.dp,end=20.dp,top=12.dp,bottom=24.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             for(item in reportOptions){
                 val active=item==selected
                 val ink=if(active)colors.onSecondaryContainer else colors.onSurface
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
-                    .background(if(active)colors.secondaryContainer else Color.Transparent)
+                    .background(if(active)colors.secondaryContainer else colors.surfaceContainerHigh.copy(alpha=.6f))
                     .selectable(selected=active,role=Role.RadioButton){
                         if(!closing && !active)onSelect(item.id)
                         close()
-                    }.padding(horizontal=if(compact)8.dp else 12.dp,vertical=if(short)8.dp else 13.dp),
+                    }.padding(horizontal=if(compact)12.dp else 16.dp,vertical=if(short)10.dp else 16.dp),
                     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(if(compact)9.dp else 12.dp)){
                     ReportIcon(item,active)
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){

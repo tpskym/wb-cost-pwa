@@ -205,6 +205,14 @@ class NoticeCheck: Instrumentation() {
             }
             runOnMainSync{app.navigate(0,"inbox")}
             Thread.sleep(800)
+            fun capture(name:String){
+                waitForIdleSync()
+                uiAutomation.takeScreenshot()?.let{shot->
+                    File(app.cacheDir,"$name.png").outputStream().use{out->shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out)}
+                    shot.recycle()
+                }
+            }
+            capture("inbox")
             val readAll="document.querySelector('.notice-actions button:last-child')"
             check(js("!$readAll.hidden")=="true")
             js("$readAll.click()")
@@ -255,6 +263,7 @@ class NoticeCheck: Instrumentation() {
                 check(js("Array.from(document.querySelectorAll('.ozon-analytics input[type=date]'),e=>e.value)")=="""["$start","$end"]""")
             }
             runOnMainSync{app.navigate(1,"profit")}
+            check(js("document.body.dataset.tone")=="\"finance\"")
             check(js("document.querySelectorAll('.profit-page:not([hidden]) article').length>0")=="true")
             check(js("document.documentElement.scrollWidth<=window.innerWidth")=="true")
             waitForIdleSync()
@@ -279,6 +288,15 @@ class NoticeCheck: Instrumentation() {
             }
             runOnMainSync{app.navigate(1,"accruals")}
             check(js("document.querySelector('.finance-history').hidden")=="true")
+            for((report,tone) in listOf("promotion" to "promotion","funnel" to "analytics","product-orders" to "orders")){
+                runOnMainSync{app.navigate(1,report)}
+                Thread.sleep(800)
+                check(js("document.body.dataset.tone")=="\"$tone\"")
+                capture(report)
+            }
+            runOnMainSync{app.navigate(2)}
+            Thread.sleep(600)
+            capture("settings")
             result.putString("finance","PASS preview, save, reject invalid, yesterday, month routes and finance history view")
             result.putString("result","PASS 600 s schedule, no-notice order from sales, cold Ozon photo and ack, two distinct intents, dismissal, filters, status, account, detail routes")
         }.onFailure{result.putString("failure",it.stackTraceToString().take(800))}.isSuccess

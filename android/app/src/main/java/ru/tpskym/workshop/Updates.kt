@@ -315,7 +315,7 @@ class UpdateWorker(c:Context,p:WorkerParameters):Worker(c,p){
 @Composable internal fun UpdateSettings(activity:MainActivity) {
     val update=Updates.available
     Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Text("Версия "+BuildConfig.VERSION_NAME,style=MaterialTheme.typography.titleLarge)
             Text(Updates.message.ifEmpty{"Проверка обновлений выполняется автоматически"})
             Button(onClick={

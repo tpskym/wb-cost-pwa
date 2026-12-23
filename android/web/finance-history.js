@@ -49,6 +49,7 @@ export function financePage(db,keys,start,refresh){
       const month=monthName.format(new Date(range.from))
       card.querySelector('h2').textContent=month[0].toUpperCase()+month.slice(1)
       card.querySelector('small').textContent=n?dateText(range.from)+' — '+dateText(range.to):''
+      card.querySelector('strong').classList.toggle('loss',result.subtotal!=null&&result.subtotal<0)
       card.querySelector('strong').textContent=result.subtotal==null?'—':rub.format(result.subtotal/100)
       card.querySelector('.finance-coverage').innerHTML=n?sources.map(({id,loaded})=>
         `<div><span>${label[id]}</span><b>${loaded} / ${n}</b></div><progress max="${n}" value="${loaded}"></progress>`).join(''):''
