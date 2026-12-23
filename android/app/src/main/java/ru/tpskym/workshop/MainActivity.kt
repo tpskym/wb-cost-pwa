@@ -8,6 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -107,7 +109,7 @@ class MainActivity: ComponentActivity() {
             if(!OrderNotice.enabled(this))askForHistoryNotifications()
         }
     }
-    override fun onResume(){super.onResume();visible=this;notificationRevision++;OrderWake.arm(app);app.engine?.resumeOrders();app.engine?.refreshHistoryNotice();offerOrderPermission()}
+    override fun onResume(){super.onResume();visible=this;notificationRevision++;OrderWake.arm(app);app.engine?.motion();app.engine?.resumeOrders();app.engine?.refreshHistoryNotice();offerOrderPermission()}
     override fun onPause(){if(visible===this) visible=null;super.onPause()}
     private val app get()= application as Workshop
     private fun route(intent:Intent) {
@@ -152,7 +154,11 @@ class MainActivity: ComponentActivity() {
         setContent {
             val dark=isSystemInDarkTheme()
             val tab=if(app.keys.ready) app.tab else 2
-            val colors=workshopColors(tab,dark)
+            val target=workshopColors(tab,dark)
+            val accent by animateColorAsState(target.primary,tween(150),label="Section accent")
+            val tint by animateColorAsState(target.secondaryContainer,tween(150),label="Section surface")
+            val colors=target.copy(primary=accent,secondary=accent,primaryContainer=tint,
+                secondaryContainer=tint,onSecondaryContainer=accent,onPrimaryContainer=accent)
             val shapes=Shapes(small=RoundedCornerShape(16.dp),medium=RoundedCornerShape(24.dp),
                 large=RoundedCornerShape(28.dp),extraLarge=RoundedCornerShape(32.dp))
             MaterialTheme(colorScheme=colors,shapes=shapes) {

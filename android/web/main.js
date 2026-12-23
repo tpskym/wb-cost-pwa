@@ -123,7 +123,18 @@ const commitWbDays=(seller,dates,loaded)=>{
         const accounts=db.wbAnalytics?.accounts??{}
         return commit('wbAnalytics',{accounts:{...accounts,[seller]:[...(accounts[seller]??[]).filter(d=>!received.has(d.date)),...loaded]}})
 }
+let lastRoute,routeFade
 function show(tab,report,openDaily=false,month=0){
+  const route=tab+'/'+(report??'')
+  if(lastRoute!==route){
+    routeFade?.cancel()
+    if(lastRoute!==undefined && !document.hidden && document.body.animate &&
+       !document.documentElement.classList.contains('motion-off') &&
+       window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches){
+      routeFade=document.body.animate([{opacity:.78},{opacity:1}],{duration:180,easing:'cubic-bezier(.2,0,0,1)'})
+    }
+    lastRoute=route
+  }
   purchases?.leave()
   document.querySelector('dialog.product-sheet[open]')?.close()
   const reports=tab===1

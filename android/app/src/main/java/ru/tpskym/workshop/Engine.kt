@@ -117,7 +117,15 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
         web.removeJavascriptInterface("Android")
         web.destroy()
     }
-    fun theme(value:Boolean){dark=value;if(ready)eval("document.documentElement.classList.toggle('dark',"+value+")")}
+    fun motion(){
+        val off=!android.animation.ValueAnimator.areAnimatorsEnabled()
+        if(ready)eval("document.documentElement.classList.toggle('motion-off',$off)")
+    }
+    fun theme(value:Boolean){
+        dark=value
+        if(ready)eval("document.documentElement.classList.toggle('dark',$value)")
+        motion()
+    }
     fun dismissProductPicker(onAbsent:()->Unit){
         if(!ready || closed){onAbsent();return}
         web.evaluateJavascript("""(()=>{const picker=document.querySelector('dialog.product-sheet[open]');

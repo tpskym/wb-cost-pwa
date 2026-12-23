@@ -438,7 +438,13 @@ body.mobile{
 .mobile #orders-attention[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--accent)}
 .mobile #notice[data-state=loading]{background:#edf2ff;color:#425d8f}
 @media(prefers-reduced-motion:no-preference){
- .mobile :is(button,summary,.product-option){transition:background-color .16s ease,color .16s ease}
+ .mobile :is(button,summary,.product-option,.inbox-notice,select,input){
+   transition-property:background-color,color,border-color,opacity;
+   transition-duration:150ms;transition-timing-function:cubic-bezier(.2,0,0,1)
+ }
+ .mobile button:enabled:active{filter:brightness(.93)}
+ .mobile dialog.product-sheet[open]{animation:sheet-enter 200ms cubic-bezier(.2,0,0,1)}
+ @keyframes sheet-enter{from{opacity:0;transform:translateY(12px)}}
 }
 .mobile .finance-history :is(header,strong,p),.mobile .profit-page .profit-nav{color:var(--accent)}
 .mobile .finance-history .finance-coverage progress::-webkit-progress-bar{background:var(--chip)}
@@ -488,7 +494,7 @@ body.mobile{
 .mobile #analytics-workspace .analytics-heading{background:var(--wash);padding:var(--inset);border:none;box-shadow:none}
 .mobile #analytics-workspace .analytics-controls{padding:var(--inset);box-shadow:none;border:0}
 
-/* Material 3 Expressive. Keep connected choices distinct from wrapping filter chips. */
+/* Keep geometry stable across selection, press and release. */
 .mobile #sales-workspace .orders-chart-types,
 .mobile #analytics-workspace :is(.analytics-view,.funnel-tabs,.product-orders-period),
 .mobile :is(.notice-filters,.order-status-filters){
@@ -498,24 +504,24 @@ body.mobile{
   min-height:48px;box-sizing:border-box
 }
 .mobile :is(.report-heading,.product-sheet header) button{width:48px;height:48px}
-.mobile #sales-workspace .orders-chart-types{gap:2px;flex-wrap:nowrap}
+.mobile #sales-workspace .orders-chart-types{gap:6px;flex-wrap:nowrap}
 .mobile #sales-workspace .orders-chart-types button,
 .mobile #analytics-workspace :is(.analytics-view,.funnel-tabs,.product-orders-period) button,
 .mobile :is(.notice-filters,.order-status-filters) button[aria-pressed]{
   background:var(--chip);color:var(--accent);border:0;box-shadow:none;border-radius:20px;
   min-height:48px;min-width:48px;font-weight:600;line-height:1.3;overflow-wrap:anywhere
 }
-.mobile #sales-workspace .orders-chart-types button{border-radius:8px}
-.mobile #sales-workspace .orders-chart-types button:first-child{border-radius:28px 8px 8px 28px}
-.mobile #sales-workspace .orders-chart-types button:last-child{border-radius:8px 28px 28px 8px}
+.mobile #sales-workspace .orders-chart-types button{border-radius:999px}
 .mobile :is(#sales-workspace,#analytics-workspace,.order-pages) :is(.orders-chart-types,.analytics-view,.funnel-tabs,.product-orders-period,.notice-filters,.order-status-filters) button:is([aria-pressed=true],[aria-selected=true]){
-  background:var(--accent);color:white;border-radius:28px
+  background:var(--accent);color:white
 }
 .mobile #orders-chart-position{accent-color:var(--accent)}
 .mobile :is(button,input,select):disabled{opacity:.5}
-@media (prefers-reduced-motion:no-preference){
-  .mobile button{transition:background-color .15s,color .15s,border-radius .15s}
-  .mobile button:enabled:active{border-radius:12px}
+@media (prefers-reduced-motion:reduce){
+  .mobile *,.mobile *::before,.mobile *::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}
+}
+html.motion-off .mobile *,html.motion-off .mobile *::before,html.motion-off .mobile *::after{
+  transition:none!important;animation:none!important;scroll-behavior:auto!important
 }
 
 /* One surface for the whole period. Keep the date and calculation at full width. */

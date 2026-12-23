@@ -2195,3 +2195,26 @@ test('Прочитать все сохраняет фильтр, охватыв�
    assert.deepEqual(a.errors,[])
  }finally{a.w.close()}
 })
+
+test('Переходы · повтор отчёта, быстрый переход и отключение движения',()=>{
+ const {w}=open(base())
+ try{
+   let starts=0,cancels=0
+   w.matchMedia=()=>({matches:true})
+   w.document.body.animate=()=>{starts++;return {cancel(){cancels++}}}
+   w.mobile.show(0)
+   const initial=starts
+   w.mobile.show(1,'profit')
+   w.mobile.show(1,'profit')
+   assert.equal(starts,initial+1)
+   w.mobile.show(0,'today')
+   assert.equal(starts,initial+2)
+   assert.ok(cancels>=1)
+   w.document.documentElement.classList.add('motion-off')
+   w.mobile.show(1,'finance')
+   w.document.documentElement.classList.remove('motion-off')
+   w.matchMedia=()=>({matches:false})
+   w.mobile.show(0)
+   assert.equal(starts,initial+2)
+ }finally{w.close()}
+})
