@@ -71,3 +71,10 @@ test('Ozon formatted items keep headings inline spans links and explicit line br
 test('Ozon archive explains missing texts instead of silently omitting the file',async()=>{
  for(const content of [null,{content:[{widgetName:'raShowcase',blocks:[{img:{src:'https://cdn.example.com/image.jpg'}}]}]}]){const source=await loadRemoteMedia('ozon',{mode:'update',body:'{"items":[{"offer_id":"AW"}]}'},async op=>op==='info'?{items:[{offer_id:'AW'}]}:{result:[{offer_id:'AW',rich_content:content}]});const archive=await buildRemoteMediaArchive(source,{fetcher:async()=>new Response('image',{headers:{'content-type':'image/jpeg'}})}),files=await readZip(archive.blob);assert.match(await files.get('rich-content/Тексты с заголовками.txt').text(),content?/не извлечены/:/не вернул JSON/);}
 });
+test('Ozon flat video fields include both clips with extensionless links',()=>{
+ const values=['https://cdn.example.org/cover','https://cdn.example.org/movie'];
+ const schema=[{id:1,name:'Видеообложка: ссылка'},{id:2,name:'Видео: ссылка'}];
+ const fields=values.map((value,i)=>({id:i+1,complex_id:i+1,values:[{value}]}));
+ const media=collectRemoteMedia('ozon',{complex_attributes:fields},{complex_attributes:fields},schema);
+ assert.deepEqual(media.map(x=>[x.kind,x.url]),values.map(url=>['video',url]));
+});

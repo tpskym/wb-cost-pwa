@@ -109,11 +109,31 @@ export function prepareOzonUpdate(body,omitCover=false){
  }
  return result;
 }
+// Ozon can return a flat list of fields instead of import-format groups.
+function ozonComplexGroups(fields){
+ const groups=[],byId=new Map();
+ for(const field of fields){
+  if(Array.isArray(field?.attributes)||!field?.complex_id||!field.id){
+   groups.push(field);
+   continue;
+  }
+  const id=String(field.complex_id);
+  let group=byId.get(id);
+  if(!group||group.attributes.some(a=>String(a.id)===String(field.id))){
+   group={attributes:[]};
+   groups.push(group);
+   byId.set(id,group);
+  }
+  group.attributes.push(field);
+ }
+ return groups;
+}
 export function ozonUpdateDraft(info,details){
  if(!info?.offer_id||!details)throw Error('Не удалось получить все сведения товара Ozon');
  const product={...details,...info};const keys=['offer_id','name','description_category_id','type_id','price','old_price','vat','barcode','height','width','depth','dimension_unit','weight','weight_unit','attributes','complex_attributes','pdf_list','color_image','images','currency_code'];
  const item={};for(const key of keys)if(product[key]!==undefined)item[key]=structuredClone(product[key]);
  for(const key of ['description_category_id','type_id','height','width','depth','dimension_unit','weight','weight_unit','attributes','complex_attributes'])if(details[key]!==undefined&&(!['description_category_id','type_id'].includes(key)||Number(details[key])>0))item[key]=structuredClone(details[key]);
+ if(Array.isArray(item.complex_attributes))item.complex_attributes=ozonComplexGroups(item.complex_attributes);
  item.currency_code||='RUB';item.attributes=(item.attributes||[]).map(a=>({id:a.id,complex_id:a.complex_id||0,values:(a.values||[]).map(v=>({...(v.dictionary_value_id?{dictionary_value_id:v.dictionary_value_id}:{}),...(v.value!==undefined?{value:v.value}:{})}))}));
  const imageUrl=image=>typeof image==='string'?image:image?.file_name||image?.url;
  const array=value=>Array.isArray(value)?value:value?[value]:[];const images=[...array(info.primary_image),...array(info.images||details.images)].map(imageUrl).filter(Boolean);if(images.length)item.images=[...new Set(images)];

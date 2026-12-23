@@ -44,3 +44,11 @@ test('Ozon updates preserve swatch and only omit cover when selected',async()=>{
  assert.throws(()=>prepareOzonUpdate({items:[{images:['a']}]},true));
  assert.deepEqual(prepareOzonUpdate({items:[{color_image:[]}]}).items,[{}]);
 });
+test('Ozon update keeps flat video links, titles, covers and separate repeating groups',()=>{
+ const attr=(complex_id,id,value)=>({complex_id,id,values:[{value}]});
+ const fields=[attr(1,2,'first'),attr(2,3,'cover'),attr(1,1,'link'),attr(1,2,'second'),attr(1,1,'other')];
+ const normalize=complex_attributes=>ozonUpdateDraft({offer_id:'demo'},{complex_attributes}).items[0].complex_attributes;
+ const groups=normalize(fields);
+ assert.deepEqual(groups.map(g=>g.attributes),[[fields[0],fields[2]],[fields[1]],[fields[3],fields[4]]]);
+ assert.deepEqual(normalize(groups),groups);
+});

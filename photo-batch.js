@@ -87,7 +87,7 @@ export function diskClient(token,send=fetch){
    const {href}=await api('GET','/resources/upload',{path,overwrite:false});
    const url=new URL(href);
    check(url.protocol==='https:'&&/\.yandex\.(net|ru|com)$/.test(url.hostname),'Неизвестный адрес загрузки Диска');
-   const result=await send(href,{method:'PUT',body:file,credentials:'omit',redirect:'error',signal:AbortSignal.timeout(60000)}).catch(()=>null);
+   const result=await send(href,{method:'PUT',body:file,credentials:'omit',redirect:'error',signal:AbortSignal.timeout(file.type==='video/mp4'?180000:60000)}).catch(()=>null);
    check(result?.ok,'Не удалось загрузить фото на Диск');
    const download=await api('GET','/resources/download',{path});
    const direct=new URL(download.href);

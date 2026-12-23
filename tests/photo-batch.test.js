@@ -196,3 +196,14 @@ test('WB omitted photos require exact confirmation with withPhoto 2',async()=>{
  empty=[{...item,nmID:9}];
  await assert.rejects(client.read(row),/не подтвердил/);
 });
+test('Disk gives MP4 uploads three minutes and photos one minute',async t=>{
+ const delays=[];
+ t.mock.method(AbortSignal,'timeout',ms=>{delays.push(ms);return new AbortController().signal});
+ const disk=diskClient('test',async url=>{
+  if(url.includes('/resources/upload'))return Response.json({href:'https://uploader.disk.yandex.net/file'});
+  if(url.includes('/resources/download'))return Response.json({href:'https://disk.yandex.ru/file'});
+  return new Response('');
+ });
+ for(const type of ['video/mp4','image/jpeg'])await disk.publish('demo',{number:1,file:new File(['example'],type==='video/mp4'?'demo.mp4':'demo.jpg',{type})});
+ assert.deepEqual(delays.filter(n=>n>30000),[180000,60000]);
+});
