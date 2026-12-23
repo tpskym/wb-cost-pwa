@@ -1938,3 +1938,12 @@ dialog.buyout-costs{width:min(760px,94vw);max-height:88dvh;overflow:hidden;paddi
 .order-extra>summary{cursor:pointer;min-height:44px;padding:12px 0;color:#415f40;font-weight:600;font-size:14px}
 .order-trend .buyout-actions button{min-height:44px;font-size:14px}
 .order-trend .buyout-actions button[aria-pressed=true]{background:#4f6e50;color:#fff}
+
+.ozon-video-batch { margin-block: 20px; overflow-wrap: anywhere; min-width: 0; }
+.ozon-video-batch summary { cursor: pointer; min-height: 44px; padding-block: 12px; font-weight: 600; }
+.ozon-video-batch label { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; margin-block: 20px; }
+.ozon-video-batch input, .ozon-video-batch button { min-height: 44px; min-width: 0; width: 100%; font-size: 15px; }
+.ozon-video-batch [role=status] { margin-top: 12px; }
+.ozon-video-batch input[type=file] { display: block; padding: 0 8px; line-height: 44px; cursor: pointer; }
+.ozon-video-batch input::file-selector-button { min-height: 44px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.ozon-video-batch :focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

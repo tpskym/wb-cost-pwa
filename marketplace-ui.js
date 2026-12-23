@@ -1,3 +1,4 @@
+import {publishOzonBatch} from './ozon-video-batch.js?v=0.2.547';
 import {diskClient} from './photo-batch.js?v=0.2.521';
 import {listFiles} from './attachments.js?v=0.2.392';
 import {sourceMatches} from './listing-fields.js?v=0.2.392';
@@ -62,6 +63,27 @@ export function mountMarketplaceUI({container,product:p,owner,save,toast,lookupC
  const $=selector=>container.querySelector(selector),report=message=>{$('#api-status').textContent=message;};
  let running=false;const run=fn=>async()=>{if(running)return;running=true;const status=$('#api-status');const buttons=[...container.querySelectorAll('button,select')],disabled=buttons.map(b=>b.disabled);buttons.forEach(b=>b.disabled=true);try{await fn();}catch(e){report(redact(e.message,credentials));}finally{running=false;buttons.forEach((button,i)=>{button.disabled=disabled[i];});if(status===$('#api-status')){$('#api-next').disabled=!cursor;}}};
  const request=(operation,body)=>marketRequest(market,operation,credentials,body);
+ if(market==='ozon'&&!settingsOnly){
+  const panel=container.ownerDocument.createElement('details');
+  panel.className='ozon-video-batch';
+  panel.innerHTML=`<summary>Новые карточки с двумя видео</summary>
+   <p>Подготовьте новые черновики без медиа. Выберите общую папку с подпапками по артикулам. В каждой нужны «Фото» с нумерованными снимками и «Ozon/Видеообложка.mp4». Можно добавить «Ozon/Образец цвета.jpg».</p>
+   <label>Папка товаров<input type="file" webkitdirectory multiple></label>
+   <label>Общий ролик для всех товаров<input type="file" accept="video/mp4,.mp4"></label>
+   <button type="button">Проверить пакет Ozon</button>
+   <div role="status" aria-live="polite"></div>`;
+  $('#api-draft-editor').before(panel);
+  const [folder,movie]=panel.querySelectorAll('input'),status=panel.querySelector('[role=status]');
+  panel.querySelector('button').onclick=run(async()=>{
+   status.textContent='Проверяем файлы и артикулы…';
+   const active=()=>{if(!panel.isConnected)throw Error('Раздел закрыт');};
+   try{
+    await publishOzonBatch({files:[...folder.files],video:movie.files[0],products:listingProducts(),request,disk:diskClient(currentDisk()),active,
+     confirm:async message=>{active();const ok=await confirmAction(message,{document:container.ownerDocument});status.textContent=ok?'':'Отменено';return ok;},
+     progress:message=>{status.append(container.ownerDocument.createElement('br'),message);save();}});
+   }catch(error){status.append(container.ownerDocument.createElement('br'),'Остановлено. '+redact(error.message,credentials));throw error;}
+  });
+ }
  function activateTab(tab){if(tab==='settings'&&!settingsOnly){onOpenSettings();return;}selectedTab=tab;for(const key of ['cards','settings']){const active=key===tab;const panel=$('#api-'+key+'-panel');if(panel)panel.hidden=!active;const button=$('#api-tab-'+key);button.classList.toggle('selected',active);button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;}if(tab==='cards')editorController?.refreshCatalog?.();}
  container.querySelectorAll('[data-api-tab]').forEach(button=>{button.onclick=()=>activateTab(button.dataset.apiTab);button.onkeydown=event=>{if(['ArrowLeft','ArrowRight'].includes(event.key)){event.preventDefault();const next=selectedTab==='cards'?'settings':'cards';activateTab(next);$('#api-tab-'+next).focus();}};});
  const catalogRevisions={wb:0,ozon:0};
