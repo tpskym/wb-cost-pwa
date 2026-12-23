@@ -415,6 +415,16 @@ body.mobile{
   background:#f6f7f9;border:1px solid #dfe5ec;color:#253945;border-radius:17px
 }
 .mobile :is(button,.order-options summary){border-radius:24px;box-shadow:none}
+/* Replace WebView's rectangular tap overlay without hiding keyboard focus. */
+.mobile :is(button,summary,[role="button"],[role="tab"]){
+  -webkit-tap-highlight-color:transparent;
+}
+.mobile :is(button:not(.report-card),summary,[role="tab"]){
+  -webkit-user-select:none;user-select:none
+}
+.mobile :is(button:enabled,summary,[role="button"],[role="tab"]):not(:disabled,[aria-disabled=true]):active{
+  filter:brightness(.90)
+}
 .mobile :is(button,summary,input,select):focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .mobile :is(.history-job,.promotion-actions,.orders-chart-navigation,.table-pagination,.profit-quick,.finance-history,.report-heading,.notice-actions) button,
 .mobile button.queue-button,.mobile .notice-filters button[aria-pressed=false],.mobile #orders-status [data-status-reset],.mobile .profit-page button.profit-data{
@@ -442,7 +452,6 @@ body.mobile{
    transition-property:background-color,color,border-color,opacity;
    transition-duration:150ms;transition-timing-function:cubic-bezier(.2,0,0,1)
  }
- .mobile button:enabled:active{filter:brightness(.93)}
  .mobile dialog.product-sheet[open]{animation:sheet-enter 200ms cubic-bezier(.2,0,0,1)}
  @keyframes sheet-enter{from{opacity:0;transform:translateY(12px)}}
 }
