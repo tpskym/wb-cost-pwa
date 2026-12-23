@@ -1,4 +1,5 @@
-import {financeReports,closedOzonDay,collectBuyouts,dailyReader,taxRate} from 'pwa/daily-finance.js'
+import {buyoutHistory} from 'pwa/buyout-history.js'
+import {collectBuyouts,dailyReader,taxRate} from 'pwa/daily-finance.js'
 export {financeReports,ozonPaid,closedOzonDay} from 'pwa/daily-finance.js'
 import {shiftDay} from 'pwa/ozon-promotion.js'
 import {dateRange,dayKey} from 'pwa/ozon-analytics.js'
@@ -74,39 +75,12 @@ export function financeSnapshots(db,keys,today,health){
   return result
 }
 
-// Count pieces on the Moscow sale day using the same
-// Ozon refund matching and WB sale IDs as the daily profit report.
-function pieces(items){
-  if(!Array.isArray(items)||items.some(i=>!Number.isSafeInteger(i.quantity)||i.quantity<1))return null
-  return items.reduce((sum,i)=>sum+i.quantity,0)
-}
-
-export function buyoutDays(db,keys,end,length,today=dayKey(new Date())){
-  const {sales,ozon}=financeReports(db,keys,today)
-  return dateRange(shiftDay(end,1-length),end).map(day=>{
-    const sale=day===today?(db.wbBuyouts?.preview?.day===day?db.wbBuyouts.preview:null):sales.get(day)
-    const oz=ozon.get(day)
-    const wb=keys.wbToken?pieces(sale?.items):null
-    const ozCount=keys.ozonKey&&oz&&(day===today||closedOzonDay(oz,day))&&!oz.needsRefunds?pieces(oz.buyouts):null
-    const missing=(keys.wbToken&&wb==null)||(keys.ozonKey&&ozCount==null)||(wb==null&&ozCount==null)
-    const stamp=Math.max(wb!=null&&Date.parse(sale.updatedAt)||0,ozCount!=null&&Date.parse(oz.updatedAt)||0)
-    return {day,wb,ozon:ozCount,total:missing?null:(wb??0)+(ozCount??0),stamp,
-      review:!!(keys.ozonKey&&oz?.unmatchedRefunds)}
-  })
-}
-
 export function buyoutWeek(db,keys,today,health){
-  const days=buyoutDays(db,keys,today,7,today)
+  const {visible:days,summary:s,missing}=buyoutHistory(db,keys,today)
   const ids=[keys.wbToken&&'wb-buyouts',keys.ozonKey&&'ozon-money',keys.ozonKey&&'ozon-today',keys.ozonKey&&days.slice(0,-2).some(d=>d.ozon==null)&&'ozon-week'].filter(Boolean)
   const status=health(ids)
-  const stamp=days.at(-1).stamp,review=days.some(d=>d.review)
   const bars=days.map(d=>d.total)
-  const values=bars.filter(n=>n!=null),complete=values.length===7
-  const total=complete?values.reduce((sum,n)=>sum+n,0):null
-  const reason=status.reason||(values.length&&!complete?'Есть пропуски':review?'Проверить возвраты':'')
-  const last=bars.at(-1)
-  const rolling=bars.slice(-5).every(n=>n!=null)?bars.slice(-5).reduce((a,b)=>a+b,0)/5:null
-  return {day:days.at(-1).day,bars,stamp,...status,partial:!complete||!!reason,reason,
-    today:last,days:7,rank:complete?1+values.filter(v=>v>last).length:null,
-    avg:complete?Math.round(total*100/7)/100:null,total,rolling}
+  const reason=status.reason||(s.review?'Проверить возвраты':missing?'Догрузить историю':s.partial?'Пропуски в архиве':'')
+  return {day:today,bars,stamp:days.at(-1).stamp,...status,partial:!!reason,reason,
+    today:s.today,days:s.covered,rank:s.rank,avg:s.avg,total:s.total,rolling:s.rolling,from:s.first}
 }

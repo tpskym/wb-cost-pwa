@@ -260,7 +260,7 @@ internal fun widgetView(c:Context,index:Int,db:JSONObject,widgetId:Int=0):Remote
         d.optBoolean("failed"),d.optString("reason",""),manual,feedback.problem,WidgetFeedback.writeFailed)
     view.setTextViewText(R.id.fresh,if(finance && !current && !loading && connected && feedback.problem.isBlank())"Ждём отчёт за вчера" else updated)
     if(buyouts&&updated.startsWith("Обновлено в "))view.setTextViewText(R.id.fresh,
-        "Сегодня предварительно · "+updated.removePrefix("Обновлено в ").removeSuffix(" МСК"))
+        "За "+d.optInt("days")+" дн. · сегодня предварительно · "+updated.removePrefix("Обновлено в ").removeSuffix(" МСК"))
     if(finance){
         val label=d.optString("costLabel","").takeIf{current && it.isNotBlank()}?:"Себестоимость выкупов"
         view.setTextViewText(R.id.n5,label)

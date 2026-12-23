@@ -63,7 +63,7 @@ export function mountHistory({db,keys,save,run,busy,notice}){
   }
   function draw(ask=false){
     const job=db.history
-    panel.hidden=!job?.parts.length
+    panel.hidden=!job?.parts.length&&!job?.expiredWb
     if(!job){showNotice();return}
     const p=job.parts[0],finished=!p
     const bar=panel.querySelector('progress')
@@ -141,11 +141,12 @@ export function mountHistory({db,keys,save,run,busy,notice}){
     const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(210000)])
     job.note='';draw()
     try{
-      await run(job.kind,part,signal,persist)
+      const result=await run(job.kind,part,signal,persist)
       signal.throwIfAborted()
+      if(result?.skipped)job.expiredWb=(job.expiredWb||0)+result.skipped
       job.parts.shift();job.done+=part.days
       job.attempts=0
-      if(!job.parts.length)job.note=''
+      if(!job.parts.length)job.note=job.expiredWb?'WB · за пределами 90 дней пропущено дат — '+job.expiredWb:''
       return job.parts.length?2:0
     }catch(e){
       if(controller.signal.aborted)return -1

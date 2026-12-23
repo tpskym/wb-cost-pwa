@@ -8,7 +8,8 @@ import {mountHistory} from './history.js'
 import {historyLoader} from './backfill.js'
 import {mountAnalyticsWorkspace} from 'pwa/ozon-analytics-ui.js'
 import {financePage,financePlan} from './finance-history.js'
-import {buyoutDays,financeDay,monthRange,wbBuyouts,readCosts} from './finance.js'
+import {buyoutHistory,buyoutSources} from 'pwa/buyout-history.js'
+import {financeDay,monthRange,wbBuyouts,readCosts} from './finance.js'
 import {orderRequest,mountMarketplaceOrders} from 'pwa/marketplace-orders.js'
 import {marketRequest,readAllWBCards} from 'pwa/marketplace-api.js'
 import {installSkuCopy} from 'pwa/sku-copy.js'
@@ -123,6 +124,7 @@ const commitWbDays=(seller,dates,loaded)=>{
         return commit('wbAnalytics',{accounts:{...accounts,[seller]:[...(accounts[seller]??[]).filter(d=>!received.has(d.date)),...loaded]}})
 }
 function show(tab,report,openDaily=false,month=0){
+  purchases?.leave()
   document.querySelector('dialog.product-sheet[open]')?.close()
   const reports=tab===1
   todayOnly=!reports&&report==='today'
@@ -379,7 +381,7 @@ async function syncFinance(orders,started,yesterday,needed,finance,week){
   if(keys.ozonKey)loads.push((async()=>{
     const signal=AbortSignal.timeout(155000),types={}
     const today=shiftDay(yesterday,1)
-    const dates=week?buyoutDays(db,keys,shiftDay(yesterday,-1),5)
+    const dates=week?buyoutHistory(db,keys,today).visible.slice(0,-2)
       .filter(d=>d.ozon==null).map(d=>d.day).reverse():[]
     if(needed('ozon-money'))dates.unshift(yesterday)
     if(week&&needed('ozon-today'))dates.unshift(today)
@@ -478,13 +480,14 @@ mountMarketplaceOrders({...common,root:sales})
 // Keep the chart and its period controls together above the sales summaries.
 const charts=sales.querySelector('.orders-chart-grid')
 charts.after(byId('orders-statistics'))
-purchases=buyoutChart(charts,offset=>buyoutDays(db,keys,shiftDay(dayKey(new Date()),-offset),11),days=>{
+purchases=buyoutChart(charts,()=>buyoutHistory(db,keys,dayKey(new Date()),90),(days,fill)=>{
+  const limit=shiftDay(dayKey(new Date()),-89)
+  days=days.filter(d=>d.day>=limit)
+  if(!days.length)return
   const dates=days.map(d=>d.day)
   const range={from:dates[0],to:dates.at(-1),dates}
-  const sources=[]
-  if(keys.wbToken)sources.push({id:'wb-buyouts',missing:days.filter(d=>d.wb==null).map(d=>d.day)})
-  if(keys.ozonKey)sources.push({id:'ozon',missing:days.filter(d=>d.ozon==null).map(d=>d.day)})
-  const replace=!sources.some(s=>s.missing.length)
+  const sources=buyoutSources(days,keys)
+  const replace=!fill&&!sources.some(s=>s.missing.length)
   historyQueue.enqueue(financePlan(db,keys,range,replace,sources))
 })
 sales.querySelector('.table-browser').prepend(sales.querySelector('.orders-analytics'))

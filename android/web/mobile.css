@@ -339,3 +339,6 @@ html.dark .mobile dialog.product-sheet{filter:invert(.92) hue-rotate(160deg)}
 .mobile #buyout-chart{margin-top:16px;scroll-margin-top:12px}
 .mobile .buyout-controls{display:flex;gap:10px;margin-top:16px;flex-wrap:wrap}
 .mobile .buyout-controls button{flex:1;min-width:84px;min-height:44px;font-size:14px;padding:10px 6px}
+
+.mobile #buyout-chart .buyout-coverage{margin-top:20px;padding-top:14px;border-top:1px solid #dfe6d7}
+.mobile #buyout-chart .buyout-history{width:100%;margin-top:12px;min-height:44px}

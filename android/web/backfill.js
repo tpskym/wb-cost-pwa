@@ -68,15 +68,22 @@ export function historyLoader({db,keys,commit,commitAds,commitDay,commitWbDays,s
   const financeTypes={}
   async function finance(part,signal){
     if(part.source!=='wb-buyouts')return money({...part,types:financeTypes},signal)
-    const filter={dateFrom:part.from+'T00:00:00.000',flag:0}
     const started=dayKey(new Date())
+    // A queued request can resume days later. Never overwrite expired dates
+    // with an empty response, or let them block the rest of the batch.
+    const limit=shiftDay(started,-89)
+    const dates=(part.dates??dateRange(part.from,part.to)).filter(day=>day>=limit)
+    const skipped=part.days-dates.length
+    if(!dates.length)return {skipped}
+    const filter={dateFrom:dates[0]+'T00:00:00.000',flag:0}
     const rows=await orderRequest('wbReportSales',keys,filter,fetchWith(signal))
-    if(part.to===started&&started!==dayKey(new Date()))throw Error('busy')
+    if(started!==dayKey(new Date()))throw Error('busy')
     signal.throwIfAborted()
     if(!Array.isArray(rows)||rows.length>=80000)throw Error('empty')
-    const report=wbBuyouts(rows,part.to,part.from,db.wbBuyouts,part.dates)
+    const report=wbBuyouts(rows,dates.at(-1),dates[0],db.wbBuyouts,dates)
     if(!report)throw Error('empty')
     if(!commit('wbBuyouts',report))throw Error('storage')
+    return {skipped}
   }
   async function ads(part,signal,checkpoint){
     const {from,to,remaining}=part,today=dayKey(new Date())

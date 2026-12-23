@@ -352,12 +352,18 @@ export function buyoutChart(root,read,load){
   let offset=0
   earlier.onclick=()=>{offset+=7;draw()}
   later.onclick=()=>{offset-=7;draw()}
-  refresh.onclick=()=>load(read(offset))
+  const history=el('button','buyout-history','Догрузить историю')
+  const coverage=el('small','buyout-coverage')
+  const windowRows=days=>days.slice(Math.max(0,days.length-offset-11),days.length-offset)
+  refresh.onclick=()=>load(windowRows(read().days))
+  history.onclick=()=>load(read().history,true)
   controls.append(earlier,refresh,later)
-  chart.append(content,controls)
+  chart.append(content,controls,coverage,history)
   root.after(chart)
   function draw(){
-    const days=read(offset),items=days.slice(-7)
+    const report=read(),s=report.summary
+    if(offset>=report.days.length)offset=0
+    const days=windowRows(report.days),items=days.slice(-7)
     const sum=rows=>rows.some(d=>d.total==null)?null:rows.reduce((s,d)=>s+d.total,0)
     const total=sum(items)
     const peak=Math.max(1,...items.map(d=>(d.wb??0)+(d.ozon??0)))
@@ -367,14 +373,14 @@ export function buyoutChart(root,read,load){
     legend.append(el('span','wb','WB'),el('span','oz','Ozon'),el('span','','Всего'),el('span','avg','Ср. 5 дн.'))
     const date=day=>day.split('-').reverse().join('.')
     content.replaceChildren(heading,el('small','',date(items[0].day)+' — '+date(items.at(-1).day)+' · Москва'),legend)
-    for(let i=days.length-1;i>=4;i--){
+    for(let i=days.length-1;i>=Math.max(0,days.length-7);i--){
       const d=days[i],row=el('div','h-order'),track=el('span','h-track')
       for(const m of ['wb','ozon']){
         const bar=el('i',m)
         bar.style.width=(d[m]??0)/peak*100+'%'
         track.append(bar)
       }
-      const count=sum(days.slice(i-4,i+1)),v=count==null?null:count/5
+      const v=d.rolling
       const avg=el('span','h-average',v?.toLocaleString('ru-RU')??'—')
       avg.style.setProperty('--avg',Math.min(100,(v??0)/peak*100)+'%')
       row.append(el('time','',date(d.day).slice(0,5)),track,el('span','wb',d.wb??'—'),
@@ -383,16 +389,47 @@ export function buyoutChart(root,read,load){
     }
     const note=(offset?'По дате выкупа. ':'Сегодня — предварительные данные. ')+(items.some(d=>d.review)?'Проверьте возвраты Ozon. ':'')
     content.append(el('small','',note+(total==null?'Прочерк означает, что данных нет.':'Среднее за 5 дней показано при полной загрузке.')))
-    earlier.disabled=offset>=77
+    const count=s.total==null?'—':s.total+' шт.'
+    const start=report.history[0].day
+    const through=report.history.at(-1).day
+    coverage.textContent=!report.markets.length?'Подключите WB или Ozon в настройках':
+      'Всего по загруженным данным · '+count+(s.first?' с '+date(s.first):'')+
+      '. Полных дней · '+s.covered+'. Место и среднее за день считаются по полным дням.'+
+      (report.missing?' Догрузка с '+date(start)+' по '+date(through)+' · '+report.missing+' дн.':s.partial?' Есть пропуски старше 90 дней.':'')
+    history.hidden=!report.markets.length||!report.missing
+    history.textContent='Догрузить историю · '+report.missing+' дн.'
+    refresh.disabled=!report.markets.length||items.at(-1).day<report.days.at(-90).day
+    earlier.disabled=offset+7>=report.days.length
     later.disabled=offset===0
     refresh.textContent=days.some(d=>d.total==null)?'Догрузить':'Обновить'
   }
-  return {draw,open(){
+  let cancelScroll
+  function open(){
     offset=0
     draw()
-    // A worker can create the WebView before it has a window or a width.
-    requestAnimationFrame(()=>requestAnimationFrame(()=>{
-      if(chart.clientWidth)chart.scrollIntoView?.({block:'start',behavior:'instant'})
-    }))
-  }}
+    cancelScroll?.()
+    // A worker can construct the view before attachment. Let the viewport
+    // settle, but release the scroll position at the first user interaction.
+    const input=['touchstart','pointerdown','wheel','keydown']
+    const timers=[]
+    let frame
+    const cancel=()=>{
+      cancelAnimationFrame(frame)
+      timers.forEach(clearTimeout)
+      input.forEach(type=>window.removeEventListener(type,cancel))
+      cancelScroll=null
+    }
+    cancelScroll=cancel
+    input.forEach(type=>window.addEventListener(type,cancel,{passive:true}))
+    function align(){
+      if(chart.closest('[hidden]'))return cancel()
+      if(!chart.clientWidth)return
+      const top=chart.getBoundingClientRect().top
+      if(top<0||top>32)chart.scrollIntoView?.({block:'start',behavior:'instant'})
+    }
+    frame=requestAnimationFrame(()=>{frame=requestAnimationFrame(align)})
+    for(const delay of [180,480,1000])timers.push(setTimeout(align,delay))
+    timers.push(setTimeout(cancel,1100))
+  }
+  return {draw,open,leave:()=>cancelScroll?.()}
 }

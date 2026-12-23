@@ -93,7 +93,7 @@ internal fun Instrumentation.checkScheduledOrder(app:Workshop,result:Bundle){
     runOnMainSync{
         web.evaluateJavascript("""(()=>{const c=document.querySelector('#buyout-chart');
             return [c.querySelectorAll('.h-order').length,c.querySelector('.bar-head b').textContent,
-            c.getBoundingClientRect().top>=-1&&c.getBoundingClientRect().top<innerHeight,c.scrollWidth<=c.clientWidth+1]})()"""){value.complete(it)}
+            c.querySelector('.buyout-coverage').textContent.includes('64 шт.'),c.getBoundingClientRect().top>=-1&&c.getBoundingClientRect().top<innerHeight,c.scrollWidth<=c.clientWidth+1]})()"""){value.complete(it)}
     }
     val metrics=value.get(4,TimeUnit.SECONDS)
     val image=uiAutomation.takeScreenshot()
@@ -101,6 +101,6 @@ internal fun Instrumentation.checkScheduledOrder(app:Workshop,result:Bundle){
         File(app.cacheDir,"buyouts.png").outputStream().use{image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)}
         image.recycle()
     }
-    check(metrics=="""[7,"56 шт.",true,true]"""){"chart $metrics"}
-    result.putString("result","PASS widget route, 7 days, 56 pieces and chart width")
+    check(metrics=="""[7,"56 шт.",true,true,true]"""){"chart $metrics"}
+    result.putString("result","PASS widget route, 56 weekly, 64 all-time, chart width")
 }

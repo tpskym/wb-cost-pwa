@@ -1978,7 +1978,8 @@ test('Выкупы · пропуски и незакрытый день не р�
  const a=open(db)
  try{
    assert.deepEqual(a.data.buyouts.bars,[null,null,null,null,4,null,null])
-   assert.equal(a.data.buyouts.total,null)
+   assert.equal(a.data.buyouts.total,4)
+   assert.equal(a.data.buyouts.partial,true)
    assert.equal(a.data.buyouts.rolling,null)
    assert.equal(a.data.buyouts.rank,null)
    const row=a.w.document.querySelectorAll('#buyout-chart .h-order')[1]
@@ -2021,7 +2022,7 @@ test('Выкупы · обновление сегодня, продажа без
  },{buyoutWidgets:()=>true,inBackground:()=>true})
  try{
    await a.w.mobile.sync(true)
-   assert.equal(a.data.buyouts.reason,'')
+   assert.equal(a.data.buyouts.reason,'Догрузить историю')
    assert.equal(a.data.buyouts.today,2)
    assert.equal(a.data.buyouts.avg,1.14)
    assert.equal(a.requests.filter(u=>u.includes('/supplier/sales')).length,1)
@@ -2065,8 +2066,9 @@ test('Выкупы · неудавшаяся дата Ozon восстанавл�
      for(let i=0;i<18&&a.db.history.parts.length;i++)await a.w.mobile.historyStep('partial')
    }finally{a.w.Date.now=now}
    assert.equal(a.db.history.parts.length,0)
-   assert.equal(a.data.buyouts.reason,'')
-   assert.equal(a.data.buyouts.total,9)
+   assert.equal(a.data.buyouts.reason,'Догрузить историю')
+   assert.equal(a.data.buyouts.total,14)
+   assert.equal(a.data.buyouts.days,11)
    assert.deepEqual(a.errors,[])
  }finally{a.w.close()}
 })
@@ -2090,5 +2092,68 @@ test('Выкупы · ответ за сегодня, начатый до мос
    assert.ok(!a.db?.wbBuyouts?.days?.some(d=>d.day===day()))
    assert.ok(!a.db?.ozonAnalytics?.accounts?.[0]?.days?.some(d=>d.date===day()))
    assert.ok(delays[0]>=61)
+ }finally{a.w.close()}
+})
+test('Выкупы · история шире недели, частичная дата, загрузка только недостающих дней',async()=>{
+ const db=base(),updatedAt=new Date().toISOString()
+ db.orderSnapshots.forEach(s=>s.from=day(-9))
+ const wb=i=>({day:day(-i),updatedAt,items:[{quantity:i===8?12:2}]})
+ const oz=i=>({date:day(-i),updatedAt,buyouts:[{quantity:i===0?6:3}],rows:[],refunds:[]})
+ db.wbBuyouts={days:[1,2,3,4,5,6,8].map(wb),preview:wb(0)}
+ db.ozonAnalytics={accounts:[{clientId:keys.ozonClient,days:[0,1,2,3,4,5,6,9].map(oz)}]}
+ const a=open(db,monthsReply)
+ try{
+   assert.equal(a.data.buyouts.bars.reduce((n,x)=>n+x),38)
+   assert.equal(a.data.buyouts.total,53)
+   assert.equal(a.data.buyouts.days,7)
+   assert.equal(a.data.buyouts.partial,true)
+   const btn=a.w.document.querySelector('.buyout-history')
+   assert.match(btn.textContent,/3 дн/)
+   btn.click()
+   const parts=a.db.history.parts
+   assert.deepEqual(parts[0].dates,[day(-9),day(-7)])
+   assert.deepEqual(parts.slice(1).map(p=>p.from),[day(-8),day(-7)])
+   for(let i=0;i<8&&a.db.history.parts.length;i++)await a.w.mobile.historyStep('partial')
+   assert.equal(a.db.history.parts.length,0)
+   assert.equal(a.data.buyouts.days,10)
+   assert.ok(a.data.buyouts.total>53)
+   assert.equal(a.data.buyouts.avg,a.data.buyouts.total/10)
+   assert.equal(a.data.buyouts.rank,2)
+   assert.equal(btn.hidden,true)
+   assert.equal(a.data.buyouts.bars.reduce((n,x)=>n+x),38)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Выкупы · при возобновлении очереди WB загружаются оставшиеся дни, доступны все 90 дат',async()=>{
+ const db=base(),dates=Array.from({length:91},(_,i)=>day(i-90))
+ db.history={id:'fixture',kind:'finance',order:'asc',from:day(-90),to:day(),total:91,done:0,
+   parts:[{source:'wb-buyouts',dates,days:91,from:day(-90),to:day()}]}
+ let calls=0
+ const a=open(db,(url,body)=>{
+  if(url.pathname.endsWith('/supplier/sales')){
+   calls++
+   assert.equal(url.searchParams.get('dateFrom').slice(0,10),day(-89))
+   return [{saleID:'S77',date:day(-89)+'T01:00:00',supplierArticle:'article'}]
+  }
+  return monthsReply(url,body)
+ })
+ try{
+   await a.w.mobile.historyStep('fixture')
+   assert.equal(calls,1)
+   assert.equal(a.db.history.parts.length,0)
+   assert.match(a.db.history.note,/пропущено дат — 1/)
+   const panel=a.w.document.querySelector('.history-job')
+   assert.equal(panel.hidden,false)
+   assert.match(panel.textContent,/пропущено дат — 1/)
+   panel.querySelector('button').click()
+   assert.equal(panel.hidden,true)
+   assert.equal(a.db.wbBuyouts.days.length,89)
+   assert.equal(a.data.buyouts.total,1)
+   const chart=a.w.document.querySelector('#buyout-chart')
+   for(let i=0;i<12;i++)chart.querySelector('button').click()
+   assert.equal(chart.querySelectorAll('.h-order').length,6)
+   assert.equal(chart.querySelector('.h-order:last-of-type span.wb').textContent,'1')
+   assert.equal(chart.querySelector('button').disabled,true)
+   assert.deepEqual(a.errors,[])
  }finally{a.w.close()}
 })

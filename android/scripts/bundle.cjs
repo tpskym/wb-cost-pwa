@@ -54,15 +54,6 @@ function compactStatus(name,s){
   return s
 }
 function adapt(name,s){
-  if(name==='daily-finance.js'){
-    // Only the Android buyout chart can opt into today's provisional postings.
-    // Daily profit still requires a report fetched after midnight.
-    s=change(s,'function ozonSales(days){','function ozonSales(days,previewDay){')
-    s=change(s,'filter(day=>closedOzonDay(day,day.date))',
-      'filter(day=>day.date===previewDay||closedOzonDay(day,day.date))')
-    s=change(s,'function financeReports(db,keys){','function financeReports(db,keys,previewDay){')
-    s=change(s,'ozon:ozonSales(ozon)','ozon:ozonSales(ozon,previewDay)')
-  }
   if(name==='marketplace-orders.js'){
     s=change(s,"const sales=checkedWBReport(await request('wbReportSales',filter));", `let sales=[];
     if(!period.ordersOnly){
