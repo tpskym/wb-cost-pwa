@@ -28,7 +28,7 @@ export function collectBuyouts(rows,day,days,saved){
   for(const old of saved?.days??(saved?.day?[saved]:[])){
     if(!byDay.has(old.day))byDay.set(old.day,old)
   }
-  return {day,updatedAt,days:[...byDay.values()]}
+  return {day,updatedAt,days:[...byDay.values()],...(saved?.preview?{preview:saved.preview}:{})}
 }
 
 function priceList(db){
@@ -110,9 +110,9 @@ function sameProduct(item,refund){
   return item.sku&&refund.sku?item.sku===refund.sku:!!item.article&&item.article===refund.article
 }
 
-function ozonSales(days){
+function ozonSales(days,previewDay){
   const index=new Map(days.map(day=>[day.date,{...day}]))
-  const closed=[...index.values()].filter(day=>closedOzonDay(day,day.date)).sort((a,b)=>a.date.localeCompare(b.date))
+  const closed=[...index.values()].filter(day=>day.date===previewDay||closedOzonDay(day,day.date)).sort((a,b)=>a.date.localeCompare(b.date))
   const postings=new Map()
   for(const day of closed){
     if(!Array.isArray(day.refunds)&&day.rows?.some(r=>r.group==='returns'&&r.amount<0))day.needsRefunds=true
@@ -179,11 +179,11 @@ function refundNote(day){
   ].filter(Boolean).join(' ')
 }
 
-export function financeReports(db,keys){
+export function financeReports(db,keys,previewDay){
   const wb=db.wbAnalytics?.accounts?.[wbSellerId(keys.wbToken)]??[]
   const ozon=db.ozonAnalytics?.accounts?.find(a=>a.clientId===keys.ozonClient)?.days??[]
   const sales=db.wbBuyouts?.days??(db.wbBuyouts?[db.wbBuyouts]:[])
-  return {wb:new Map(wb.map(r=>[r.date,wbEarningsDay(r)])),ozon:ozonSales(ozon),
+  return {wb:new Map(wb.map(r=>[r.date,wbEarningsDay(r)])),ozon:ozonSales(ozon,previewDay),
     sales:new Map(sales.map(r=>[r.day,r]))}
 }
 

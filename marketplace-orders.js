@@ -782,7 +782,7 @@ function orderRefreshRange(saved,id,firstFrom,to,earliest){
  return {from,limited};
 }
 
-export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({}),products=()=>database.products,requester,onOpenApi=()=>{},onOpenLabel,hasModel,onOpenModel,profitForRow,now=()=>new Date()}){
+export function mountMarketplaceOrders({root,database,save,onChartData,getCredentials=()=>({}),products=()=>database.products,requester,onOpenApi=()=>{},onOpenLabel,hasModel,onOpenModel,profitForRow,now=()=>new Date()}){
  let refreshController=null,photoController=null;
  // Check the local files once per product, even across repeated orders and filter changes.
  const modelChecks=new Map();
@@ -1017,6 +1017,7 @@ export function mountMarketplaceOrders({root,database,save,getCredentials=()=>({
  chartRows=all;
  hasProcessingDates=all.some(row=>row.dateLabel==='Начало обработки');
  updateChartPeriods();
+ onChartData?.({snapshots,rows:all,coverage:chartCoverage,hasProcessingDates});
  const available=database.orderSnapshots.flatMap(s=>s.rows),statusRoot=$('#orders-status');
  if(actionOnly)syncActionStatusFilters(available);
  const opened=new Map([...statusRoot.querySelectorAll('details')].map(d=>[d.dataset.market,d.open]));statusRoot.innerHTML='<div class="order-status-heading"><strong>Статусы</strong><button type="button" data-status-reset>Сбросить</button></div><label class="order-action-toggle"><input type="checkbox" data-action-only '+(actionOnly?'checked':'')+'><span><strong>Собрать и отгрузить <b class="order-action-count" data-action-count>'+attention.orders+'</b></strong><small>WB и Ozon · только статусы, требующие действий</small></span></label>'+['wb','ozon'].map(market=>{const marketRows=available.filter(row=>row.source.startsWith(market+'-')),statuses=[...new Set(marketRows.flatMap(row=>[row.status,orderDetail(row)].filter(Boolean)))].sort((a,b)=>a.localeCompare(b,'ru')),chosen=statusFilters[market];return `<details data-market="${market}" ${opened.get(market)!==false?'open':''}><summary>${market==='wb'?'Wildberries':'Ozon'} · ${chosen.size?'выбрано '+chosen.size:'все статусы'}</summary><div class="order-status-options"><label><input type="checkbox" data-status-all="${market}" ${chosen.size?'':'checked'}> Все статусы ${market==='wb'?'WB':'Ozon'}</label>${statuses.map((status,index)=>`<label><input type="checkbox" data-status-market="${market}" data-status-index="${index}" value="${escape(status)}" ${chosen.has(status)?'checked':''}><span>${escape(status)}</span></label>`).join('')}${statuses.length?'':'<p>Сначала загрузите заказы</p>'}</div></details>`;}).join('');statusRoot.querySelector('[data-action-only]').onchange=event=>{

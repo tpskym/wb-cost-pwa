@@ -1902,3 +1902,39 @@ dialog.buyout-costs{width:min(760px,94vw);max-height:88dvh;overflow:hidden;paddi
 @media(max-width:760px){
  .profit-actions :is([data-yesterday],[data-since]){grid-column:1/-1}
 }
+
+/* Сводка за всю историю и семь дней по дате выкупа */
+.orders-analytics .sales-buyouts{margin-top:8px;font-variant-numeric:tabular-nums}
+.sales-buyouts h3{margin:4px 0}
+.sales-buyouts p,.sales-buyouts [role=status]{font-size:14px;line-height:1.55;color:#5a6c61;margin:12px 0}
+.sales-buyouts [role=status]:empty{display:none}
+.sales-buyouts [role=status]{font-weight:600;color:#415f40}
+.buyout-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+.buyout-actions button{min-height:44px;font-size:14px;padding:10px 14px}
+.buyout-actions button:focus-visible{outline:3px solid #385f41;outline-offset:3px}
+.buyout-actions button:disabled{opacity:.62;cursor:default}
+.buyout-paging{justify-content:space-between;margin:20px 0 12px}
+.buyout-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:20px 0 0}
+.buyout-stats div{padding:14px;border-radius:12px;background:#f3f6ef}
+.buyout-stats dt{color:#576655;font-size:14px}
+.buyout-stats dd{margin:6px 0 0;color:#324b34;font-size:22px;font-weight:700}
+.buyout-line{display:grid;grid-template-columns:54px minmax(0,1fr) repeat(3,64px) 76px;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid #e8eee4;text-align:right;font-size:15px}
+.buyout-line>:first-child{text-align:left}
+.buyout-one .buyout-line{grid-template-columns:54px minmax(0,1fr) repeat(2,64px) 76px}
+.buyout-labels{font-size:14px;color:#556b59;font-weight:600}
+.buyout-wb{color:#814098}.buyout-oz{color:#175fb1}
+.buyout-track{display:flex;overflow:hidden;height:14px;border-radius:5px;background:#f0f3ef}
+.buyout-track i:first-child{background:#a358b8}.buyout-track i:last-child{background:#4185e5}
+@container(max-width:700px){
+ .orders-analytics .sales-buyouts{padding:16px 12px}
+ .buyout-stats{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .buyout-stats div{padding:10px}.buyout-stats dd{font-size:18px}
+ .buyout-actions button{padding:10px;flex:auto}
+ .buyout-paging strong{order:-1;flex:0 0 100%;text-align:center}
+ .buyout-line{font-size:13px;gap:5px;grid-template-columns:37px minmax(12px,1fr) 30px 35px 41px 54px}
+ .buyout-one .buyout-line{grid-template-columns:37px minmax(12px,1fr) 35px 41px 54px}
+ .buyout-labels{font-size:12px}
+}
+.order-extra>summary{cursor:pointer;min-height:44px;padding:12px 0;color:#415f40;font-weight:600;font-size:14px}
+.order-trend .buyout-actions button{min-height:44px;font-size:14px}
+.order-trend .buyout-actions button[aria-pressed=true]{background:#4f6e50;color:#fff}

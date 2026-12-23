@@ -1,7 +1,7 @@
-import {profitReport,financeCoverage,financeUpdates,collectBuyouts,pendingReason,ozonPaid} from './daily-finance.js?v=0.2.542';
+import {profitReport,financeCoverage,financeUpdates,collectBuyouts,pendingReason,ozonPaid} from './daily-finance.js?v=0.2.546';
 import {accrualLoaders} from './ozon-analytics-ui.js?v=0.2.542';
 import {costItems} from './cost-report.js?v=0.2.535';
-import {orderRequest} from './marketplace-orders.js?v=0.2.537';
+import {orderRequest} from './marketplace-orders.js?v=0.2.546';
 import {wbSellerId,wbAccrualDays,wbReportWait} from './wb-analytics.js?v=0.2.535';
 import {dayKey,dateRange} from './ozon-analytics.js?v=0.2.542';
 
@@ -125,8 +125,57 @@ function showBuyouts(dialog,row,products,period,credit){
  dialog.showModal();
 }
 
+export function wbSalesLoader({database,getCredentials,commitBuyouts,draw,now=()=>new Date(),readSales=orderRequest,wait=wbReportWait}){
+ return async function sales(dates,keys,signal,progress,pricesOnly=false){
+  const seller=wbSellerId(keys.wbToken);
+  if(!seller)throw Error('Проверьте токен WB.');
+  function checkRequest(){
+   signal.throwIfAborted();
+   if(wbSellerId(getCredentials().wbToken)!==seller)throw Error('Кабинет WB изменился.');
+   // A retry across Moscow midnight can push the oldest day out of the feed.
+   if(dates[0]<firstSalesDay(dayKey(now())))throw Error('В Москве наступил новый день. Период выкупов WB изменился. Повторите догрузку.');
+  }
+  const started=dayKey(now());
+  const filter={dateFrom:dates[0]+'T00:00:00.000',flag:0};
+  let rows;
+  for(let attempt=0;;attempt++){
+   checkRequest();
+   progress(`WB · загружаем выкупы за ${dates.length} дн.…`);
+   try{
+    rows=await readSales('wbReportSales',keys,filter,
+     (url,init)=>fetch(url,{...init,signal:AbortSignal.any([signal,init.signal])}));
+    break;
+   }catch(error){
+    const delay=error.retryAfterMs||61000;
+    if(error.status!==429||attempt>=2||delay>65000)throw error;
+    progress(`WB ограничил частоту запросов. Повторим загрузку выкупов через ${Math.ceil(delay/1000)} сек.`);
+    await wait(delay,signal);
+   }
+  }
+  checkRequest();
+  if(dates.includes(started)&&started!==dayKey(now()))throw Error('Сменился день по Москве. Обновите выкупы ещё раз.');
+  if(!Array.isArray(rows)||rows.length>=80000)throw Error('Неполный ответ по выкупам WB.');
+  const result=collectBuyouts(rows,dates.at(-1),dates,database.wbBuyouts?.[seller]);
+  if(result&&dates.includes(started)){
+   result.preview=result.days.find(d=>d.day===started);
+   result.days=result.days.filter(d=>d.day<started);
+   result.day=previousDay(started);
+  }
+  if(pricesOnly&&result){
+   const saved=database.wbBuyouts?.[seller];
+   for(const old of saved?.days??(saved?[saved]:[])){
+    if(dates.includes(old.day)&&old.items?.length&&!samePurchases(old.items,result.days.find(item=>item.day===old.day).items)){
+     throw Error(`Выкупы WB за ${shortDate(old.day)} изменились. Старые данные сохранены. Обновите месяц для сверки.`);
+    }
+   }
+  }
+  if(!result||!await commitBuyouts(seller,result))throw Error('Не удалось сохранить выкупы WB.');
+  draw();
+ }
+}
+
 export function mountDailyProfit(options){
- const {root,getCredentials,getState,getWbState,database,commitBuyouts,now=()=>new Date(),readSales=orderRequest,wait=wbReportWait}=options;
+ const {root,getCredentials,getState,getWbState,database,now=()=>new Date()}=options;
  let today=dayKey(now()),last=previousDay(today);
  let controller,disposed=false,sources=[],updates;
  root.innerHTML=`<section class="panel daily-profit">
@@ -240,45 +289,7 @@ export function mountDailyProfit(options){
   // Price-only imports must not replace the rest of the saved financial report.
   return options.commitDay(clientId,{...saved,buyouts:fresh.buyouts,buyoutRevenue:fresh.buyoutRevenue,refunds:fresh.refunds});
  }});
- async function sales(dates,keys,signal,progress,pricesOnly=false){
-  const seller=wbSellerId(keys.wbToken);
-  if(!seller)throw Error('Проверьте токен WB.');
-  function checkRequest(){
-   signal.throwIfAborted();
-   if(wbSellerId(getCredentials().wbToken)!==seller)throw Error('Кабинет WB изменился.');
-   // A retry across Moscow midnight can push the oldest day out of the feed.
-   if(dates[0]<firstSalesDay(dayKey(now())))throw Error('В Москве наступил новый день. Период выкупов WB изменился. Повторите догрузку.');
-  }
-  const filter={dateFrom:dates[0]+'T00:00:00.000',flag:0};
-  let rows;
-  for(let attempt=0;;attempt++){
-   checkRequest();
-   progress(`WB · загружаем выкупы за ${dates.length} дн.…`);
-   try{
-    rows=await readSales('wbReportSales',keys,filter,
-     (url,init)=>fetch(url,{...init,signal:AbortSignal.any([signal,init.signal])}));
-    break;
-   }catch(error){
-    const delay=error.retryAfterMs||61000;
-    if(error.status!==429||attempt>=2||delay>65000)throw error;
-    progress(`WB ограничил частоту запросов. Повторим загрузку выкупов через ${Math.ceil(delay/1000)} сек.`);
-    await wait(delay,signal);
-   }
-  }
-  checkRequest();
-  if(!Array.isArray(rows)||rows.length>=80000)throw Error('Неполный ответ по выкупам WB.');
-  const result=collectBuyouts(rows,dates.at(-1),dates,database.wbBuyouts?.[seller]);
-  if(pricesOnly&&result){
-   const saved=database.wbBuyouts?.[seller];
-   for(const old of saved?.days??(saved?[saved]:[])){
-    if(dates.includes(old.day)&&old.items?.length&&!samePurchases(old.items,result.days.find(item=>item.day===old.day).items)){
-     throw Error(`Выкупы WB за ${shortDate(old.day)} изменились. Старые данные сохранены. Обновите месяц для сверки.`);
-    }
-   }
-  }
-  if(!result||!await commitBuyouts(seller,result))throw Error('Не удалось сохранить выкупы WB.');
-  draw();
- }
+ const sales=wbSalesLoader({...options,draw});
  const changed=()=>{status.textContent='';draw();};
  month.onchange=changed;
  prev.onclick=()=>{month.value=previousDay(today.slice(0,7)+'-01').slice(0,7);changed();};
