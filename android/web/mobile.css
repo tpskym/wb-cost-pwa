@@ -353,8 +353,10 @@ html.dark .mobile dialog.product-sheet{filter:invert(.92) hue-rotate(160deg)}
 .mobile .profit-quick button:disabled{background:#e5ebe5;color:#516257;border-color:transparent;opacity:1}
 .mobile .profit-page button.profit-data{background:transparent;border:1px solid #bfd2c5}
 
-.mobile .profit-markets .market-net{display:grid;gap:2px;margin-top:8px;padding-top:4px;border-top:1px solid #20344824;color:#145333}
-.mobile .profit-markets .market-net.loss{color:#932f26}
+.mobile .profit-markets .market-net{display:grid;gap:4px;margin-top:auto;padding-top:10px;color:#246850}
+.mobile .profit-markets .market-net span{margin:0}
+.mobile .profit-markets .market-net strong{font-size:clamp(14px,4vw,16px);line-height:1.25}
+.mobile .profit-markets .market-net.loss{color:#942c33}
 .mobile .market-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:8px;border-top:1px solid #ffffff38;padding-top:10px}
 .mobile .market-summary div{display:grid;gap:3px;overflow-wrap:anywhere;font-size:13px}
 .mobile .market-summary b{font-size:16px}
@@ -402,7 +404,7 @@ body.mobile{
 .mobile .money-list .report-blocks>.report-value:last-child,.mobile .report-total .report-value,.mobile .order-view .report-value,
 .mobile #analytics-workspace .mobile-results td[data-caption]{background:#ffffffb8;border-radius:16px}
 .mobile .report-value span,.mobile #analytics-workspace .mobile-results td[data-caption]:before,.mobile .finance-note,.mobile .report-card small{color:var(--caption)}
-.mobile :is(.orders-average,.orders-period-stats,.report-card,.finance-history,.profit-page) :is(.loss,.negative):not(.money-track),
+.mobile :is(.orders-average,.orders-period-stats,.report-card,.finance-history,.profit-page) :is(.loss,.negative):not(.money-track,.market-net),
 .mobile .profit-banner.loss,.mobile .profit-out.loss,.mobile #notice[data-state=error]:not([hidden]),.mobile .notice-error{background:#ffe5e4;color:#942c33}
 .mobile .profit-banner{background:var(--wash);color:var(--accent)}
 .mobile .profit-banner strong{font-weight:700;letter-spacing:-.6px}
@@ -445,7 +447,7 @@ body.mobile{
 .mobile .finance-history section{border:0;box-shadow:none;background:var(--wash)}
 .mobile #orders-attention[aria-pressed=true]{background:var(--wash);color:var(--accent)}
 .mobile .profit-page .profit-days article{color:#293942}
-.mobile .profit-page .profit-days .profit-out.loss{background:#ffe5e4;color:#942c33}
+.mobile .profit-page .profit-days .profit-out{border-radius:16px;padding:12px}
 .mobile .finance-history strong.loss{color:#942c33}
 .mobile .week-list .report-grid .report-value{background:#ffffffb8}
 .mobile .week-list .report-grid .report-value:last-child{--accent:#156560;background:#def4f2}
