@@ -25,6 +25,11 @@ def text(id,value,w,h,size,color='#FFFFFF',align='center',extra='',bold=False):
     return f'''<TextView android:id="@+id/{id}" android:layout_width="{w}" android:layout_height="{h}" android:gravity="{align}" android:includeFontPadding="false"
  android:text="{value}" android:textColor="{color}" android:maxLines="1" android:textStyle="{style}" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="{size}sp" android:autoSizeStepGranularity="1sp" {extra}/>'''
 def cell(j,value,label):
+    if daily:
+        return f'''<LinearLayout android:orientation="vertical" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:paddingHorizontal="2dp">
+ {text('c'+str(j),value,'match_parent','0dp',31 if j==1 else 19,fg,'center_horizontal|bottom','android:layout_weight="1.7"',j==1)}
+ {text('n'+str(j),label,'match_parent','0dp',12,secondary,'center_horizontal|top','android:layout_weight="1"')}
+</LinearLayout>'''
     primary=(j==1 and name!='finance') or (name=='promotion' and j==8)
     color=bg if primary else '#FFFFFF'
     muted=bg if primary else '#E1EBEA'
@@ -41,6 +46,13 @@ def cell(j,value,label):
 def chart_view(name,ys,fg,prefix="",dual=False):
     # Match RemoteViews.plot. Keep the original bounds even for very short bars.
     def bar(j,value):
+        if daily:
+            x=8
+            y=34-28*value/max(ys)
+            dot=f'M{x-5},{y:.3f} a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0 Z'
+            style=f'android:fillColor="{bg}" android:strokeColor="{fg}" android:strokeWidth="2"' if j==6 else f'android:fillColor="{fg}"'
+            return (f'<path android:fillColor="{fg}" android:fillAlpha="0.18" android:pathData="M{x-5},{y:.3f} h10 V37 q0,2 -2,2 h-6 q-2,0 -2,-2 Z"/>'
+                    f'<path {style} android:pathData="{dot}"/>')
         h=max(1,36*value/max(ys))
         radius=min(10,h/2)
         top=38-h+radius
@@ -49,12 +61,21 @@ def chart_view(name,ys,fg,prefix="",dual=False):
         path=(f'M{x},{top:.3f} a10,{radius:.3f} 0 0,1 20,0 V{bottom:.3f} '
               f'a10,{radius:.3f} 0 0,1 -20,0 Z')
         return f'<path android:fillColor="{fg}" android:fillAlpha="{1 if j==6 else 0.72}" android:pathData="{path}"/>'
-    bars=''.join(bar(j,v) for j,v in enumerate(ys))
-    drawable('sample_'+name,f'<vector {xml} android:width="336dp" android:height="40dp" android:viewportWidth="336" android:viewportHeight="40">{bars}</vector>')
+    if daily:
+        cols=[]
+        for j,v in enumerate(ys):
+            key=f'sample_{name}_{j}'
+            drawable(key,f'<vector {xml} android:width="16dp" android:height="40dp" android:viewportWidth="16" android:viewportHeight="40">{bar(j,v)}</vector>')
+            cols.append(f'<ImageView android:id="@+id/stem{j}" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:src="@drawable/{key}" android:scaleType="fitCenter" android:importantForAccessibility="no"/>')
+        middle='<LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="0.76">'+''.join(cols)+'</LinearLayout>'
+    else:
+        bars=''.join(bar(j,v) for j,v in enumerate(ys))
+        drawable('sample_'+name,f'<vector {xml} android:width="336dp" android:height="40dp" android:viewportWidth="336" android:viewportHeight="40">{bars}</vector>')
+        middle=f'<ImageView android:id="@+id/{prefix}graph" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="0.76" android:src="@drawable/sample_{name}" android:scaleType="fitXY" android:importantForAccessibility="no"/>'
     def line(kind,labels,size,bold):
         cells=''.join(text(prefix+kind+str(j),str(label).replace('.',',') if bold else label,'0dp','match_parent',size,fg if j==6 else '#FFFFFF' if bold else '#DBE6E5','center','android:layout_weight="1"',bold) for j,label in enumerate(labels))
         return f'<LinearLayout android:layout_width="match_parent" android:layout_height="{15 if dual else 17}dp">{cells}</LinearLayout>'
-    return line('amount',ys,14,True)+f'<ImageView android:id="@+id/{prefix}graph" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="0.76" android:src="@drawable/sample_{name}" android:scaleType="fitXY" android:importantForAccessibility="no"/>'+line('date',[f'{d}.12' for d in range(14,21)],11,False)
+    return line('amount',ys,14,True)+middle+line('date',[f'{d}.12' for d in range(14,21)],11,False)
 
 cart_values=[22,30,17,26,34,21,32]
 cart_color='#89E8E1'
@@ -64,7 +85,11 @@ for i,name in enumerate(names):
     part=0 if i>=11 else (i-1)%3 if i else 2
     theme=3 if not i or name in ('cart','promotion') else part
     bg,fg=colors[theme]
-    title='Реклама сегодня' if not i else 'Заказы сегодня' if created else 'Среднее за 5 дней' if i>=7 else 'Заказы по дням' if chart else 'Заказы'
+    daily=4<=i<=6 or name=='buyouts'
+    if daily:
+        bg,fg,secondary=('#EDF2FF','#48649B','#52688A') if name=='buyouts' else ('#E6F5ED','#246850','#476D60')
+        shape('dash_'+name,bg,28)
+    title='Реклама сегодня'  if not i else 'Заказы сегодня' if created else 'Среднее за 5 дней' if i>=7 else 'Заказы по дням' if chart else 'Заказы'
     market=['WB + Ozon','WB','Ozon'][part]
     labels=['Показы','Корзина','Заказы','Варианты','ДРР'] if not i else ['Всего','WB','Ozon'] if created else ['Сегодня','Место','В день','Всего','Ср. 5 дн.']
     values=['1 284','35','9','3','8,4%'] if not i else ['5','1','4'] if created else [['9','3/48','4,8','230','6,2'],['3','5/48','1,6','77','2,2'],['6','4/48','3,2','153','4,0']][part]
@@ -115,7 +140,7 @@ for i,name in enumerate(names):
  {text('n7','Итого после налога','0dp','match_parent',14,bg,'start|center_vertical','android:layout_weight="1"',True)}
  {text('c7','2 488,80 ₽','0dp','match_parent',21,bg,'end|center_vertical','android:layout_weight="1" android:paddingStart="6dp"',True)}
 </LinearLayout>'''
-    (r/'layout'/f'preview_{name}.xml').write_text(f'''<LinearLayout {xml} android:id="@+id/card" android:layout_width="match_parent" android:layout_height="match_parent"
+    layout=f'''<LinearLayout {xml} android:id="@+id/card" android:layout_width="match_parent" android:layout_height="match_parent"
  android:paddingHorizontal="12dp" android:paddingVertical="4dp" android:background="@drawable/dash_{theme}" android:orientation="vertical">
  <LinearLayout android:layout_width="match_parent" android:layout_height="48dp" android:gravity="center_vertical">
   {text('title',title,'0dp','match_parent',18,'#FFFFFF','start|center_vertical','android:layout_weight="1" android:paddingStart="4dp" android:paddingEnd="4dp"',True)}
@@ -129,7 +154,13 @@ for i,name in enumerate(names):
   {text('fresh','Сегодня предварительно · 17:27' if name=='buyouts' else 'Обновлено в 17:27 МСК','0dp','match_parent',12,'#D2E3DE','start|center_vertical','android:layout_weight="1"')}
   {text('link',link+'  ›','90dp','match_parent',13,fg,'end|center_vertical','',True)}
  </LinearLayout>
-</LinearLayout>\n''')
+</LinearLayout>\n'''
+    if daily:
+        layout=(layout.replace('@drawable/dash_'+str(theme)+'"', '@drawable/dash_'+name+'"')
+                .replace('#FFFFFF',fg).replace('#DBE6E5',secondary).replace('#D2E3DE',secondary)
+                .replace('android:src="@drawable/ic_refresh"',f'android:src="@drawable/ic_refresh" android:tint="{fg}"')
+                .replace('android:background="@drawable/dash_refresh"', ''))
+    (r/'layout'/f'preview_{name}.xml').write_text(layout)
 
 (r/'xml'/'widget_buyouts.xml').write_text((r/'xml'/'widget_trend.xml').read_text().replace('preview_trend','preview_buyouts'))
 

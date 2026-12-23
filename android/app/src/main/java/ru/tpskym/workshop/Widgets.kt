@@ -184,7 +184,7 @@ private val ordersGraph=Graph(R.id.ordersgraph,
 private val cartGraph=Graph(R.id.cartgraph,
     intArrayOf(R.id.cartamount0,R.id.cartamount1,R.id.cartamount2,R.id.cartamount3,R.id.cartamount4,R.id.cartamount5,R.id.cartamount6),
     intArrayOf(R.id.cartdate0,R.id.cartdate1,R.id.cartdate2,R.id.cartdate3,R.id.cartdate4,R.id.cartdate5,R.id.cartdate6),R.id.cartSum)
-private fun RemoteViews.plot(d:JSONObject,rolling:Boolean,color:Int,graph:Graph=mainGraph,seriesKey:String=if(rolling)"smooth" else "bars"){
+private fun RemoteViews.plot(d:JSONObject,rolling:Boolean,color:Int,graph:Graph=mainGraph,seriesKey:String=if(rolling)"smooth" else "bars",daily:Boolean=false){
     val series=d.optJSONArray(seriesKey)
     val last=runCatching{LocalDate.parse(d.getString("day"))}.getOrElse { LocalDate.now(zone) }
     val values=List(7){i->series?.optDouble(series.length()-7+i,Double.NaN)?.takeIf{it.isFinite()}}
@@ -202,14 +202,34 @@ private fun RemoteViews.plot(d:JSONObject,rolling:Boolean,color:Int,graph:Graph=
         }
         setTextViewText(graph.amounts[i],label)
         setTextViewText(graph.dates[i],day.format(fmt))
-        if(v!=null && v>0){
+        if(daily && v!=null){
+            val x=24f+48*i
+            val y=34f-v.toFloat()*scale*(28f/36f)
+            if(v>0){
+                brush.alpha=46
+                canvas.drawRoundRect(x-5,y,x+5,39f,2f,2f,brush)
+            }
+            brush.alpha=255
+            if(i==6){
+                brush.xfermode=android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR)
+                canvas.drawCircle(x,y,5f,brush)
+                brush.xfermode=null
+                brush.style=Paint.Style.STROKE
+                brush.strokeWidth=2f
+                canvas.drawCircle(x,y,5f,brush)
+            }else canvas.drawCircle(x,y,5f,brush)
+        }else if(v!=null && v>0){
             val x=14f+i*48
             brush.alpha=if(i==6)255 else 184
             val height=(v.toFloat()*scale).coerceAtLeast(1f)
             canvas.drawRoundRect(x,38f-height,x+20f,38f,10f,minOf(10f,height/2f),brush)
         }
     }
-    setImageViewBitmap(graph.image,bmp)
+    if(daily){
+        // Fit each day independently so the markers stay round at any launcher width.
+        intArrayOf(R.id.stem0,R.id.stem1,R.id.stem2,R.id.stem3,R.id.stem4,R.id.stem5,R.id.stem6)
+            .forEachIndexed { i,id -> setImageViewBitmap(id,Bitmap.createBitmap(bmp,32+96*i,0,32,80)) }
+    }else setImageViewBitmap(graph.image,bmp)
     graph.sum?.let{ id->
         val sum=if(values.all{it!=null})values.filterNotNull().sum().toLong().toString() else "—"
         setTextViewText(id,"$sum за 7 дней")
@@ -288,7 +308,15 @@ internal fun widgetView(c:Context,index:Int,db:JSONObject,widgetId:Int=0):Remote
         keys.client.isBlank()->"WB"
         else->"WB + Ozon"
     })
-    if(chart)view.plot(if(buyouts&&!current)JSONObject().put("day",expected.toString()) else d,rolling,accent)
+    if(chart){
+        val daily=buyouts || !rolling
+        val ink=when {
+            buyouts->0xff48649b.toInt()
+            daily->0xff246850.toInt()
+            else->accent
+        }
+        view.plot(if(daily&&!current)JSONObject().put("day",expected.toString()) else d,rolling,ink,daily=daily)
+    }
     val campaignMode=d.optBoolean("campaignMode")
     if(cart){
         view.setTextViewText(R.id.title,if(campaignMode)"Корзина · Ozon из рекламы" else "В корзину по дням")
