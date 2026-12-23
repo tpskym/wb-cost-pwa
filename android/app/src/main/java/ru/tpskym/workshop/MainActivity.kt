@@ -171,7 +171,7 @@ class MainActivity: ComponentActivity() {
                     }
                 }) { padding ->
                     Column(Modifier.padding(padding).fillMaxSize()) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal=if(tab==0)16.dp else 20.dp,vertical=12.dp),
+                        Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=12.dp),
                             verticalAlignment=Alignment.CenterVertically) {
                             val page=app.salesDetail
                             if(tab==0 && page!=null)IconButton(onClick={app.goBack()}){
@@ -227,8 +227,8 @@ class MainActivity: ComponentActivity() {
         var pending by remember { mutableStateOf<Keys?>(null) }
         var error by remember { mutableStateOf("") }
         val k=app.keys
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=20.dp,vertical=12.dp),
-            verticalArrangement=Arrangement.spacedBy(20.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=12.dp),
+            verticalArrangement=Arrangement.spacedBy(16.dp)) {
             if(k.wb.isNotEmpty()||k.client.isNotEmpty())OrderControls(app,notificationRevision)
             else Text("Новые заказы WB и Ozon · подключите WB или Ozon Seller",style=MaterialTheme.typography.titleMedium)
             Card(colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.secondaryContainer),
