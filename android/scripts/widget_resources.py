@@ -70,7 +70,7 @@ for i,name in enumerate(names):
     created=i==10
     chart=4<=i<=9
     part=0 if i>=11 else (i-1)%3 if i else 2
-    theme=1 if name in ('ads','promotion') else 4 if name=='finance' else 3 if name=='cart' else 2 if name=='buyouts' else 0
+    theme=2 if name=='ads' else 1 if name=='promotion' else 4 if name=='finance' else 3 if name=='cart' else 2 if name=='buyouts' else 0
     bg,fg=colors[theme]
     daily=4<=i<=6 or name=='buyouts'
     if daily:
@@ -128,6 +128,24 @@ for i,name in enumerate(names):
  {text('n7','Итого после налога','0dp','match_parent',14,bg,'start|center_vertical','android:layout_weight="1"',True)}
  {text('c7','2 488,80 ₽','0dp','match_parent',21,bg,'end|center_vertical','android:layout_weight="1" android:paddingStart="6dp"',True)}
 </LinearLayout>'''
+    if name=='ads':
+        # Two compact pairs and one primary metric, preserving the existing RemoteViews IDs.
+        def ad_pair(first):
+            rows=''
+            for j in (first,first+1):
+                rows+=f'''<LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+ {text('n'+str(j),labels[j-1],'0dp','match_parent',12,'#40577E','start|center_vertical','android:layout_weight="1.25"')}
+ {text('c'+str(j),values[j-1],'0dp','match_parent',16,fg,'end|center_vertical','android:layout_weight="1" android:paddingStart="2dp"',True)}
+</LinearLayout>'''
+            return f'''<LinearLayout android:orientation="vertical" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+ android:layout_marginEnd="4dp" android:paddingHorizontal="6dp" android:paddingVertical="3dp" android:background="@drawable/metric_panel">{rows}</LinearLayout>'''
+        summary=f'''<LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+ {ad_pair(1)}{ad_pair(3)}
+ <LinearLayout android:orientation="vertical" android:layout_width="0dp" android:layout_weight="0.68" android:layout_height="match_parent" android:padding="4dp" android:background="@drawable/badge_2">
+  {text('n5',labels[4],'match_parent','0dp',12,bg,'center_horizontal|bottom','android:layout_weight="1"',True)}
+  {text('c5',values[4],'match_parent','0dp',21,bg,'center_horizontal|top','android:layout_weight="1.4"',True)}
+ </LinearLayout>
+</LinearLayout>'''
     layout=f'''<LinearLayout {xml} android:id="@+id/card" android:layout_width="match_parent" android:layout_height="match_parent"
  android:paddingHorizontal="16dp" android:paddingTop="6dp" android:paddingBottom="8dp" android:background="@drawable/dash_{theme}" android:orientation="vertical">
  <LinearLayout android:layout_width="match_parent" android:layout_height="48dp" android:gravity="center_vertical">
@@ -151,6 +169,9 @@ for i,name in enumerate(names):
                 .replace('#FFFFFF',fg).replace('#DBE6E5',secondary).replace('#D2E3DE',secondary)
                 .replace('android:src="@drawable/ic_refresh"',f'android:src="@drawable/ic_refresh" android:tint="{fg}"')
                 .replace('android:background="@drawable/dash_refresh"', ''))
+    if name=='ads':
+        layout=layout.replace('android:paddingHorizontal="16dp" android:paddingTop="6dp" android:paddingBottom="8dp"',
+                              'android:paddingHorizontal="10dp" android:paddingTop="2dp" android:paddingBottom="4dp"')
     (r/'layout'/f'preview_{name}.xml').write_text(layout)
 
 (r/'xml'/'widget_buyouts.xml').write_text((r/'xml'/'widget_trend.xml').read_text().replace('preview_trend','preview_buyouts'))
