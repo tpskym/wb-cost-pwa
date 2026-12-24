@@ -54,7 +54,9 @@ function compactStatus(name,s){
   return s
 }
 function adapt(name,s){
+  if(name==='ozon-analytics.js')s=change(s,'buyouts.push({...line,paid:revenue,','buyouts.push({...line,accrualId:id,paid:revenue,')
   if(name==='marketplace-orders.js'){
+    s=change(s,"orderId:String(posting.posting_number),sku:","orderId:String(posting.posting_number),ozonSku:String(product.sku??''),sku:")
     s=change(s,"const sales=checkedWBReport(await request('wbReportSales',filter));", `let sales=[];
     if(!period.ordersOnly){
       const salesFilter=window.financeSalesFilter(filter);

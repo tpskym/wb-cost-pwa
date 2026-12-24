@@ -122,6 +122,10 @@ class NoticeCheck: Instrumentation() {
             check(app.packageName.endsWith(".debug")&&OrderNotice.enabled(app))
             check(MainActivity.visible==null)
             val photo=app.resources.openRawResource(R.drawable.preview_combined).use{it.readBytes()}
+            OrderNotice.clear(app)
+            val today=java.time.LocalDate.now(java.time.ZoneId.of("Europe/Moscow"))
+            val buyoutEpoch=OrderNotice.epoch(app,OrderNotice.purchases)
+            check(buyoutEpoch>0)
             val now=Instant.now().minusSeconds(10)
             URL.setURLStreamHandlerFactory{protocol->
                 if(protocol!="https")null else object:URLStreamHandler(){
@@ -129,12 +133,18 @@ class NoticeCheck: Instrumentation() {
                         override fun connect(){}
                         override fun disconnect(){}
                         override fun usingProxy()=false
-                        override fun getOutputStream()=ByteArrayOutputStream()
+                        private val payload=ByteArrayOutputStream()
+                        override fun getOutputStream()=payload
                         override fun getResponseCode()=200
                         override fun getInputStream():InputStream {
                             val reply=when(url.path){
                                 "/v4/posting/fbs/list"->"""{"postings":[{"posting_number":"fixture","created_at":"$now","status":"awaiting_packaging","products":[{"offer_id":"demo-1","name":"Тестовый товар","price":"249","quantity":2}]},{"posting_number":"existing","created_at":"${now.minusSeconds(7200)}","status":"awaiting_packaging","products":[{"offer_id":"demo_long_product_for_copy_check_10_20_blue","name":"Шаблон для профильной трубы 15 × 25 мм, набор","price":"300","quantity":1}]}],"has_next":false}"""
                                 "/v3/posting/fbo/list"->"""{"postings":[],"has_next":false}"""
+                                "/v1/finance/accrual/types"->"""{"accrual_types":[]}"""
+                                "/v1/finance/accrual/by-day"->{
+                                    if(JSONObject(payload.toString()).getString("date")!=today.toString()) """{"accruals":[],"last_id":""}"""
+                                    else """{"accruals":[{"date":"$today","accrual_id":"test","total_amount":{"currency":"RUB","amount":"170"},"posting":{"posting_number":"fixture","products":[{"offer_id":"demo-1","quantity":2,"commission":{"sale_price":{"currency":"RUB","amount":"200"},"sale_amount":{"currency":"RUB","amount":"0"},"commission":{"currency":"RUB","amount":"-30"}}}]}}],"last_id":""}"""
+                                }
                                 "/test.jpg"->return photo.inputStream()
                                 else->error("unexpected request")
                             }
@@ -146,7 +156,7 @@ class NoticeCheck: Instrumentation() {
             val keys=Keys(client=System.currentTimeMillis().toString(),ozon="test-only")
             val file=File(File(app.noBackupFilesDir,keys.space).apply{mkdirs()},"reports.json")
             val stamp=System.currentTimeMillis()
-            file.writeText("""{"catalogueStamp":$stamp,"alertsSince":${stamp-60000},"products":[{"sku":"demo-1","name":"Тестовый товар","imageUrl":"https://cdn1.ozone.ru/test.jpg"}]}""")
+            file.writeText("""{"buyoutWatch":{"epoch":$buyoutEpoch,"days":{"ozon:$today":[]},"queue":[]},"catalogueStamp":$stamp,"alertsSince":${stamp-60000},"products":[{"sku":"demo-1","name":"Тестовый товар","imageUrl":"https://cdn1.ozone.ru/test.jpg"}]}""")
             val nm=app.getSystemService(NotificationManager::class.java)
             val run=ReportRun()
             runOnMainSync{app.keys=keys; app.reports().sync(run)}
@@ -178,6 +188,12 @@ class NoticeCheck: Instrumentation() {
             check(extras.getCharSequence(Notification.EXTRA_TITLE).toString().contains("498")){"total"}
             check(extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("demo-1")){"sku"}
             check(notice.getLargeIcon()!=null){"no thumbnail"}
+            val sale=nm.activeNotifications.single{it.id==91&&it.notification.channelId==OrderNotice.purchases}
+            val caption=sale.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString()
+            val details=sale.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+            check("Выкуп · Ozon" in caption&&"498" in caption&&"demo-1" in details&&"249" in details&&"Тестовый товар" in details){"$caption $details"}
+            check(sale.notification.getLargeIcon()!=null&&sale.notification.contentIntent!=notice.contentIntent)
+            result.putString("buyout","PASS background Ozon, exact order price, SKU, product and photo")
             for(i in 1..40){
                 if(JSONObject(file.readText()).getJSONArray("orderOutbox").length()==0)break
                 Thread.sleep(100)
@@ -366,6 +382,21 @@ class NoticeCheck: Instrumentation() {
             runOnMainSync{app.navigate(2)}
             Thread.sleep(600)
             capture("settings")
+            try{
+                OrderNotice.select(app,OrderNotice.channel,false)
+                check(OrderNotice.enabled(app)&&OrderNotice.epoch(app,OrderNotice.channel)==0L)
+                check(!OrderNotice.show(app,space,second))
+                check(nm.activeNotifications.any{it.tag==sale.tag})
+                OrderNotice.select(app,OrderNotice.purchases,false)
+                check(!OrderNotice.enabled(app))
+                OrderNotice.select(app,OrderNotice.channel,true)
+                check(OrderNotice.enabled(app)&&OrderNotice.epoch(app,OrderNotice.purchases)==0L)
+                result.putString("switches","PASS orders only, buyouts only, both, neither")
+            }finally{
+                OrderNotice.select(app,OrderNotice.channel,true)
+                OrderNotice.select(app,OrderNotice.purchases,true)
+                app.getSharedPreferences("alerts",0).edit().remove(OrderNotice.channel).remove(OrderNotice.purchases).commit()
+            }
             result.putString("finance","PASS preview, save, reject invalid, yesterday, month routes and finance history view")
             result.putString("result","PASS 600 s schedule, no-notice order from sales, cold Ozon photo and ack, two distinct intents, dismissal, filters, status, account, detail routes")
         }.onFailure{result.putString("failure",it.stackTraceToString().take(800))}.isSuccess

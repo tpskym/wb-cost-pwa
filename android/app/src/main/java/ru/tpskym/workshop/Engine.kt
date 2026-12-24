@@ -275,7 +275,9 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
         @JavascriptInterface fun allSales(){post{app.navigate(0)}}
         @JavascriptInterface fun financeHistory(){post{app.navigate(1,"finance")}}
         @JavascriptInterface fun settings(){post{app.navigate(2)}}
-        @JavascriptInterface fun ordersEnabled()=!closed && OrderNotice.enabled(app)
+        @JavascriptInterface fun orderEpoch()=if(closed)0L else OrderNotice.epoch(app,OrderNotice.channel)
+        @JavascriptInterface fun buyoutEpoch()=if(closed)0L else OrderNotice.epoch(app,OrderNotice.purchases)
+        @JavascriptInterface fun ordersEnabled()=orderEpoch()>0
         @JavascriptInterface fun inBackground()=MainActivity.visible==null
         @JavascriptInterface fun ordersOnly()=!app.hasWidgets()
         @JavascriptInterface fun orderCheck(completed:Int,total:Int,issues:String){

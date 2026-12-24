@@ -13,16 +13,30 @@ import java.util.concurrent.TimeUnit
 
 internal object OrderNotice {
     const val channel="new-orders"
+    const val purchases="new-buyouts"
     private val photos=Executors.newFixedThreadPool(3)
     private fun manager(c:Context)=c.getSystemService(NotificationManager::class.java)
     fun register(c:Context){
         manager(c).createNotificationChannel(NotificationChannel(channel,"Новые заказы WB и Ozon",NotificationManager.IMPORTANCE_HIGH))
+        manager(c).createNotificationChannel(NotificationChannel(purchases,"Выкупы WB и Ozon",NotificationManager.IMPORTANCE_HIGH))
     }
-    fun enabled(c:Context)=manager(c).areNotificationsEnabled() &&
-        manager(c).getNotificationChannel(channel)?.importance!=NotificationManager.IMPORTANCE_NONE
-    fun clear(c:Context){
+    private fun prefs(c:Context)=c.getSharedPreferences("alerts",Context.MODE_PRIVATE)
+    fun selected(c:Context,type:String)=prefs(c).getLong(type,1L)!=0L
+    fun available(c:Context,type:String)=manager(c).areNotificationsEnabled() &&
+        manager(c).getNotificationChannel(type)?.importance!=NotificationManager.IMPORTANCE_NONE
+    fun epoch(c:Context,type:String)=if(available(c,type))prefs(c).getLong(type,1L) else 0L
+    fun enabled(c:Context)=epoch(c,channel)>0 || epoch(c,purchases)>0
+    fun select(app:Workshop,type:String,on:Boolean){
+        if(selected(app,type)==on)return
+        prefs(app).edit().putLong(type,if(on)System.currentTimeMillis() else 0L).apply()
+        if(!on)clear(app,type)
+        OrderWake.arm(app)
+    }
+    fun clear(c:Context,type:String?=null){
         val nm=manager(c)
-        nm.activeNotifications.filter{it.notification.channelId==channel}.forEach{nm.cancel(it.tag,it.id)}
+        val channels=if(type==null)setOf(channel,purchases) else setOf(type)
+        nm.activeNotifications.filter{it.id==91&&it.notification.channelId in channels}
+            .forEach{nm.cancel(it.tag,it.id)}
     }
     private fun picture(url:URL,remaining:Int=3):Bitmap? {
         val conn=url.openConnection() as HttpURLConnection
@@ -66,27 +80,45 @@ internal object OrderNotice {
         return existing==notice.contentIntent
     }
     fun show(app:Workshop,space:String,order:JSONObject,test:Boolean=false):Boolean {
-        if(!enabled(app)||space!=app.keys.space)return false
+        val buyout=order.optString("source") in setOf("wb-buyout","ozon-buyout")
+        val type=if(buyout || test&&epoch(app,channel)==0L)purchases else channel
+        val generation=order.optLong("epoch",epoch(app,type))
+        fun allowed()=generation>0 && generation==epoch(app,type) && space==app.keys.space
+        if(!allowed())return false
         val rows=order.getJSONArray("lines")
         val market=if(test)"Тест" else when(order.getString("source")){
-            "wb-fbs","wb-fbw"->"WB"
-            "ozon-fbs","ozon-fbo"->"Ozon"
+            "wb-fbs","wb-fbw","wb-buyout"->"WB"
+            "ozon-fbs","ozon-fbo","ozon-buyout"->"Ozon"
             else->return false
         }
         val id=order.getString("source")+":"+order.getString("id")
         val items=List(rows.length()){rows.getJSONObject(it)}
         val count=items.sumOf{it.getLong("quantity")}
         val probe=test && order.optString("source")=="probe"
-        val title=if(probe)"Проверка работы в фоне" else if(test)"Проверка уведомлений · не заказ" else "$market · $count шт. · "+order.getString("total")
+        val title=if(probe)"Проверка работы в фоне" else if(test)"Проверка уведомлений · не заказ" else if(buyout)
+            "Выкуп · $market · "+order.getString("total")
+        else "$market · $count шт. · "+order.getString("total")
         val text=if(probe)items.first().getString("name") else items.joinToString("\n"){
             val sku=it.getString("sku").ifBlank{"без артикула"}
             val name=it.optString("name")
-            "$sku · "+it.getLong("quantity")+" шт."+(if(name.isBlank()||name==sku)"" else " · "+name.take(120))
+            val quantity=it.getLong("quantity")
+            val amount=when{
+                !buyout->"$quantity шт."
+                order.optBoolean("fromReport")->"$quantity шт. · сумма по отчёту"
+                quantity==1L->"1 шт."
+                else->{
+                    val price=java.text.NumberFormat.getNumberInstance(java.util.Locale.forLanguageTag("ru-RU")).format(it.getDouble("price"))
+                    val currency=if(it.optString("currency")=="RUB")"₽" else it.optString("currency")
+                    "$quantity × $price $currency"
+                }
+            }
+            "$sku · $amount"+(if(name.isBlank()||name==sku)"" else " · "+name.take(120))
         }
         val intent=if(test)Intent(app,MainActivity::class.java).setAction(if(probe)"workshop.settings" else "workshop.sales")
+            else if(buyout)Intent(app,MainActivity::class.java).setAction("workshop.buyouts")
             else orderIntent(app,space,id)
         val pending=PendingIntent.getActivity(app,91,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val builder=Notification.Builder(app,channel).setSmallIcon(R.drawable.workshop).setColor(app.getColor(R.color.workshop_notification)).setContentTitle(title)
+        val builder=Notification.Builder(app,type).setSmallIcon(R.drawable.workshop).setColor(app.getColor(R.color.workshop_notification)).setContentTitle(title)
             .setContentText(text.replace('\n',' ')).setStyle(Notification.BigTextStyle().bigText(text))
             .setCategory(Notification.CATEGORY_EVENT).setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentIntent(pending).setAutoCancel(true).setOnlyAlertOnce(true)
@@ -101,9 +133,9 @@ internal object OrderNotice {
             }
         }
         fun publish():Boolean {
-            if(space!=app.keys.space || !enabled(app))return false
+            if(!allowed())return false
             val notification=builder.build()
-            if(test)manager(app).notify(id,91,notification)
+            if(test||buyout)manager(app).notify(id,91,notification)
             else app.inbox.publish(space,id,order){manager(app).notify(id,91,notification)}
             return true
         }

@@ -2266,3 +2266,77 @@ test('Аналитика Android · дополнительные команды 
   assert.deepEqual(errors,[])
  }finally{w.close()}
 })
+
+test('Выкупы без виджетов · старт без истории, фото и цены заказа, независимость, перезапуск, повторное включение',async()=>{
+ const db=base(),messages=[]
+ const wb='https://basket-01.wbbasket.ru/vol1/246.webp',ozon='https://cdn1.ozone.ru/p.jpg'
+ Object.assign(db.products[0],{photos:{wb:[wb],ozon:[ozon]}})
+ let epoch=1,count=1
+ const bridge={inBackground:()=>true,ordersOnly:()=>true,ordersEnabled:()=>false,orderEpoch:()=>0,
+   buyoutEpoch:()=>epoch,orderNotice:s=>messages.push(JSON.parse(s)),noticeAck:()=>true}
+ const reply=(url,body)=>{
+   const path=url.pathname
+   const created=day()+'T00:00:00+03:00'
+   if(path.endsWith('/api/v3/orders'))return {orders:[{id:15,rid:'wb2',article:'article',createdAt:created,price:19900,currencyCode:643}],next:0}
+   if(path.endsWith('/orders/status'))return {orders:[{id:15,supplierStatus:'new',wbStatus:'waiting'}]}
+   if(path.endsWith('/posting/fbs/list'))return {postings:[{posting_number:'o2',created_at:created,status:'delivered',
+     products:[{offer_id:'article',sku:333,price:'249',quantity:2}]}],has_next:false}
+   if(path.endsWith('/supplier/sales'))return Array.from({length:count},(_,i)=>({saleID:'S'+(i+1),srid:'wb'+(i+1),
+     supplierArticle:'article',date:day()+'T00:00:00',finishedPrice:129,warehouseType:'Склад продавца'}))
+   if(path.endsWith('/accrual/types'))return {accrual_types:[]}
+   if(path.endsWith('/accrual/by-day')){
+     const rub=amount=>({currency:'RUB',amount:String(amount)})
+     return {last_id:'',accruals:Array.from({length:body.date===day()?count:0},(_,i)=>({
+       date:body.date,accrual_id:'sale'+i,total_amount:rub(170),posting:{posting_number:'o'+(i+1),
+         products:[{sku:333,quantity:i===3?3:2,commission:{sale_price:rub(200),sale_amount:rub(0),commission:rub(-30)}}]}}))}
+   }
+   return funnelReply(url,body)
+ }
+ let a=open(db,reply,bridge),clock=Date.parse(day()+'T12:00:00+03:00')
+ const poll=()=>{
+   clock+=900000
+   a.w.Date.now=()=>clock
+   return a.w.mobile.sync(true)
+ }
+ try{
+   await poll()
+   assert.equal(messages.length,0)
+   count=2
+   await poll()
+   assert.equal(messages.length,2)
+   for(const [source,price,image] of [['wb-buyout','199 ₽',wb],['ozon-buyout','498 ₽',ozon]]){
+     const event=messages.find(e=>e.source===source)
+     assert.equal(event.total,price)
+     assert.equal(event.fromReport,false)
+     assert.equal(event.lines[0].name,'Товар')
+     assert.equal(event.lines[0].sku,'article')
+     assert.equal(event.lines[0].imageUrl,image)
+   }
+   assert.equal(a.db.buyoutWatch.queue.length,2)
+   a.w.close()
+   a=open(a.db,reply,bridge)
+   await poll()
+   assert.equal(messages.length,4)
+   for(const event of messages.slice(2))a.w.mobile.delivered(event.source+':'+event.id,true)
+   await poll()
+   assert.equal(messages.length,4)
+   epoch=0;count=3
+   await poll()
+   epoch=Date.now()
+   await poll()
+   assert.equal(messages.length,4)
+   count=4
+   await poll()
+   assert.equal(messages.length,6)
+   assert.ok(messages.slice(-2).every(e=>e.fromReport))
+   assert.equal(messages.slice(-2).find(e=>e.source==='ozon-buyout').total,'200 ₽')
+   count=3
+   await poll()
+   assert.equal(messages.length,6)
+   assert.equal(a.db.buyoutWatch.queue.length,0)
+   count=4
+   await poll()
+   assert.equal(messages.length,6)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})

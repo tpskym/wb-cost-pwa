@@ -93,6 +93,7 @@ class MainActivity: ComponentActivity() {
     companion object { @Volatile internal var visible:MainActivity?=null }
     private val historyPermission=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()){
         OrderWake.arm(app)
+        notificationRevision++
         app.engine?.refreshHistoryNotice()
     }
     internal fun askForHistoryNotifications(){
@@ -249,7 +250,7 @@ class MainActivity: ComponentActivity() {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=12.dp),
             verticalArrangement=Arrangement.spacedBy(16.dp)) {
             if(k.wb.isNotEmpty()||k.client.isNotEmpty())OrderControls(app,notificationRevision)
-            else Text("Новые заказы WB и Ozon · подключите WB или Ozon Seller",style=MaterialTheme.typography.titleMedium)
+            else Text("Заказы и выкупы · подключите WB или Ozon Seller",style=MaterialTheme.typography.titleMedium)
             Card(colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.secondaryContainer),
                 shape=MaterialTheme.shapes.medium) {
                 Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {

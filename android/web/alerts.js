@@ -12,10 +12,13 @@ export function orderAlerts(db,keys){
   const timestamp=r=>Date.parse(/(?:Z|[+-]\d\d:\d\d)$/.test(r.orderedAt)?r.orderedAt:r.orderedAt+'+03:00')
   const cancelled=r=>/отмен|возврат|не принят|cancel|return|not_accepted/i.test([r.status,r.substatus,r.rawStatus].join(' '))
   const key=(source,id)=>source+':'+id
+  const orderEpoch=()=>Android.orderEpoch?.()??1
   function prepare(){
     const before=db.orderOutbox
+    const epoch=orderEpoch()
+    db.orderOutbox=before.filter(item=>(item.epoch??1)===epoch)
     if(previous!==db.orderSnapshots && Android.ordersEnabled?.()){
-      const queue=new Map(before.map(item=>[item.key,item]))
+      const queue=new Map(db.orderOutbox.map(item=>[item.key,item]))
       for(const s of db.orderSnapshots){
         const prior=previous.find(p=>p.source===s.source)
         if(prior===s)continue
@@ -23,9 +26,9 @@ export function orderAlerts(db,keys){
         for(const row of s.rows){
           if(!row.orderedAt||seen.has(row.orderId)||cancelled(row))continue
           const time=timestamp(row)
-          if(!(time>=db.alertsSince&&time<=Date.now()))continue
+          if(!(time>=Math.max(db.alertsSince,epoch)&&time<=Date.now()))continue
           const id=key(s.source,row.orderId)
-          if(!queue.has(id))queue.set(id,{key:id,source:s.source,id:row.orderId})
+          if(!queue.has(id))queue.set(id,{epoch,key:id,source:s.source,id:row.orderId})
         }
       }
       db.orderOutbox=[...queue.values()]
@@ -34,13 +37,20 @@ export function orderAlerts(db,keys){
   }
   function delivered(id,ok){
     sending.delete(id)
+    const watch=db.buyoutWatch
+    if(watch?.queue.some(o=>o.key===id)){
+      if(!ok)return
+      const next={...watch,queue:watch.queue.filter(o=>o.key!==id)}
+      if(Android.save(JSON.stringify({...db,buyoutWatch:next})))db.buyoutWatch=next
+      return
+    }
     if(!ok||!db.orderOutbox.some(o=>o.key===id))return
     const next=db.orderOutbox.filter(o=>o.key!==id)
     // Do not call save() here: it also starts deliveries.
     if(Android.save(JSON.stringify({...db,orderOutbox:next})))db.orderOutbox=next
   }
   const photos=(...urls)=>[...new Set(urls.flat().map(mainPhoto).filter(Boolean))]
-  async function send(source,orders){
+  async function send(source,orders,epoch){
     const market=source.split('-')[0]
     const catalogue=new Map(db.products.map(p=>[p.sku,p]))
     const items=new Map()
@@ -58,10 +68,10 @@ export function orderAlerts(db,keys){
     for(const [id,rows] of orders){
       const lines=rows.map(r=>({...items.get(r.sku),quantity:r.quantity,price:r.price,currency:r.currency,
         status:r.status,substatus:r.substatus,shipmentAt:r.shipmentAt,eventAt:r.eventAt}))
-      const total=orderTotal(rows)
+      const total=rows[0].fromReport?orderTotal([{price:rows[0].reportTotal,quantity:1,currency:'RUB'}]):orderTotal(rows)
       const token=key(source,id)
       try{
-        Android.orderNotice(JSON.stringify({source,id,total,lines,orderedAt:rows[0].orderedAt,dateLabel:rows[0].dateLabel}))
+        Android.orderNotice(JSON.stringify({source,id,total,lines,epoch,fromReport:rows[0].fromReport,orderedAt:rows[0].orderedAt,dateLabel:rows[0].dateLabel}))
         if(!Android.noticeAck?.())delivered(token,true)
       }catch{sending.delete(token)}
     }
@@ -81,13 +91,29 @@ export function orderAlerts(db,keys){
         orders.set(o.id,rows)
       }
       if(!orders.size)continue
-      const task=send(s.source,orders).catch(()=>{
+      const task=send(s.source,orders,orderEpoch()).catch(()=>{
         for(const id of orders.keys())sending.delete(key(s.source,id))
       }).finally(()=>pending.delete(task))
       pending.add(task)
     }
   }
-  return {prepare,delivered,saved(checked){
+  function buyouts(events){
+    for(const market of ['wb','ozon']){
+      const orders=new Map()
+      for(const event of events){
+        if(event.market!==market||sending.has(event.key))continue
+        sending.add(event.key)
+        orders.set(event.id,[event.row])
+      }
+      if(!orders.size)continue
+      const source=market+'-buyout'
+      const task=send(source,orders,events[0].epoch).catch(()=>{
+        for(const id of orders.keys())sending.delete(key(source,id))
+      }).finally(()=>pending.delete(task))
+      pending.add(task)
+    }
+  }
+  return {prepare,delivered,buyouts,saved(checked){
     if(previous===db.orderSnapshots)return
     const changed=db.orderSnapshots.filter(s=>!previous.includes(s))
     previous=db.orderSnapshots
