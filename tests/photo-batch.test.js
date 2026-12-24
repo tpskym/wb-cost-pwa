@@ -207,3 +207,44 @@ test('Disk gives MP4 uploads three minutes and photos one minute',async t=>{
  for(const type of ['video/mp4','image/jpeg'])await disk.publish('demo',{number:1,file:new File(['example'],type==='video/mp4'?'demo.mp4':'demo.jpg',{type})});
  assert.deepEqual(delays.filter(n=>n>30000),[180000,60000]);
 });
+test('Ozon removes original slots while replacing others and keeps the color',()=>{
+ const ten={...before,images:Array.from({length:10},(_,i)=>'https://old/'+i)};
+ const next=Array.from({length:8},(_,i)=>'https://new/'+i);
+ const plan=next.map((_,i)=>({number:i+1}));
+ assert.deepEqual(ozonBody(ten,plan,next,[9,10]).items[0],{offer_id:'ABC',images:next,color_image:'https://color'});
+ assert.deepEqual(ozonBody(before,changes,['https://new'],[1]).items[0].images,['https://new','https://c']);
+ for(const remove of [[2],[1,1],[0],[4],[1.5]])assert.throws(()=>ozonBody(before,changes,['https://new'],remove));
+ assert.throws(()=>ozonBody(before,[],[],[1,2,3]));
+});
+test('removal alone rechecks live order without disk and never deletes on WB',async()=>{
+ const sent=[];
+ const client=galleryClient({},null,{pause,request:async(m,op,k,body)=>{
+  if(op==='info')return {items:[card]};
+  if(op==='status')return {result:{items:[{offer_id:'ABC',status:'imported'}]}};
+  sent.push(body);return {result:{task_id:23}};
+ }});
+ const row={before,sku:'ABC',market:'ozon',changes:[],remove:[2]};
+ await client.replace(row);
+ assert.deepEqual(sent[0].items[0].images,['https://a','https://c']);
+ await assert.rejects(client.replace({...row,market:'wb'}));
+ await assert.rejects(client.replace({...row,before:{...before,images:[...before.images].reverse()}}));
+ assert.equal(sent.length,1);
+});
+test('Ozon deletion preview requires a fresh approval after changes',async t=>{
+ const {window}=new JSDOM('<main></main>');
+ const doc=window.document,$=id=>doc.querySelector('#pb-'+id);
+ window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ const oldFetch=globalThis.fetch;
+ t.after(()=>globalThis.fetch=oldFetch);
+ globalThis.fetch=async()=>Response.json({items:[card]});
+ attachPhotos(doc.querySelector('main'),()=>[{sku:'ABC'}],()=>({ozonClient:'123',ozonKey:'oz'}));
+ doc.querySelector('button').click();$('oz').click();
+ $('product').value='0';$('product').dispatchEvent(new window.Event('change',{bubbles:true}));
+ assert.equal($('check').disabled,false);
+ await $('check').onclick();
+ const boxes=doc.querySelectorAll('.pb-gallery input');
+ boxes[0].click();$('agree').click();assert.equal($('send').disabled,false);
+ assert.equal(doc.querySelector('[alt="Итог № 1"]').getAttribute('src'),'https://b');
+ boxes[1].click();assert.equal($('agree').checked,false);
+ boxes[2].click();$('agree').click();assert.equal($('send').disabled,true);
+});

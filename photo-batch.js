@@ -49,13 +49,22 @@ export function snapshot(market,sku,cards){
  check(new Set(images).size===images.length,'Дубли в галерее Ozon');
  return {id,sku,images,images360:links(card.images360),color_image:color[0]||''};
 }
-export function ozonBody(before,changes,urls){
- const images=[...before.images];
- check(urls.length===changes.length&&changes.length>0,'Нет ссылок на фото');
+export function galleryOrder(before,changes,remove=[]){
+ const order=before.images.map((_,i)=>i+1);
+ const selected=[...remove,...changes.map(c=>c.number)];
+ check(selected.length&&selected.every(n=>Number.isInteger(n)&&n>=1&&n<=order.length),'Выберите существующие фото');
+ check(new Set(selected).size===selected.length,'Укажите разные номера для замены и удаления');
+ check(remove.length<order.length,'Оставьте хотя бы одно фото');
+ return order.filter(n=>!remove.includes(n));
+}
+export function ozonBody(before,changes,urls,remove=[]){
+ const order=galleryOrder(before,changes,remove);
+ const slots=[...before.images];
+ check(urls.length===changes.length,'Нет ссылок на фото');
  changes.forEach(({number},i)=>{
-  check(number>=1&&number<=images.length&&Number.isInteger(number),'Нет такого слайда');
-  images[number-1]=urls[i];
+  slots[number-1]=urls[i];
  });
+ const images=order.map(n=>slots[n-1]);
  links(images);
  check(before.sku&&images.length<=50&&!before.images360.length,'Ozon v2 · проверьте артикул, число фото и наличие 360°');
  return {items:[{offer_id:before.sku,images,...(before.color_image?{color_image:before.color_image}:{})}]};
@@ -119,7 +128,11 @@ export function galleryClient(keys,disk,{request=marketRequest,upload=uploadWBPh
   return snapshot(market,sku,data.items||data.result?.items||[]);
  }
  async function replace(row,notify=()=>{}){
-  const {before,market,changes,sku}=row;
+  const {before,market,changes,sku,remove=[]}=row;
+  if(remove.length){
+   check(market==='ozon','Удаление доступно только для Ozon');
+   galleryOrder(before,changes,remove);
+  }
   const unchanged=async()=>{
    check(JSON.stringify(await read(row))===JSON.stringify(before),'Галерея изменилась. Проверьте заново.');
   };
@@ -142,7 +155,7 @@ export function galleryClient(keys,disk,{request=marketRequest,upload=uploadWBPh
    }
    await unchanged();
    notify('Отправка в Ozon');
-   const result=await request('ozon','importPictures',keys,ozonBody(before,changes,urls));
+   const result=await request('ozon','importPictures',keys,ozonBody(before,changes,urls,remove));
    const task=Number(result.result?.task_id??result.task_id);
    check(Number.isSafeInteger(task)&&task>0,'Нет номера задания Ozon. Проверьте результат перед повтором.');
    for(let attempt=0;attempt<10;attempt++){

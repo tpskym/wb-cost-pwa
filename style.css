@@ -1962,3 +1962,9 @@ dialog.buyout-costs{width:min(760px,94vw);max-height:88dvh;overflow:hidden;paddi
 .model-updates legend{max-width:100%;overflow-wrap:anywhere;font-weight:650}
 .model-updates small{font-size:13px;display:block;color:#52675b;line-height:1.5}
 .model-updates label:focus-within{outline:2px solid #47755d;outline-offset:-2px}
+
+.photo-batch .pb-gallery{flex-wrap:wrap}
+.photo-batch .pb-gallery label{display:flex;align-items:center;min-height:44px;gap:6px;margin:0;cursor:pointer}
+.photo-batch .pb-gallery .pb-mark a{border-color:#b55c24}
+.photo-batch .pb-gallery div:has(:checked) label{color:#a12718;font-weight:700}
+.photo-batch .pb-strip>img{flex:none}

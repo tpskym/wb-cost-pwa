@@ -1,5 +1,5 @@
 import {actionIcon} from './listing-fields.js?v=0.2.392';
-import {mapPhotos,diskClient,galleryClient} from './photo-batch.js?v=0.2.521';
+import {galleryOrder,mapPhotos,diskClient,galleryClient} from './photo-batch.js?v=0.2.559';
 
 const key='workshop-marketplace-keys-v1';
 const legacy='workshop-yandex-disk-photos';
@@ -143,7 +143,9 @@ function openPhotos(products,keys,document,onOpenSettings){
   const label=count?(single?files[0].name:files[0].webkitRelativePath?.split('/')[0]||'Папка'):'';
   $('selection').textContent=count?label+' · файлов: '+count:(single?'Фото не выбраны':'Папка не выбрана');
   $('reset').hidden=!count;
-  $('check').disabled=!count||!($('wb').checked||$('oz').checked);
+  const cleanup=single&&!count&&$('oz').checked&&!$('wb').checked;
+  if(cleanup)$('hint').textContent='Для удаления без замены сразу нажмите «Сверить с площадками». Для замены выберите файлы с номерами.';
+  $('check').disabled=!cleanup&&(!count||!($('wb').checked||$('oz').checked));
  }
  field.oninput=field.onchange=reset;
  $('reset').onclick=options.onchange=()=>{$('files').value=$('dir').value='';reset();};
@@ -187,7 +189,23 @@ function openPhotos(products,keys,document,onOpenSettings){
    block.append(row.status);$('preview').append(block);
    return;
   }
-  const controls=[];
+  const controls=[],final=document.createElement('div');
+  row.remove=[];
+  if(row.market==='ozon'){
+   final.className='pb-strip';
+   strip.classList.add('pb-gallery');
+   Array.from(strip.children).forEach((tile,i)=>{
+    const cell=document.createElement('div'),label=document.createElement('label'),input=document.createElement('input');
+    input.type='checkbox';
+    input.setAttribute('aria-label','Удалить фото '+(i+1)+' · '+row.sku);
+    input.onchange=()=>{
+     row.remove=Array.from(strip.querySelectorAll('input')).flatMap((el,n)=>el.checked?[n+1]:[]);
+     validate();
+    };
+    tile.replaceWith(cell);label.append(input,' Удалить');cell.append(tile,label);
+   });
+   block.append('Итоговый порядок',final);
+  }
   const validate=()=>{
    const occupied=new Set();
    let valid=true;
@@ -200,6 +218,19 @@ function openPhotos(products,keys,document,onOpenSettings){
    Array.from(strip.children).forEach((el,i)=>el.classList.toggle('pb-mark',occupied.has(i+1)));
    row.valid=valid;
    row.status.textContent=valid?'Остальные фото сохранят свои позиции':'Выберите разные существующие позиции для всех замен';
+   if(row.market==='ozon'){
+    final.replaceChildren();
+    try{
+     const order=galleryOrder(row.before,row.changes,row.remove);
+     if(row.before.images360.length)throw Error('Изменение фото заблокировано для защиты 360°');
+     for(const n of order){
+      const src=controls.find(c=>c.change.number===n)?.url||row.before.images[n-1];
+      final.append(image(src,'Итог № '+(final.children.length+1)));
+     }
+     row.status.textContent='Останется фото — '+order.length+'. Первое станет обложкой.'+(row.remove.length?' Удалить № '+row.remove.join(', '):'');
+    }catch(error){row.valid=false;row.status.textContent=error.message;}
+    updateSummary();
+   }
    $('agree').checked=false;$('send').disabled=true;
   };
   for(const change of row.changes){
@@ -211,7 +242,7 @@ function openPhotos(products,keys,document,onOpenSettings){
    row.before.images.forEach((_,i)=>select.add(new document.defaultView.Option('Фото № '+(i+1),String(i+1))));
    if(!row.before.images[change.number-1])change.number=0;
    select.value=String(change.number);
-   controls.push({change,old});
+   controls.push({change,old,url});
    select.onchange=()=>{change.number=Number(select.value);validate();};
    line.append(select,old,'→',image(url,'Будет'),change.file.name);
    block.append(line);
@@ -225,7 +256,8 @@ function openPhotos(products,keys,document,onOpenSettings){
 
   const scope=options.value,single=$('dir').hidden;
   const selection=single?[items[Number(scope)]]:items.filter(p=>scope==='all'||scope==='group:'+p.productGroup);
-  const plans=mapPhotos($(single?'files':'dir').files,selection,single);
+  const plans=single&&markets.length===1&&markets[0]==='ozon'&&!$('files').files.length
+   ?[{sku:selection[0].sku.trim(),changes:[]}]:mapPhotos($(single?'files':'dir').files,selection,single);
   const disk=diskClient(session);
   client=galleryClient(keys,disk);
   const errors=[],state=new Map(markets.map(m=>[m,'ожидание']));
@@ -246,22 +278,27 @@ function openPhotos(products,keys,document,onOpenSettings){
    state.set(market,'проверено '+plans.length);progress();
   }));
   if(errors.length)throw Error('Проверено '+rows.length+' из '+(plans.length*markets.length)+'. Отправка отключена. '+errors.join(' / '));
-  if($('oz').checked&&!session)throw Error('Галереи загружены. Для отправки в Ozon подключите Яндекс Диск в разделе «API и доступы».');
+  if($('oz').checked&&!session&&plans.some(p=>p.changes.length))throw Error('Галереи загружены. Для отправки в Ozon подключите Яндекс Диск в разделе «API и доступы».');
   message('Проверено карточек — '+rows.length+'. Проверьте каждую пару ниже.');
-  $('send').textContent=rows.some(r=>r.initial)?'Подтвердить отправку':'Подтвердить замену';
-  $('summary').textContent='Фотографий к отправке — '+rows.reduce((n,r)=>n+r.changes.length,0)+'. '+($('oz').checked?'Файлы сохранятся в /Мастерская/Ozon на вашем Диске. Ozon получит временные ссылки для скачивания. ':'')+'Не закрывайте вкладку во время отправки.';
+  updateSummary();
   $('docs').hidden=!rows.some(r=>r.initial);
   $('approval').hidden=false;
  });
+ function updateSummary(){
+  const removed=rows.reduce((n,r)=>n+(r.remove?.length||0),0);
+  $('send').textContent=removed?'Подтвердить изменения и удаление ('+removed+')':rows.some(r=>r.initial)?'Подтвердить отправку':'Подтвердить замену';
+  $('summary').textContent=(removed?'Из галерей Ozon будут удалены фото — '+removed+'. ':'')+'Фотографий к отправке — '+rows.reduce((n,r)=>n+r.changes.length,0)+'. '+($('oz').checked&&rows.some(r=>r.changes.length)?'Файлы сохранятся в /Мастерская/Ozon на вашем Диске. Ozon получит временные ссылки для скачивания. ':'')+'Не закрывайте вкладку во время отправки.';
+ }
  const messageText=row=>row.market.toUpperCase()+' · '+row.sku;
  $('agree').onchange=()=>{$('send').disabled=!$('agree').checked||!rows.every(r=>r.valid);};
  async function verify(){
   for(const row of rows.filter(r=>r.started)){
    try{
     const after=await client.read(row);
-    const changed=new Set(row.changes.map(c=>c.number-1));
-    const same=after.color_image===row.before.color_image&&JSON.stringify(after.images360)===JSON.stringify(row.before.images360)&&after.id===row.before.id&&after.images.length===(row.initial?row.changes.length:row.before.images.length)&&after.images.every((url,i)=>changed.has(i)||row.before.images[i]===url);
-    row.status.replaceChildren(row.report+' · '+(!same?'Проверьте состав галереи':row.changes.every(c=>after.images[c.number-1]!==row.before.images[c.number-1])?'Ссылки обновились. Сверьте фото':'Обновление пока не подтверждено'));
+    const order=row.market==='ozon'?galleryOrder(row.before,row.changes,row.remove):Array.from({length:row.initial?row.changes.length:row.before.images.length},(_,i)=>i+1);
+    const changed=new Set(row.changes.map(c=>order.indexOf(c.number)));
+    const same=after.color_image===row.before.color_image&&JSON.stringify(after.images360)===JSON.stringify(row.before.images360)&&after.id===row.before.id&&after.images.length===order.length&&after.images.every((url,i)=>changed.has(i)||row.before.images[order[i]-1]===url);
+    row.status.replaceChildren(row.report+' · '+(!same?'Проверьте состав галереи':[...changed].every(i=>!row.before.images.includes(after.images[i]))?'Ссылки обновились. Сверьте фото':'Обновление пока не подтверждено'));
     for(const i of changed)if(after.images[i])row.status.append(' № '+(i+1),image(after.images[i],'Сейчас'));
    }catch{row.status.textContent=row.report+' · Не удалось проверить результат';}
   }
@@ -269,13 +306,13 @@ function openPhotos(products,keys,document,onOpenSettings){
  $('refresh').onclick=run(verify);
  $('send').onclick=run(async()=>{
   if(!$('agree').checked||$('approval').hidden||!rows.every(r=>r.valid))return;
-  if(rows.some(row=>row.market==='ozon')){
+  if(rows.some(row=>row.market==='ozon'&&row.changes.length)){
    message('Проверяем Яндекс Диск перед отправкой…');
    try{await diskClient(session).test();}
    catch(error){throw Error(error.message+' Изменения не отправлены.');}
    if(!$('agree').checked||!rows.every(r=>r.valid))return;
   }
-  $('preview').querySelectorAll('select').forEach(el=>el.disabled=true);
+  $('preview').querySelectorAll('select,input').forEach(el=>el.disabled=true);
   $('approval').hidden=true;
   let count=0;
   for(const row of rows){
