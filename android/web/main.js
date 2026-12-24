@@ -1,3 +1,4 @@
+import {organizeReport} from "./report-controls.js"
 import {profitPage} from './profit.js'
 import {orderPages} from './inbox.js'
 import {mainPhoto} from 'pwa/marketplace-metrics.js'
@@ -175,6 +176,7 @@ function show(tab,report,openDaily=false,month=0){
     // buttons for switching panels without remounting or losing filters.
     analytics.querySelector('.analytics-report-picker')?.remove()
   }else if(report!==state.report)analytics.querySelector('[data-analytics-report="'+CSS.escape(report)+'"]')?.click()
+  organizeReport(analytics.querySelector('[data-analytics-report-panel]:not([hidden])'))
   if(openDaily && report==='accruals'){
     const form=analytics.querySelector('.ozon-analytics form')
     const today=dayKey(new Date())

@@ -2218,3 +2218,40 @@ test('Переходы · повтор отчёта, быстрый перехо
    assert.equal(starts,initial+2)
  }finally{w.close()}
 })
+
+test('Аналитика Android · дополнительные команды и фильтры сохраняются при смене отчёта',async()=>{
+ const {w,errors}=open(base())
+ try{
+  const d=w.document,show=id=>w.mobile.show(1,id)
+  show('accruals')
+  const form=d.querySelector('#analytics-refresh').form
+  const toggle=form.querySelector('.report-more-toggle')
+  const commands=d.getElementById(toggle.getAttribute('aria-controls'))
+  assert.ok(commands.hidden)
+  form.elements.from.value=day(-2)
+  toggle.click()
+  assert.equal(commands.hidden,false)
+  assert.equal(commands.querySelector('[data-queue-history=money]').form,form)
+  commands.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}))
+  assert.equal(toggle.getAttribute('aria-expanded'),'false')
+  d.querySelector('[data-analytics-mode=weeks]').click()
+  show('clusters')
+  assert.equal(d.querySelector('[data-clusters-stocks]').form,d.querySelector('#ozon-clusters-refresh').form)
+  show('funnel')
+  assert.ok(d.querySelector('[data-funnel-market]').closest('.report-switch'))
+  show('promotion')
+  const ads=d.querySelector('[data-promotion-section=daily]')
+  ads.querySelector('.report-more-toggle').click()
+  for(const key of ['data-promotion-month','data-refresh-performance-last','data-queue-history','data-toggle-archived']){
+   assert.ok(ads.querySelector('.report-commands:not([hidden]) ['+key+']'))
+  }
+  show('accruals')
+  assert.equal(form.elements.from.value,day(-2))
+  assert.equal(d.querySelector('[data-analytics-mode=weeks]').getAttribute('aria-pressed'),'true')
+  assert.equal(form.querySelectorAll('.report-more-toggle').length,1)
+  for(let i=0;i<100&&d.querySelector('[data-funnel-stop]:not([hidden]),[data-load-performance]:disabled');i++)
+   await new Promise(resolve=>setTimeout(resolve,10))
+  assert.equal(d.querySelector('[data-funnel-stop]:not([hidden]),[data-load-performance]:disabled'),null)
+  assert.deepEqual(errors,[])
+ }finally{w.close()}
+})

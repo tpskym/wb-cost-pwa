@@ -336,7 +336,7 @@ class NoticeCheck: Instrumentation() {
             }
             runOnMainSync{app.navigate(1,"accruals")}
             check(js("document.querySelector('.finance-history').hidden")=="true")
-            for((report,tone) in listOf("promotion" to "promotion","funnel" to "analytics","product-orders" to "orders")){
+            for((report,tone) in listOf("accruals" to "finance","promotion" to "promotion","clusters" to "analytics","funnel" to "analytics","product-orders" to "orders")){
                 runOnMainSync{app.navigate(1,report)}
                 Thread.sleep(800)
                 check(js("document.body.dataset.tone")=="\"$tone\"")

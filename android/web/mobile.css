@@ -564,3 +564,79 @@ html.motion-off .mobile *,html.motion-off .mobile *::before,html.motion-off .mob
 .mobile #analytics-workspace :is(.product-orders-actions,.analytics-heading) button{
   background:var(--chip);color:var(--accent);border:0;border-radius:24px
 }
+
+/* Android report filters, switches and commands */
+#analytics-workspace .compact-report .report-switch{
+ display:flex;align-items:end;gap:8px;margin:0 0 12px
+}
+#analytics-workspace .compact-report .analytics-controls .report-switch{margin:0}
+#analytics-workspace .compact-report .report-switch>:first-child{flex:1;min-width:0;margin:0}
+#analytics-workspace .compact-report .report-access{
+ flex:none;display:grid;place-items:center;width:48px;height:48px;padding:0;
+ background:var(--wash);color:var(--accent);border:0;border-radius:50%
+}
+#analytics-workspace .compact-report :is(.analytics-view,.funnel-tabs){
+ display:grid;grid-auto-flow:column;grid-template-columns:none;grid-auto-columns:minmax(0,1fr);
+ gap:5px;margin:0 0 14px;overflow:visible
+}
+#analytics-workspace .compact-report :is(.analytics-view,.funnel-tabs) button{
+ padding:8px 3px;font-size:14px;min-width:0;border-radius:24px
+}
+#analytics-workspace .compact-report .report-dates{
+ display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:8px
+}
+#analytics-workspace .compact-report .report-dates:has(>label[hidden]){display:none}
+#analytics-workspace .compact-report .report-dates label,
+#analytics-workspace .compact-report .promotion-campaign-control{
+ display:grid;gap:6px;min-width:0;font:500 14px/1.35 Roboto,system-ui,sans-serif;color:var(--caption)
+}
+#analytics-workspace .compact-report .report-dates input{
+ width:100%;min-width:0;padding:8px;font-size:14px;box-sizing:border-box
+}
+#analytics-workspace .compact-report :is(.funnel-actions,.promotion-actions,.report-commands){
+ display:grid;grid-template-columns:minmax(0,1fr);gap:10px;justify-items:stretch
+}
+#analytics-workspace .compact-report .funnel-actions .funnel-tabs{margin:0}
+#analytics-workspace .compact-report .report-load{
+ display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px
+}
+#analytics-workspace .compact-report .report-more-toggle{
+ background:var(--chip);color:var(--accent);border:0;padding:10px 14px
+}
+#analytics-workspace .compact-report .report-more-toggle:after{
+ content:"";display:inline-block;width:7px;height:7px;margin:0 2px 3px 10px;
+ border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg)
+}
+#analytics-workspace .compact-report .report-more-toggle[aria-expanded=true]:after{transform:rotate(225deg);margin-bottom:0}
+#analytics-workspace .compact-report .report-commands{
+ border-radius:18px;background:var(--wash);gap:0;padding:0 12px
+}
+#analytics-workspace .compact-report .report-commands button{
+ text-align:left;padding:10px 4px;background:none;color:var(--accent);border:0;border-radius:0
+}
+#analytics-workspace .compact-report .report-commands button+button{border-top:1px solid var(--chip)}
+#analytics-workspace .compact-report .analytics-cluster-actions{
+ display:grid;grid-template-columns:1fr 1.2fr;gap:8px
+}
+#analytics-workspace .compact-report .analytics-cluster-actions :is(span,[data-clusters-stop]){grid-column:1/-1}
+#analytics-workspace .compact-report .analytics-cluster-actions button{padding-inline:6px}
+#analytics-workspace .compact-report [data-clusters-stocks]{background:var(--chip);color:var(--accent);border:0}
+#analytics-workspace .compact-report .promotion-campaign-control button{
+ width:100%;text-align:left;background:var(--wash);color:var(--accent);border-radius:16px
+}
+#analytics-workspace .compact-report [data-promotion-section=daily]:has(.report-commands[hidden]) [data-performance-setup]:not([open]){display:none}
+#analytics-workspace .compact-report .promotion-result-tabs{margin-top:16px}
+#analytics-workspace .compact-report .analytics-controls :is(.report-load,.analytics-cluster-actions,.funnel-tabs)>button:not([data-clusters-stop]){grid-column:auto}
+#analytics-workspace .compact-report .promotion-campaign-control{width:100%}
+#analytics-workspace .compact-report :is(.analytics-view,.funnel-tabs) button{
+ background:transparent;color:var(--caption);border:1px solid var(--chip)
+}
+.mobile #analytics-workspace .compact-report :is(.analytics-view,.funnel-tabs) button:is([aria-pressed=true],[aria-selected=true]){
+ background:var(--chip);color:var(--accent);border:1px solid var(--accent)
+}
+#analytics-workspace .compact-report .report-load button{padding-inline:10px}
+#analytics-workspace .compact-report .primary{background:var(--accent);color:white}
+@media(max-width:343px){
+ #analytics-workspace .compact-report .analytics-controls{padding:12px}
+ #analytics-workspace .compact-report .report-dates input{padding-inline:5px}
+}
