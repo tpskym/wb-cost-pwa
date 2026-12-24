@@ -316,3 +316,10 @@ test('full gallery grows 8 to 9, preserving order and color and rejecting gaps',
  await client.replace(row);
  assert.deepEqual(sent,[1,2,3,4,5,6,7,8,9]);
 });
+test('gallery verification compares content in order and separates unavailable files',async()=>{
+ const {checkPhotoOrder}=await import('../gallery-update.js');
+ const compare=async(a,b)=>{if(!a)throw Error('offline');return a===b;};
+ assert.equal(await checkPhotoOrder(['a','b','c'],['a','b','c'],compare),'Совпало фото 3 из 3');
+ assert.equal(await checkPhotoOrder(['a','b','c',null],['a','c','b','d'],compare),'Совпало фото 1 из 4 · отличаются № 2, 3 · недоступны № 4');
+ await assert.rejects(checkPhotoOrder(['a'],[],compare));
+});

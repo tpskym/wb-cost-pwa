@@ -236,3 +236,15 @@ function unchanged(a,b){
  };
  return order(a)===order(b);
 }
+
+export async function checkPhotoOrder(images,files,compare=match){
+ const different=[],unavailable=[];
+ if(!images.length||images.length!==files.length)throw Error('Разное число фото');
+ for(let i=0;i<images.length;i++){
+  try{if(!await compare(images[i],files[i]))different.push(i+1);}
+  catch{unavailable.push(i+1);}
+ }
+ return 'Совпало фото '+(images.length-different.length-unavailable.length)+' из '+images.length+
+  (different.length?' · отличаются № '+different.join(', '):'')+
+  (unavailable.length?' · недоступны № '+unavailable.join(', '):'');
+}

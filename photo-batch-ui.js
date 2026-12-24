@@ -1,3 +1,4 @@
+import {checkPhotoOrder} from './gallery-update.js?v=0.2.566';
 import {actionIcon,confirmAction} from './listing-fields.js?v=0.2.392';
 import {fullGallery,galleryOrder,mapPhotos,diskClient,galleryClient} from './photo-batch.js?v=0.2.565';
 
@@ -292,6 +293,7 @@ function openPhotos(products,keys,document,onOpenSettings){
    ?[{sku:selection[0].sku.trim(),changes:[]}]:mapPhotos($(single?'files':'dir').files,selection,single);
   const disk=diskClient(session);
   client=galleryClient(keys,disk);
+  const comparePhotos=typeof createImageBitmap==='function';
   const errors=[],state=new Map(markets.map(m=>[m,'ожидание']));
   const progress=()=>message(Array.from(state,([m,value])=>m.toUpperCase()+' · '+value).join(' — '));
   await Promise.all(markets.map(async market=>{
@@ -303,6 +305,12 @@ function openPhotos(products,keys,document,onOpenSettings){
      row.initial=!row.before.images.length;
      row.expand=!row.initial&&row.changes.length>row.before.images.length;
      rows.push(row);show(row);
+     if(comparePhotos&&row.changes.length===row.before.images.length&&row.changes.every((c,i)=>c.number===i+1)){
+      const note=document.createElement('p');
+      row.status.before(note);
+      note.textContent='Сравнение с исходной нумерацией файлов…';
+      note.textContent='По номерам файлов · '+await checkPhotoOrder(row.before.images,row.changes.map(c=>c.file));
+     }
     }catch(error){
      const reason=market.toUpperCase()+' · '+plan.sku+' · '+error.message;
      errors.push(reason);state.set(market,'ошибка');progress();return;
@@ -331,7 +339,9 @@ function openPhotos(products,keys,document,onOpenSettings){
     const order=row.market==='ozon'?galleryOrder(row.before,row.changes,row.remove,row.expand):Array.from({length:row.initial||row.expand?row.changes.length:row.before.images.length},(_,i)=>i+1);
     const changed=new Set(row.changes.map(c=>order.indexOf(c.number)));
     const same=after.color_image===row.before.color_image&&JSON.stringify(after.images360)===JSON.stringify(row.before.images360)&&after.id===row.before.id&&after.images.length===order.length&&after.images.every((url,i)=>changed.has(i)||row.before.images[order[i]-1]===url);
-    row.status.replaceChildren(row.report+' · '+(!same?'Проверьте состав галереи':[...changed].every(i=>!row.before.images.includes(after.images[i]))?'Ссылки обновились. Сверьте фото':'Обновление пока не подтверждено'));
+    const full=same&&changed.size===order.length&&!row.remove?.length&&typeof createImageBitmap==='function';
+    const result=full?await checkPhotoOrder(after.images,order.map(n=>row.changes.find(c=>c.number===n).file)):'';
+    row.status.replaceChildren(row.report+' · '+(result||(!same?'Проверьте состав галереи':[...changed].every(i=>!row.before.images.includes(after.images[i]))?'Ссылки обновились. Сверьте фото':'Обновление пока не подтверждено')));
     for(const i of changed)if(after.images[i])row.status.append(' № '+(i+1),image(after.images[i],'Сейчас'));
    }catch{row.status.textContent=row.report+' · Не удалось проверить результат';}
   }
