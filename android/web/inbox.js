@@ -45,7 +45,7 @@ function noticeCard(order){
   meta.append(node('span','notice-read',order.read?'Прочитано':'Не прочитано'),node('time','',stamp(order.sentAt)))
   card.append(head,meta,product(order.lines[0]))
   const footer=node('span','notice-footer')
-  footer.append(node('span','','№ '+order.id),node('b','',(order.lines.length>1?'Ещё '+(order.lines.length-1)+' · ':'')+'Открыть ›'))
+  footer.append(node('span','','№ '+order.id),node('b','',(order.positions>order.lines.length?'Показано '+order.lines.length+' из '+order.positions+' · ':order.lines.length>1?'Ещё '+(order.lines.length-1)+' · ':'')+'Открыть ›'))
   card.append(footer)
   return card
 }
@@ -120,6 +120,7 @@ export function orderPages(db,sales){
     if(time)card.append(node('small','',(first.dateLabel||'Создано')+' · '+time))
     if(!rows.length)card.append(node('p','','Сохранённые данные на момент уведомления'))
     const lines=rows.length?rows:saved.lines
+    if(!rows.length&&saved.positions>lines.length)card.append(node('p','','Показано '+lines.length+' из '+saved.positions+' позиций. Обновите заказы для полного списка.'))
     const catalogue=new Map(db.products.map(p=>[p.sku,p]))
     for(const line of lines){
       const p=catalogue.get(line.sku),old=saved?.lines.find(r=>r.sku===line.sku)

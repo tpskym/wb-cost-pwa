@@ -21,7 +21,6 @@ import java.util.concurrent.Executors
 
 private const val origin="https://appassets.androidplatform.net/"
 private val pool=Executors.newFixedThreadPool(5)
-private val notices=Executors.newFixedThreadPool(3)
 private val routes=mapOf(
     "marketplace-api.wildberries.ru" to setOf("/api/v3/orders","/api/v3/orders/status"),
     "statistics-api.wildberries.ru" to setOf("/api/v1/supplier/orders","/api/v1/supplier/sales"),
@@ -52,10 +51,8 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
     private val pendingCosts=mutableListOf<()->Unit>()
     private var dark=false
     private var queuedCatalogue=false
-    private var queuedTest=false
     @Volatile private var closed=false
     @Volatile private var bearer=""
-    private val deliveries=java.util.concurrent.ConcurrentLinkedQueue<java.util.concurrent.Future<*>>()
     private val waiters=mutableListOf<ReportRun>()
     @Volatile private var activeScope:String?=null
     @Volatile private var scopedLaunch=false
@@ -92,7 +89,6 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
                 pendingCosts.clear()
                 running?.let { startHistory(it) }
                 if(queuedCatalogue) catalogue()
-                if(queuedTest)testNotice()
                 if(waiters.isNotEmpty()) startSync()
             }
         }
@@ -149,10 +145,6 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
             }
         }
     }
-    fun testNotice(){
-        queuedTest=!ready
-        if(ready)eval("window.mobile.testNotice()")
-    }
     fun catalogue(){if(ready)eval("window.mobile.catalogue()") else queuedCatalogue=true}
     private fun startSync(){
         if(activeScope!=null||waiters.isEmpty())return
@@ -163,7 +155,6 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
     }
     fun sync(run:ReportRun){
         // Only identical requests can share completion and the order-check result.
-        run.orderResult=waiters.firstOrNull{it.scope==run.scope}?.orderResult
         waiters.add(run)
         if(!ready)scopedLaunch=waiters.first().scope.isNotEmpty()
         else startSync()
@@ -275,45 +266,9 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
         @JavascriptInterface fun allSales(){post{app.navigate(0)}}
         @JavascriptInterface fun financeHistory(){post{app.navigate(1,"finance")}}
         @JavascriptInterface fun settings(){post{app.navigate(2)}}
-        @JavascriptInterface fun orderEpoch()=if(closed)0L else OrderNotice.epoch(app,OrderNotice.channel)
-        @JavascriptInterface fun buyoutEpoch()=if(closed)0L else OrderNotice.epoch(app,OrderNotice.purchases)
-        @JavascriptInterface fun ordersEnabled()=orderEpoch()>0
         @JavascriptInterface fun inBackground()=MainActivity.visible==null
         @JavascriptInterface fun ordersOnly()=!app.hasWidgets()
-        @JavascriptInterface fun orderCheck(completed:Int,total:Int,issues:String){
-            if(closed||total<=0)return
-            val result=when(completed){
-                total->"Проверены все схемы ($total)"
-                0->"Не удалось проверить заказы"
-                else->"Проверено схем: $completed из $total"
-            }
-            val detail=if(issues.isBlank())result else result+"\n"+issues.take(200)
-            OrderChecks.record(app,keys.space,detail)
-            post{waiters.filter{it.scope.isEmpty()}.forEach{it.orderResult=detail}}
-        }
-        @JavascriptInterface fun testNotice(line:String){
-            if(closed)return
-            notices.execute{
-                if(!closed)runCatching{
-                    val sample=JSONObject().put("source","test").put("id","sample")
-                        .put("lines",org.json.JSONArray().put(JSONObject(line)))
-                    OrderNotice.show(app,keys.space,sample,true)
-                }
-            }
-        }
-        @JavascriptInterface fun noticeAck()=true
-        @JavascriptInterface fun orderNotice(json:String){
-            if(closed)return
-            val order=JSONObject(json)
-            val token=JSONObject.quote(order.getString("source")+":"+order.getString("id"))
-            deliveries.removeIf{it.isDone}
-            deliveries.add(notices.submit {
-                val ok=!closed&&runCatching{OrderNotice.show(app,keys.space,order)}.getOrDefault(false)
-                post{eval("window.mobile.delivered($token,$ok)")}
-            })
-        }
         @JavascriptInterface fun finished(started:Long,retrySeconds:Int,scope:String){
-            val batch=deliveries.toList()
             post{
                 // A foreground startup refresh may already have owned the WebView.
                 val completed=waiters.filter{it.scope==scope}
@@ -323,12 +278,7 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
                     startSync()
                 }
                 if(scope.isEmpty())app.refreshWidgets()
-                if(batch.isEmpty())completed.forEach{it.finish(retrySeconds)}
-                else notices.execute{
-                    for(task in batch)runCatching{task.get(10,java.util.concurrent.TimeUnit.SECONDS)}
-                    deliveries.removeAll(batch.toSet())
-                    completed.forEach{it.finish(retrySeconds)}
-                }
+                completed.forEach{it.finish(retrySeconds)}
             }
         }
         @JavascriptInterface fun orderPause(id:Int,ms:Int){

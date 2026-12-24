@@ -54,10 +54,6 @@ class NoticeCheck: Instrumentation() {
                 }
                 error("Missing test notifications")
             }
-            if(workerOnly){
-                checkScheduledOrder(app,result)
-                return@runCatching
-            }
             if(financeOnly){
                 val today=java.time.LocalDate.now(java.time.ZoneId.of("Europe/Moscow"))
                 val data=JSONObject("""{"finance":{"wbCredit":10200,"wbHeld":1500,"ozonCredit":31700,"ozonHeld":15125,"cost":3747,"tax":1200,"taxRate":4,"net":20328}}""")
@@ -161,27 +157,20 @@ class NoticeCheck: Instrumentation() {
             val run=ReportRun()
             runOnMainSync{app.keys=keys; app.reports().sync(run)}
             check(run.done.await(35,TimeUnit.SECONDS)){"sync timeout"}
-            check(run.orderResult=="Проверены все схемы (2)"){"check result: "+run.orderResult}
-            val work=androidx.work.WorkManager.getInstance(app)
-            val probe=OrderProbe.schedule(app)
-            val info=work.getWorkInfoById(probe).get(5,TimeUnit.SECONDS)
-            check(info?.initialDelayMillis==600000L){"probe delay: "+info?.initialDelayMillis}
-            check(OrderProbe.status(app)?.contains("запланирован")==true)
-            work.cancelWorkById(probe).result.get(5,TimeUnit.SECONDS)
-            // Exercise the same worker immediately, independently of the scheduler delay assertion.
-            val immediate=androidx.work.OneTimeWorkRequestBuilder<OrderProbe>()
-                .setInputData(androidx.work.workDataOf("space" to keys.space,"due" to System.currentTimeMillis())).build()
-            app.getSharedPreferences("order-checks",0).edit().putString("probe-id-"+keys.space,immediate.id.toString()).apply()
-            work.enqueue(immediate).result.get(5,TimeUnit.SECONDS)
-            for(i in 1..100){
-                if(work.getWorkInfoById(immediate.id).get(5,TimeUnit.SECONDS)?.state?.isFinished==true)break
-                Thread.sleep(100)
+            check(nm.activeNotifications.none{it.id==91}){"local push"}
+            val secret=ByteArray(32).also{java.security.SecureRandom().nextBytes(it)}
+            val config=JSONObject().put("space",keys.space).put("key",android.util.Base64.encodeToString(secret,2))
+            fun event(source:String):String {
+                val cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(javax.crypto.Cipher.ENCRYPT_MODE,javax.crypto.spec.SecretKeySpec(secret,"AES"))
+                val event=JSONObject("""{"source":"$source","id":"fixture","total":"498 ₽","orderedAt":"$now","lines":[{"sku":"demo-1","name":"Тестовый товар","quantity":2,"price":249,"currency":"RUB","imageUrl":"https://cdn1.ozone.ru/test.jpg"}]}""").put("sent",System.currentTimeMillis())
+                return android.util.Base64.encodeToString(cipher.iv+cipher.doFinal(event.toString().toByteArray()),2)
             }
-            val diagnostic=OrderProbe.status(app).orEmpty()
-            check(diagnostic.contains("в фоне")&&(diagnostic.contains("Нет сети")||diagnostic.contains("Проверены все схемы"))){"probe: $diagnostic"}
-            result.putString("probe",diagnostic)
-            check(nm.activeNotifications.any{it.tag=="probe:"+immediate.id})
-            nm.cancel("probe:"+immediate.id,91)
+            val packet=event("ozon-fbs")
+            check(runCatching{MacLink.receive(app,config,"xxxx"+packet)}.isFailure)
+            check(MacLink.receive(app,config,packet))
+            check(MacLink.receive(app,config,event("ozon-buyout")))
+            Thread.sleep(500)
             val notice=nm.activeNotifications.single{it.tag=="ozon-fbs:fixture"}.notification
             val extras=notice.extras
             check(extras.getString(Notification.EXTRA_TEMPLATE)==Notification.BigPictureStyle::class.java.name){"style"}
@@ -382,23 +371,8 @@ class NoticeCheck: Instrumentation() {
             runOnMainSync{app.navigate(2)}
             Thread.sleep(600)
             capture("settings")
-            try{
-                OrderNotice.select(app,OrderNotice.channel,false)
-                check(OrderNotice.enabled(app)&&OrderNotice.epoch(app,OrderNotice.channel)==0L)
-                check(!OrderNotice.show(app,space,second))
-                check(nm.activeNotifications.any{it.tag==sale.tag})
-                OrderNotice.select(app,OrderNotice.purchases,false)
-                check(!OrderNotice.enabled(app))
-                OrderNotice.select(app,OrderNotice.channel,true)
-                check(OrderNotice.enabled(app)&&OrderNotice.epoch(app,OrderNotice.purchases)==0L)
-                result.putString("switches","PASS orders only, buyouts only, both, neither")
-            }finally{
-                OrderNotice.select(app,OrderNotice.channel,true)
-                OrderNotice.select(app,OrderNotice.purchases,true)
-                app.getSharedPreferences("alerts",0).edit().remove(OrderNotice.channel).remove(OrderNotice.purchases).commit()
-            }
             result.putString("finance","PASS preview, save, reject invalid, yesterday, month routes and finance history view")
-            result.putString("result","PASS 600 s schedule, no-notice order from sales, cold Ozon photo and ack, two distinct intents, dismissal, filters, status, account, detail routes")
+            result.putString("result","PASS no local alerts, AES-GCM, cold Ozon photo, two distinct intents, dismissal, filters, status, account, detail routes")
         }.onFailure{result.putString("failure",it.stackTraceToString().take(800))}.isSuccess
         finish(if(ok)Activity.RESULT_OK else Activity.RESULT_CANCELED,result)
     }

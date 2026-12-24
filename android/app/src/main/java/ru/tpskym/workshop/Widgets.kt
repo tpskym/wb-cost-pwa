@@ -52,7 +52,8 @@ internal fun Workshop.schedule(){
     Thread { registerPreviews();refreshWidgets() }.start()
     val wm=WorkManager.getInstance(this)
     val net=Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
-    wm.enqueueUniquePeriodicWork("reports",ExistingPeriodicWorkPolicy.KEEP,
+    if(!hasWidgets())wm.cancelUniqueWork("reports")
+    else wm.enqueueUniquePeriodicWork("reports",ExistingPeriodicWorkPolicy.KEEP,
         PeriodicWorkRequestBuilder<ReportWorker>(15,TimeUnit.MINUTES).setConstraints(net).build())
     wm.enqueueUniquePeriodicWork("releases",ExistingPeriodicWorkPolicy.KEEP,
         PeriodicWorkRequestBuilder<UpdateWorker>(24,TimeUnit.HOURS).setConstraints(net).build())
@@ -76,7 +77,6 @@ private fun endFeedback(app:Workshop,id:Int,token:String,problem:String){
 }
 internal class ReportRun(val diagnostic:Boolean=false,val scope:String="") {
     val done=CountDownLatch(1)
-    @Volatile var orderResult:String?=null
     @Volatile var retrySeconds=0
     fun finish(delay:Int){retrySeconds=delay;done.countDown()}
 }
@@ -85,12 +85,11 @@ class ReportWorker(context:Context,params:WorkerParameters):Worker(context,param
         val app=applicationContext as Workshop
         val manual=inputData.getBoolean("manual",false)
         val backup=inputData.getBoolean("backup",false)
-        if((backup||manual) && inputData.getString("account")!=app.keys.space)return Result.success()
+        if(backup)return Result.success()
+        if(manual && inputData.getString("account")!=app.keys.space)return Result.success()
         val space=app.keys.space
         val retrySpace=inputData.getString("retrySpace")
         if(retrySpace!=null && retrySpace!=space)return Result.success()
-        // Existing periodic requests from 1.3.4 carry no custom tags.
-        val scheduled=retrySpace==null&&!manual&&!inputData.getBoolean("initial",false)
         val widget=inputData.getInt("widget",0)
         val token=inputData.getString("token")?:id.toString()
         val scope=inputData.getString("scope")?:if(inputData.getBoolean("financeOnly",false))"finance" else ""
@@ -115,7 +114,7 @@ class ReportWorker(context:Context,params:WorkerParameters):Worker(context,param
                     .build())
         }
         try {
-            if(!app.keys.ready || (!app.hasWidgets() && !OrderNotice.enabled(app)))return Result.success()
+            if(!app.keys.ready || !app.hasWidgets())return Result.success()
             if(scope.isEmpty())app.refreshWidgets()
             val cm=app.getSystemService(android.net.ConnectivityManager::class.java)
             // The connectivity callback can arrive just before the new route becomes usable.
@@ -130,12 +129,10 @@ class ReportWorker(context:Context,params:WorkerParameters):Worker(context,param
             val local=scope=="previous"&&!first||scope=="current"&&first
             if(!local&&cm.activeNetwork==null){
                 problem="Нет сети"
-                if(scope.isEmpty())OrderChecks.record(app,space,"Нет сети. Заказы не проверены.")
                 if(retrySpace!=null && runAttemptCount==0)return Result.retry()
                 retryAfter(1)
                 return Result.success()
             }
-            if(scheduled && !OrderWake.claim(app,space,backup))return Result.success()
             main.post {
                 if(isStopped || app.keys.space!=space)run.finish(0)
                 else app.reports().sync(run)
@@ -147,7 +144,6 @@ class ReportWorker(context:Context,params:WorkerParameters):Worker(context,param
             else {
                 timedOut=true
                 problem="Таймаут"
-                if(scope.isEmpty()&&app.keys.space==space&&run.orderResult==null)OrderChecks.record(app,space,"Истекло время проверки")
                 retryAfter(65)
             }
             return Result.success()
@@ -348,6 +344,8 @@ open class Dashboard:AppWidgetProvider(){
         val key=if(manual)"manual-$widget" else "initial-$scope"
         WorkManager.getInstance(c).enqueueUniqueWork(key+"-"+app.keys.space,ExistingWorkPolicy.KEEP,work)
     }
+    override fun onEnabled(c:Context){(c.applicationContext as Workshop).schedule()}
+    override fun onDisabled(c:Context){if(!c.hasWidgets())WorkManager.getInstance(c).cancelUniqueWork("reports")}
     override fun onUpdate(c:Context,m:AppWidgetManager,ids:IntArray){refresh(c,0)}
     override fun onDeleted(c:Context,ids:IntArray){ids.forEach{WidgetFeedback.remove(it)}}
     override fun onReceive(c:Context,i:Intent){

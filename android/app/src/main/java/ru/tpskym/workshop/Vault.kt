@@ -79,7 +79,7 @@ internal fun AtomicFile.replace(bytes:ByteArray) {
 }
 
 internal class Vault(context:Context) {
-    private val file=AtomicFile(File(context.noBackupFilesDir,"keys.enc"))
+    private val directory=context.noBackupFilesDir
     private val alias="workshop.storage.v1"
     private fun key():SecretKey {
         val ks=KeyStore.getInstance("AndroidKeyStore").apply {load(null)}
@@ -89,17 +89,21 @@ internal class Vault(context:Context) {
                 .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build())
         }.generateKey()
     }
-    fun read():Keys {
-        if(!file.baseFile.exists()) return Keys()
+    fun read():Keys = readData("keys.enc")?.let{ Keys.parse(it,saved=true) } ?: Keys()
+    fun readData(name:String):String? {
+        val file=AtomicFile(File(directory,name))
+        if(!file.baseFile.exists()) return null
         val data=file.readFully()
         val c=Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,data.copyOfRange(0,12)))
-        return Keys.parse(String(c.doFinal(data,12,data.size-12)),saved=true)
+        return String(c.doFinal(data,12,data.size-12))
     }
-    fun write(keys:Keys) {
+    fun write(keys:Keys) = writeData("keys.enc",keys.encode().toString())
+    fun writeData(name:String,value:String) {
+        val file=AtomicFile(File(directory,name))
         val c=Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.ENCRYPT_MODE,key())
         require(c.iv.size==12)
-        file.replace(c.iv+c.doFinal(keys.encode().toString().toByteArray()))
+        file.replace(c.iv+c.doFinal(value.toByteArray()))
     }
 }

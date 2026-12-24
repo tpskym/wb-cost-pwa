@@ -49,6 +49,7 @@ class Workshop: Application() {
         super.onCreate()
         runCatching { vault.read() }.onSuccess { keys=it }.onFailure { vaultError=true }
         OrderNotice.register(this)
+        MacLink.restore(this)
         schedule()
     }
     internal fun reports():Engine = engine ?: Engine(this,keys).also{engine=it}
@@ -73,6 +74,7 @@ class Workshop: Application() {
         if(keys.ready && tab!=2) reports().show(tab,salesDetail?:report,openDaily,month)
     }
     internal fun importKeys(k:Keys) {
+        if(k.space!=keys.space)MacLink.disconnect(this)
         vault.write(k)
         costRequest=null
         HistoryNotice.clear(this)
@@ -81,7 +83,6 @@ class Workshop: Application() {
         engine?.close()
         engine=null
         keys=k
-        OrderWake.arm(this)
         vaultError=false
         refreshWidgets()
         navigate(0)
@@ -89,11 +90,8 @@ class Workshop: Application() {
 }
 
 class MainActivity: ComponentActivity() {
-    private var notificationRevision by mutableIntStateOf(0)
     companion object { @Volatile internal var visible:MainActivity?=null }
     private val historyPermission=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()){
-        OrderWake.arm(app)
-        notificationRevision++
         app.engine?.refreshHistoryNotice()
     }
     internal fun askForHistoryNotifications(){
@@ -113,7 +111,7 @@ class MainActivity: ComponentActivity() {
             if(!OrderNotice.enabled(this))askForHistoryNotifications()
         }
     }
-    override fun onResume(){super.onResume();visible=this;notificationRevision++;OrderWake.arm(app);app.engine?.motion();app.engine?.resumeOrders();app.engine?.refreshHistoryNotice();offerOrderPermission()}
+    override fun onResume(){super.onResume();visible=this;app.engine?.motion();app.engine?.resumeOrders();app.engine?.refreshHistoryNotice();offerOrderPermission()}
     override fun onPause(){if(visible===this) visible=null;super.onPause()}
     private val app get()= application as Workshop
     private fun route(intent:Intent) {
@@ -249,7 +247,7 @@ class MainActivity: ComponentActivity() {
         val k=app.keys
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=12.dp),
             verticalArrangement=Arrangement.spacedBy(16.dp)) {
-            if(k.wb.isNotEmpty()||k.client.isNotEmpty())OrderControls(app,notificationRevision)
+            if(k.wb.isNotEmpty()||k.client.isNotEmpty())OrderControls(app)
             else Text("Заказы и выкупы · подключите WB или Ozon Seller",style=MaterialTheme.typography.titleMedium)
             Card(colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.secondaryContainer),
                 shape=MaterialTheme.shapes.medium) {
