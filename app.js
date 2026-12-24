@@ -25,7 +25,7 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {androidCosts,openCostReport} from './cost-report.js?v=0.2.535';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.392';
-import {mountReleaseHistory} from './release-history.js?v=0.2.563';
+import {mountReleaseHistory} from './release-history.js?v=0.2.564';
 import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,roiDrrLabel,roiDrrPercent,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.543';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
@@ -36,12 +36,12 @@ import {mountFilamentStock,mountProductFilaments,materialColorSlots} from './fil
 import {mountSales} from './sales.js?v=0.2.546';
 import {sharedListingChangesApplied,applySharedListingChanges,marketRequest,pullProductBarcodes,readWbFbsCommission,readAllWBCards,redact} from './marketplace-api.js?v=0.2.392';
 import {actionIcon,confirmAction,listingItem} from './listing-fields.js?v=0.2.558';
-import {bindProductCardText} from './product-card-text.js?v=0.2.495';
+import {bindProductCardText} from './product-card-text.js?v=0.2.564';
 import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0.2.392';
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.563';
+const APP_VERSION='0.2.564';
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.433';
 import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.563';
@@ -994,9 +994,13 @@ function descriptionEditor(p,context){const source=savedListingDescription(db.pr
   <div class="description-prompt-actions card-text-actions">
    <button type="button" data-publish-card-text="ozon">${actionIcon('upload')}Выгрузить хештеги в Ozon</button>
   </div><small data-card-text-status role="status"></small>
+ <details data-tag-batch style="margin-top:20px"><summary>Хештеги Ozon по артикулам</summary>
+ <label style="display:grid;gap:10px;margin:20px 0">Артикулы для проверки и выгрузки<textarea rows="4" data-skus placeholder="По одному артикулу в строке"></textarea></label>
+ <div style="display:flex;flex-wrap:wrap;gap:12px"><button type="button" data-check-tags>Сверить хештеги Ozon</button><button type="button" data-send-tags>Выгрузить отличия</button></div>
+ <p role="status" style="white-space:pre-wrap;overflow-wrap:anywhere" data-report></p></details>
  </section>`;}
 function bindDescriptions(){const p=product();
- bindProductCardText(document,p,getMarketplaceCredentials);
+ bindProductCardText(document,p,getMarketplaceCredentials,()=>db.products);
  document.querySelectorAll('[data-product-hashtags]').forEach(input=>input.oninput=()=>{p.hashtags=input.value;save();});
  document.querySelectorAll('[data-description-prompt]').forEach(button=>button.onclick=()=>openLabelPrompt('description'));document.querySelectorAll('[data-product-description]').forEach(input=>input.oninput=()=>{const raw=input.value,text=normalizeDescriptionBreaks(raw);if(text!==raw){const start=normalizeDescriptionBreaks(raw.slice(0,input.selectionStart)).length,end=normalizeDescriptionBreaks(raw.slice(0,input.selectionEnd)).length;input.value=text;input.setSelectionRange(start,end);}p.description=text;for(const count of document.querySelectorAll('[data-description-count]'))count.textContent=Array.from(text).length.toLocaleString('ru-RU')+' символов · с пробелами и переносами строк';for(const other of document.querySelectorAll('[data-product-description]'))if(other!==input)other.value=input.value;save();});document.querySelectorAll('[data-description-pull]').forEach(button=>button.onclick=()=>{const source=savedListingDescription(db.products,p.sku);if(!source)return;p.description=source.description;for(const count of document.querySelectorAll('[data-description-count]'))count.textContent=Array.from(p.description).length.toLocaleString('ru-RU')+' символов · с пробелами и переносами строк';for(const input of document.querySelectorAll('[data-product-description]'))input.value=p.description;save();for(const status of document.querySelectorAll('[data-description-status]'))status.textContent='Описание загружено из '+(source.market==='wb'?'Wildberries':'Ozon')+'.';});}
 const analyticsUiState={report:'accruals',clusters:{},database:null};

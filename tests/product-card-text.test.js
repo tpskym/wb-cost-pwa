@@ -129,3 +129,12 @@ test('hashtags are saved per product and excluded from cost templates',()=>{
  assert.equal(template.inputs.hashtags,undefined);
  assert.equal(applyTemplate(product,template).hashtags,product.hashtags);
 });
+
+test('Ozon scalar hashtag attribute and batch readback isolate exact SKUs',async()=>{
+ const {compareTags}=await import('../product-card-text.js');
+ const products=['A','B'].map(sku=>({sku,hashtags:'#лес #дом'}));
+ const request=async op=>op==='attributes'?{result:[{id:23171,name:'#Хештеги',is_collection:false,max_value_count:1}]}:
+ {result:products.map(({sku})=>({offer_id:sku,description_category_id:1,type_id:2,attributes:sku==='A'?[{id:23171,values:[{value:'#дом #лес'}]}]:[]}))};
+ assert.deepEqual(await compareTags(products,'A B B',request),{total:2,changes:[{offer_id:'B',attributes:[{id:23171,complex_id:0,values:[{value:'#лес #дом'}]}]}]});
+ await assert.rejects(compareTags(products,'C',request),/артикул/);
+});

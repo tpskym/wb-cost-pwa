@@ -48,19 +48,23 @@ function wbDescriptionUpdate(card,text){
  return body;
 }
 
-async function ozonHashtagAttribute(request,card,tags){
+async function ozonHashtagAttribute(request,card,tags,cache=new Map()){
  const categoryId=Number(card.description_category_id),typeId=Number(card.type_id);
  if(!categoryId||!typeId)throw Error('Ozon не вернул категорию или тип товара.');
- const result=await request('attributes',{description_category_id:categoryId,type_id:typeId,language:'DEFAULT'});
- const definitions=(result.result??[]).filter(attribute=>/^х[еэ]штеги$/iu.test(attribute.name?.trim()));
+ const key=categoryId+':'+typeId;
+ if(!cache.has(key))cache.set(key,await request('attributes',{description_category_id:categoryId,type_id:typeId,language:'DEFAULT'}));
+ const defs=cache.get(key).result??[];
+ const exact=defs.filter(a=>Number(a.id)===23171);
+ const definitions=exact.length?exact:defs.filter(a=>/^#?\s*х[еэ]штеги$/iu.test(a.name?.trim()));
  const [attribute]=definitions;
  const id=Number(attribute?.id);
  if(definitions.length!==1||!Number.isSafeInteger(id)||id<=0||Number(attribute.dictionary_id)||Number(attribute.attribute_complex_id)){
-  throw Error('В категории этого товара Ozon не вернул доступное поле «Хештеги».');
+  throw Error('Нет однозначного текстового поля хештегов для категории '+key+'.');
  }
- const limit=attribute.is_collection?(Number(attribute.max_value_count)||30):1;
+ const multi=attribute.is_collection===true;
+ const limit=multi?(Number(attribute.max_value_count)||30):30;
  if(tags.length>limit)throw Error('Для этого товара Ozon принимает до '+limit+' хештегов.');
- return {id,complex_id:0,values:tags.map(value=>({value}))};
+ return {id,complex_id:0,values:(multi?tags:[tags.join(' ')]).map(value=>({value}))};
 }
 
 export async function publishProductCardText({market,field,sku,text,request,confirm,isActive=()=>true}){
@@ -98,7 +102,8 @@ export async function publishProductCardText({market,field,sku,text,request,conf
  return 'Ozon принял '+label+' на обработку · задача № '+taskId+'.';
 }
 
-export function bindProductCardText(root,product,getCredentials){
+export function bindProductCardText(root,product,getCredentials,getProducts=()=>[product]){
+ for(const panel of root.querySelectorAll("[data-tag-batch]"))bindTags(panel,getCredentials,getProducts);
  for(const button of root.querySelectorAll('[data-publish-card-text]'))button.onclick=async()=>{
   const market=button.dataset.publishCardText;
   const section=button.closest('[data-card-text-field]');
@@ -130,5 +135,66 @@ export function bindProductCardText(root,product,getCredentials){
    button.disabled=false;
    if(button.isConnected&&button.ownerDocument.activeElement===button.ownerDocument.body)button.focus({preventScroll:true});
   }
+ };
+}
+
+function tagKey(text){
+ return [...new Set(text.toLowerCase().split(/[\s,;]+/u).filter(Boolean))].sort().join(' ');
+}
+
+export async function compareTags(products,input,request){
+ const skus=[...new Set(input.trim().split(/[\s,;]+/u).filter(Boolean))];
+ if(!skus.length)throw Error('Введите артикулы.');
+ const local=skus.map(sku=>{
+  const matches=products.filter(p=>p.sku?.trim()===sku);
+  if(matches.length!==1)throw Error('Проверьте артикул в базе: '+sku);
+  const tags=parseHashtags(matches[0].hashtags||'');
+  if(!tags.length)throw Error('Нет хештегов: '+sku);
+  return {sku,tags};
+ });
+ const cache=new Map(),changes=[];
+ for(let i=0;i<local.length;i+=50){
+  const group=local.slice(i,i+50);
+  const result=await request('details',{filter:{offer_id:group.map(p=>p.sku),visibility:'ALL'},limit:100});
+  const rows=Array.isArray(result.result)?result.result:result.result?.items??result.items??[];
+  for(const {sku,tags} of group){
+   const cards=rows.filter(c=>c.offer_id===sku);
+   if(cards.length!==1)throw Error('Проверьте артикул Ozon: '+sku);
+   const card=cards[0],attr=await ozonHashtagAttribute(request,card,tags,cache);
+   const old=(card.attributes??[]).filter(a=>Number(a.id)===attr.id).flatMap(a=>a.values??[]).map(v=>v.value).join(' ');
+   if(tagKey(old)!==tagKey(tags.join(' ')))changes.push({offer_id:sku,attributes:[attr]});
+  }
+ }
+ return {total:local.length,changes};
+}
+
+function bindTags(panel,getCredentials,getProducts){
+ const report=panel.querySelector('[data-report]'),input=panel.querySelector('[data-skus]');
+ for(const button of panel.querySelectorAll('button'))button.onclick=async()=>{
+  const send=button.hasAttribute('data-send-tags'),credentials=getCredentials();
+  const request=(op,body)=>marketRequest('ozon',op,credentials,body);
+  const controls=panel.querySelectorAll('button,textarea');
+  controls.forEach(el=>el.disabled=true);
+  report.textContent='Сверяем хештеги с Ozon…';
+  let sent=0;
+  try{
+   const {total,changes}=await compareTags(getProducts(),input.value,request);
+   const preview=changes.map(item=>item.offer_id+' → '+item.attributes[0].values.map(v=>v.value).join(' ')).join('\n');
+   report.textContent='Проверено '+total+'. Совпадают '+(total-changes.length)+'. Отличаются '+changes.length+'.\n'+preview;
+   if(!send||!changes.length||!panel.isConnected)return;
+   if(!await confirmAction('Заменить только хештеги в карточках Ozon. Количество товаров — '+changes.length+'.',{title:'Выгрузить хештеги в Ozon?',accept:'Выгрузить в Ozon',preview,document:panel.ownerDocument}))return;
+   report.textContent='Отправка хештегов…';
+   for(let i=0;i<changes.length;i+=50){
+    if(!panel.isConnected)return;
+    const items=changes.slice(i,i+50);
+    const res=await request('updateAttributes',{items});
+    const task=Number(res.task_id??res.result?.task_id);
+    if(!Number.isSafeInteger(task)||task<=0)throw Error('Нет номера задачи Ozon.');
+    sent+=items.length;
+    report.textContent+='\nПринято на обработку '+sent+' из '+changes.length+' · задача № '+task;
+   }
+   report.textContent+='\nПосле обработки нажмите «Сверить хештеги Ozon».';
+  }catch(error){report.textContent='Принято на обработку '+sent+'. '+redact(error.message,credentials);}
+  finally{controls.forEach(el=>el.disabled=false);}
  };
 }
