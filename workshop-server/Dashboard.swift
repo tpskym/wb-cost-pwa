@@ -1,5 +1,25 @@
 import AppKit
 
+enum PollSchedule {
+    static let moscow:Calendar = {
+        var calendar=Calendar(identifier:.gregorian)
+        calendar.timeZone=TimeZone(identifier:"Europe/Moscow")!
+        return calendar
+    }()
+    static func next(after last:Date)->Date {
+        let start=moscow.startOfDay(for:last)
+        let morning=start.addingTimeInterval(7*3600)
+        if last<morning{return min(last.addingTimeInterval(1200),morning)}
+        let midnight=moscow.date(byAdding:.day,value:1,to:start)!
+        let next=last.addingTimeInterval(120)
+        return next<midnight ? next:last.addingTimeInterval(1200)
+    }
+    static func fresh(_ row:Record,at now:Date)->Bool {
+        let deadline=next(after:row.time).addingTimeInterval(240)
+        return now < (row.service=="firebase" ? max(deadline,row.time.addingTimeInterval(1440)):deadline)
+    }
+}
+
 struct Record:Codable {
     let time:Date
     let service:String
@@ -49,7 +69,7 @@ final class Tile {
         stamp.textColor = .secondaryLabelColor
     }
     func paint(_ row:Record?,configured:Bool){
-        let fresh=row.map{Date().timeIntervalSince($0.time)<($0.service=="firebase" ? 1200:360)} ?? false
+        let fresh=row.map{PollSchedule.fresh($0,at:Date())} ?? false
         let color:NSColor = !configured || row==nil ? .secondaryLabelColor : !row!.ok ? .systemOrange : fresh ? .systemGreen:.secondaryLabelColor
         dot.textColor=color
         summary.stringValue = !configured ? "Нет подключения" : row==nil ? "Ожидает проверки" : !row!.ok ? (row!.message.contains("429") ? "Лимит запросов":"Ошибка проверки") : !fresh ? "Давно не проверялся" : row!.service=="firebase" ? (row!.message.hasPrefix("Тест") ? "Тест принят" : row!.message.hasPrefix("Принято") ? "Отправка принята":"API доступен") : "Заказы и выкупы · ОК"

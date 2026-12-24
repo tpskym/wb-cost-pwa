@@ -44,7 +44,7 @@ final class Server:NSObject,NSApplicationDelegate {
         icon.button?.target=self;icon.button?.action=#selector(show)
         let root=win.contentView!
         headline=caption(root,"Заказы и выкупы",24,548,420,22,.semibold,31)
-        caption(root,"Проверка каждые 2 минуты",25,526,414,13).textColor = .secondaryLabelColor
+        caption(root,"07:00–23:59 МСК · каждые 2 мин, ночью · каждые 20 мин",25,526,414,13).textColor = .secondaryLabelColor
         ui.install(root)
         for (i,key) in names.enumerated(){
             let y=285-i*54
@@ -141,10 +141,21 @@ final class Server:NSObject,NSApplicationDelegate {
         if let p=worker,p.isRunning{p.terminate()};worker=nil
         if let p=awake,p.isRunning{p.terminate()};awake=nil
     }
+    func schedule(){
+        timer?.invalidate()
+        let next=PollSchedule.next(after:Date())
+        let alarm=Timer(fire:next,interval:0,repeats:false){[weak self] _ in
+            guard let self=self,self.timer != nil else{return}
+            self.schedule()
+            self.run(false)
+        }
+        timer=alarm
+        RunLoop.main.add(alarm,forMode:.common)
+    }
     @objc func toggle(){
         if timer != nil{stop();refresh();status.stringValue="Сервер остановлен"}
         else{
-            timer=Timer.scheduledTimer(withTimeInterval:120,repeats:true){[weak self] _ in self?.run(false)}
+            schedule()
             let p=Process();p.executableURL=URL(fileURLWithPath:"/usr/bin/caffeinate")
             p.arguments=["-s","-w",String(ProcessInfo.processInfo.processIdentifier)]
             try? p.run();awake=p
