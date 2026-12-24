@@ -41,6 +41,49 @@ function rememberOpen(root){
   return node=>{for(const d of node.querySelectorAll('[data-key] details'))
     d.open=old.has(JSON.stringify([d.closest('[data-key]').dataset.key,d.firstChild.firstChild?.textContent]))}
 }
+const keyMetrics=new Set(['Показы','Клики','Расход с НДС','Заказы из рекламы','ДРР'])
+function campaignComparison(grid,groups,column){
+  const names=[...groups[0].rows].map(row=>row.querySelector('[scope=row]').textContent)
+  const metrics=groups.map(body=>({
+    label:body.querySelector('[scope=rowgroup]').textContent,
+    values:[...body.rows].map(row=>row.querySelectorAll('td')[column].textContent)
+  }))
+  const empty=metrics.every(m=>m.values.every(value=>value.trim()==='—'))
+  if(empty){
+    grid.append(el('div','campaign-empty','Нет данных'))
+    return
+  }
+  function comparison(items){
+    // Long campaign lists use vertical pairs, so names stay next to their values.
+    if(names.length>2){
+      const list=el('div','campaign-stack')
+      for(const {label,values} of items){
+        const section=el('section','campaign-values')
+        section.append(el('h3','',label))
+        values.forEach((value,i)=>section.append(metric(names[i],value)))
+        list.append(section)
+      }
+      return list
+    }
+    const table=el('table','campaign-compare')
+    const row=table.createTHead().insertRow()
+    for(const text of ['Показатель',...names]){
+      const th=el('th','',text)
+      th.scope='col'
+      row.append(th)
+    }
+    const body=table.createTBody()
+    for(const {label,values} of items){
+      const tr=body.insertRow(),th=el('th','',label)
+      th.scope='row'
+      tr.append(th,...values.map(value=>el('td','',value)))
+    }
+    return table
+  }
+  grid.append(comparison(metrics.filter(m=>keyMetrics.has(m.label))))
+  const rest=metrics.filter(m=>!keyMetrics.has(m.label))
+  if(rest.length)grid.append(expandable(comparison(rest),'Все показатели'))
+}
 // Take the calculated cells directly from the shared reports, keeping their rounding and totals.
 export function promotionCards(root,markup){
   const position=keepPosition(root),reopen=rememberOpen(root)
@@ -60,15 +103,7 @@ export function promotionCards(root,markup){
       const card=article(view+'-'+day,head,grid)
       if(day==='total')card.classList.add('report-total')
       if(campaigns){
-        // A row group is one metric. Keep the report's order, totals and missing values.
-        for(const body of groups){
-          const rows=el('div','campaign-values')
-          for(const row of body.rows){
-            const name=row.querySelector('[scope=row]').textContent
-            rows.append(metric(name,row.querySelectorAll('td')[i].textContent))
-          }
-          grid.append(expandable(rows,body.querySelector('[scope=rowgroup]').textContent))
-        }
+        campaignComparison(grid,groups,i)
       }else for(const body of groups){
         const heading=body.querySelector('.promotion-product-row th')
         const name=heading&&[heading.querySelector('strong'),heading.querySelector('small')].map(n=>n?.textContent.trim()).filter(Boolean).join(' · ')
@@ -266,7 +301,7 @@ export function completeToday(db,keys,day){
 export function watchReports(root){
   new MutationObserver(()=>{
     for(const table of root.querySelectorAll('table:not([hidden])')){
-      if(!table.tHead||table.closest('[hidden]')||table.dataset.promotionTable)continue
+      if(table.classList.contains('campaign-compare')||!table.tHead||table.closest('[hidden]')||table.dataset.promotionTable)continue
       const labels=[...table.tHead.rows[table.tHead.rows.length-1].cells].map(c=>c.textContent.trim())
       if(!labels.length)continue
       table.classList.add('mobile-results')

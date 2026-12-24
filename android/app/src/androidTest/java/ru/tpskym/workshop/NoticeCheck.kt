@@ -341,6 +341,27 @@ class NoticeCheck: Instrumentation() {
                 Thread.sleep(800)
                 check(js("document.body.dataset.tone")=="\"$tone\"")
                 capture(report)
+                if(report=="promotion"){
+                    // Exercise the same WebView card renderer without a seller account.
+                    check(js("""(()=>{
+                        const panel=document.querySelector('[data-analytics-report-panel=promotion]')
+                        const root=document.createElement('div')
+                        panel.prepend(root)
+                        const metrics=[['Показы','2 760','3 320'],['Клики','82','86'],['CTR','2,97 %','2,59 %'],
+                            ['Расход с НДС','129 ₽','254 ₽'],['Заказы из рекламы','3','4'],['ДРР','14,02 %','20,48 %']]
+                        const rows=metrics.map(([label,a,b])=>'<tbody><tr><th scope="rowgroup" rowspan="2">'+label+
+                            '</th><th scope="row">Подставки</th><td>'+a+'</td></tr><tr><th scope="row">Брелоки</th><td>'+b+'</td></tr></tbody>').join('')
+                        const markup='<div id="promotion-view-panel-campaigns"><table data-promotion-table="campaigns"><thead><tr><th></th><th></th><th><time datetime="2026-12-23">23.12.2026</time></th></tr></thead>'+rows+'</table></div>'
+                        window.promotionCards(root,markup)
+                        root.querySelector('summary').click()
+                        window.promotionCards(root,markup)
+                        window.scrollTo(0,0)
+                        return !!root.querySelector('details[open]')&&root.querySelectorAll('tbody tr').length===6&&root.scrollWidth<=root.clientWidth
+                    })()""")=="true")
+                    Thread.sleep(350)
+                    capture("comparison")
+                    js("document.querySelector('[data-analytics-report-panel=promotion]').firstElementChild.remove()")
+                }
             }
             runOnMainSync{app.navigate(2)}
             Thread.sleep(600)

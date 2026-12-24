@@ -473,7 +473,7 @@ test('Начисления WB без ошибок не оставляют бло
    assert.deepEqual(a.errors,[])
  }finally{a.w.close()}
 })
-test('В дне и итогах по кампаниям каждый показатель раскрывает все кампании',async()=>{
+test('Кампании · пять показателей сразу, все остальные одним нажатием за день и период',async()=>{
  const a=open(base(),url=>{
    if(url.pathname.endsWith('/token'))return {access_token:'native'}
    if(url.pathname.endsWith('/campaign'))return {list:[{id:'1',title:'Первая',paymentType:'CPC'},{id:'2',title:'Вторая',paymentType:'CPC'}]}
@@ -487,12 +487,23 @@ test('В дне и итогах по кампаниям каждый показ�
    for(let i=0;i<120&&d.querySelector('[data-load-performance]').disabled;i++)await new Promise(r=>setTimeout(r,25))
    d.querySelector('[data-promotion-view=campaigns]').click()
    for(const date of [day(),'total']){
-     const groups=[...d.querySelectorAll('[data-key="campaigns-'+date+'"] details')]
-     assert.ok(groups.length>=10)
-     for(const g of groups)assert.equal(g.querySelectorAll('.campaign-values .report-value').length,2)
-     const views=groups.find(g=>g.querySelector('summary').textContent==='Показы')
-     assert.deepEqual([...views.querySelectorAll('.report-value')].map(r=>[r.firstChild.textContent,r.lastChild.textContent]),[['Первая','50'],['Вторая','40']])
+     const card=d.querySelector('[data-key="campaigns-'+date+'"]')
+     const primary=card.querySelector('.report-blocks > .campaign-compare')
+     assert.deepEqual([...primary.tHead.rows[0].cells].map(c=>c.textContent),['Показатель','Первая','Вторая'])
+     assert.equal(primary.tBodies[0].rows.length,5)
+     assert.deepEqual([...primary.tBodies[0].rows[0].cells].map(c=>c.textContent),['Показы','50','40'])
+     assert.equal(card.querySelectorAll('details').length,1)
+     const details=card.querySelector('details')
+     assert.ok(!details.open)
+     details.querySelector('summary').click()
+     assert.ok(details.open)
+     assert.equal(card.querySelectorAll('tbody tr').length,17)
+     const cart=[...details.querySelectorAll('tr')].find(r=>r.cells[0].textContent==='Добавили в корзину')
+     assert.deepEqual([...cart.cells].slice(1).map(cell=>cell.textContent),['0','2'])
    }
+   const empty=d.querySelector('[data-promotion-table=campaigns] .campaign-empty')
+   assert.ok(empty)
+   assert.equal(empty.closest('article').querySelector('details'),null)
    assert.deepEqual(a.errors,[])
  }finally{a.w.close()}
 })
