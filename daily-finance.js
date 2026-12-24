@@ -22,7 +22,9 @@ export function collectBuyouts(rows,day,days,saved){
     if(!entry)continue
     seen.add(id)
     // WB may send zero while the seller price is still being processed.
-    entry.items.push({article:String(sale.supplierArticle??'').trim(),quantity:1,
+    entry.items.push({time:date,saleID:id,posting:String(sale.srid||''),name:sale.subject,
+      warehouse:sale.warehouseName,warehouseType:sale.warehouseType,sku:sale.nmId,barcode:sale.barcode,
+      article:String(sale.supplierArticle??'').trim(),quantity:1,
       paid:wbKopecks(sale.finishedPrice),sellerAmount:wbKopecks(sale.priceWithDisc)||null})
   }
   for(const old of saved?.days??(saved?.day?[saved]:[])){
@@ -31,7 +33,7 @@ export function collectBuyouts(rows,day,days,saved){
   return {day,updatedAt,days:[...byDay.values()],...(saved?.preview?{preview:saved.preview}:{})}
 }
 
-function priceList(db){
+export function priceList(db){
   const items=db.unitCosts?.items??[]
   const prices=new Map(items.map(p=>[p.article,p.costKop]))
   const lookup=new Map()
