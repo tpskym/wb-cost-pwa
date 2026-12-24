@@ -179,7 +179,7 @@ test('initial WB upload checks positions and empty gallery again before upload',
  const client=galleryClient({},null,{pause,request:async()=>({cards}),upload:async(...args)=>sent.push(args.slice(1))});
  const row={initial:true,market:'wb',sku:'ABC',changes:[{number:1,file},...changes],before:snapshot('wb','ABC',cards)};
  await assert.rejects(client.replace({...row,changes}),/001/);
- await assert.rejects(client.replace({...row,market:'ozon'}),/001/);
+ await assert.rejects(client.replace({...row,market:'ozon'}),/артикул и галерею Ozon/);
  await assert.rejects(client.replace({...row,initial:false}),/Позиция/);
  await client.replace(row);
  cards[0].photos=[{big:'https://existing'}];
@@ -247,4 +247,19 @@ test('Ozon deletion preview requires a fresh approval after changes',async t=>{
  assert.equal(doc.querySelector('[alt="Итог № 1"]').getAttribute('src'),'https://b');
  boxes[1].click();assert.equal($('agree').checked,false);
  boxes[2].click();$('agree').click();assert.equal($('send').disabled,true);
+});
+test('Ozon empty gallery imports only ordered photos, preserves color and stops on concurrent edits',async()=>{
+ const empty={...card,primary_image:[],images:[]};
+ const row={initial:true,market:'ozon',sku:'ABC',changes:Array.from({length:8},(_,i)=>({number:i+1,file})),before:snapshot('ozon','ABC',[empty])};
+ let live=empty,mutate=false,sent=[];
+ const client=galleryClient({},{publish:async(s,c)=>{if(mutate)live=card;return 'https://photo/'+c.number;}},{pause,request:async(m,op,k,body)=>{
+  if(op==='info')return {items:[live]};
+  if(op==='status')return {result:{items:[{offer_id:'ABC',status:'imported'}]}};
+  assert.equal(op,'importPictures');sent.push(body);return {result:{task_id:10}};
+ }});
+ await client.replace(row);
+ assert.deepEqual(sent,[{items:[{offer_id:'ABC',images:row.changes.map(c=>'https://photo/'+c.number),color_image:'https://color'}]}]);
+ for(const invalid of [{changes:[]},{changes},{remove:[1]},{before},{changes:Array.from({length:51},(_,i)=>({number:i+1,file}))},{initial:false}])await assert.rejects(client.replace({...row,...invalid}));
+ mutate=true;await assert.rejects(client.replace(row),/изменилась/);
+ assert.equal(sent.length,1);
 });

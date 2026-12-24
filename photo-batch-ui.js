@@ -1,5 +1,5 @@
 import {actionIcon} from './listing-fields.js?v=0.2.392';
-import {galleryOrder,mapPhotos,diskClient,galleryClient} from './photo-batch.js?v=0.2.559';
+import {galleryOrder,mapPhotos,diskClient,galleryClient} from './photo-batch.js?v=0.2.560';
 
 const key='workshop-marketplace-keys-v1';
 const legacy='workshop-yandex-disk-photos';
@@ -177,7 +177,8 @@ function openPhotos(products,keys,document,onOpenSettings){
   });
   block.append(strip);
   if(row.initial){
-   row.valid=row.changes.length>0&&row.changes.length<=30&&row.changes.every((c,i)=>c.number===i+1);
+   const limit=row.market==='ozon'?50:30;
+   row.valid=!row.before.images360?.length&&row.changes.length>0&&row.changes.length<=limit&&row.changes.every((c,i)=>c.number===i+1);
    for(const {file,number} of row.changes){
     const line=document.createElement('div'),url=URL.createObjectURL(file);
     urls.push(url);line.className='pb-line';
@@ -185,7 +186,7 @@ function openPhotos(products,keys,document,onOpenSettings){
     block.append(line);
    }
    row.status=document.createElement('p');
-   row.status.textContent=row.valid?'Пустая галерея WB · первая загрузка':'Нужны номера от 001 подряд, до 30 фото';
+   row.status.textContent=row.before.images360?.length?'Загрузка остановлена для защиты фото 360°':row.valid?'Пустая галерея '+row.market.toUpperCase()+' · первая загрузка':'Нужны номера от 01 подряд, до '+limit+' фото';
    block.append(row.status);$('preview').append(block);
    return;
   }
@@ -268,7 +269,7 @@ function openPhotos(products,keys,document,onOpenSettings){
     state.set(market,plan.sku);progress();
     try{
      row.before=await client.read(row);
-     row.initial=market==='wb'&&!row.before.images.length;
+     row.initial=!row.before.images.length;
      rows.push(row);show(row);
     }catch(error){
      const reason=market.toUpperCase()+' · '+plan.sku+' · '+error.message;
@@ -281,7 +282,7 @@ function openPhotos(products,keys,document,onOpenSettings){
   if($('oz').checked&&!session&&plans.some(p=>p.changes.length))throw Error('Галереи загружены. Для отправки в Ozon подключите Яндекс Диск в разделе «API и доступы».');
   message('Проверено карточек — '+rows.length+'. Проверьте каждую пару ниже.');
   updateSummary();
-  $('docs').hidden=!rows.some(r=>r.initial);
+  $('docs').hidden=!rows.some(r=>r.initial&&r.market==='wb');
   $('approval').hidden=false;
  });
  function updateSummary(){

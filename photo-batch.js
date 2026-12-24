@@ -51,6 +51,10 @@ export function snapshot(market,sku,cards){
 }
 export function galleryOrder(before,changes,remove=[]){
  const order=before.images.map((_,i)=>i+1);
+ if(!order.length){
+  check(!remove.length&&changes.length>0&&changes.length<=50&&changes.every((x,i)=>x.number===i+1),'Для пустой галереи Ozon нужны номера от 01 подряд, до 50 фото');
+  return changes.map(c=>c.number);
+ }
  const selected=[...remove,...changes.map(c=>c.number)];
  check(selected.length&&selected.every(n=>Number.isInteger(n)&&n>=1&&n<=order.length),'Выберите существующие фото');
  check(new Set(selected).size===selected.length,'Укажите разные номера для замены и удаления');
@@ -136,7 +140,11 @@ export function galleryClient(keys,disk,{request=marketRequest,upload=uploadWBPh
   const unchanged=async()=>{
    check(JSON.stringify(await read(row))===JSON.stringify(before),'Галерея изменилась. Проверьте заново.');
   };
-  if(row.initial){
+  if(row.initial&&market==='ozon'){
+   check(before.sku===sku&&Array.isArray(before.images360),'Проверьте артикул и галерею Ozon');
+   check(!before.images.length,'Ожидалась пустая галерея Ozon');
+   galleryOrder(before,changes,remove);
+  }else if(row.initial){
    check(market==='wb'&&!before.images.length&&changes.length>0&&changes.length<=30&&changes.every((x,i)=>x.number===i+1),'Для пустой галереи WB нужны номера от 001 подряд, до 30 фото');
   }else check(new Set(changes.map(c=>c.number)).size===changes.length&&changes.every(x=>before.images[x.number-1]),'Позиция вне галереи');
   await unchanged();
