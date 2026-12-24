@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Мастерская · Сервер</string>
+<key>CFBundleIdentifier</key><string>ru.tpskym.workshop.server</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleExecutable</key><string>WorkshopServer</string>
+<key>CFBundleShortVersionString</key><string>1.1</string>
+<key>CFBundleVersion</key><string>2</string>
+<key>LSUIElement</key><true/>
+<key>LSMultipleInstancesProhibited</key><true/>
+<key>CFBundleURLTypes</key><array><dict>
+<key>CFBundleURLName</key><string>Мастерская · Сервер</string>
+<key>CFBundleURLSchemes</key><array><string>workshop-server</string></array>
+</dict></array>
+</dict></plist>

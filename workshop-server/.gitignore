@@ -1,0 +1,12 @@
+*
+!.gitignore
+!README.md
+!Info.plist
+!main.swift
+!Dashboard.swift
+!history-test.swift
+!server.mjs
+!test.mjs
+!diagnostics.mjs
+!build.sh
+!bundle.cjs

@@ -1,0 +1,143 @@
+import {reason,monitoredRead} from './diagnostics.mjs'
+export {reason,monitoredRead,delay} from './diagnostics.mjs'
+import {orderAlerts} from '../android/web/alerts.js'
+import {buyoutCycle} from '../android/web/buyout-alerts.js'
+import {loadOrderSource,orderRequest,orderPeriod,mergeOrderRows} from 'pwa/marketplace-orders.js'
+import {shiftDay} from 'pwa/ozon-promotion.js'
+import {marketRequest} from 'pwa/marketplace-api.js'
+import {dayKey,fetchAccrualDay,parseAccrualTypes} from 'pwa/ozon-analytics.js'
+import fs from 'node:fs'
+import {randomBytes,createHash,sign,createCipheriv,createPrivateKey} from 'node:crypto'
+import {pathToFileURL} from 'node:url'
+const hash=s=>createHash('sha256').update(s).digest('hex')
+const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
+const json=JSON.stringify
+const transport=global.fetch
+global.fetch=(url,options={})=>transport(url,{...options,redirect:'error',signal:AbortSignal.any([options.signal,AbortSignal.timeout(30000)].filter(Boolean))})
+export function validate({keys:k,service:s,phone:p}){
+ if(k.type!=='workshop-api-credentials'||k.version!==1||!(k.wbToken||k.ozonClient&&k.ozonKey)||!!k.ozonClient!==!!k.ozonKey)throw Error('keys')
+ let seller=k.wbToken?hash(k.wbToken):''
+ try{seller=JSON.parse(Buffer.from(k.wbToken.split('.')[1],'base64url')).sid||seller}catch{}
+ if(p.type!=='workshop-phone-v1'||!p.token||Buffer.from(p.key,'base64').length!==32||p.account!==hash(seller+'\0'+k.ozonClient))throw Error('phone')
+ if(s.type!=='service_account'||!s.client_email||s.project_id!==p.project||!/^[a-z][a-z0-9-]{4,29}$/.test(s.project_id)||createPrivateKey(s.private_key).asymmetricKeyType!=='rsa')throw Error('project')
+}
+export function packet(phone,event){
+ const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',Buffer.from(phone.key,'base64'),iv)
+ const data={...event,sent:Date.now(),positions:event.lines.length,units:event.lines.reduce((n,r)=>n+Number(r.quantity),0)}
+ delete data.epoch
+ for(const n of [12,4,1]){
+  data.lines=event.lines.slice(0,n).map(({sku,name,price,currency,quantity,imageUrl})=>({sku,name:String(name||sku).slice(0,100),price,currency,quantity,imageUrl:imageUrl?.length<450?imageUrl:undefined}))
+  if(Buffer.byteLength(json(data))<2700)break
+ }
+ if(Buffer.byteLength(json(data))>2800)throw Error('size')
+ const box=Buffer.concat([iv,cipher.update(json(data)),cipher.final(),cipher.getAuthTag()]).toString('base64')
+ return {message:{token:phone.token,android:{priority:'high',ttl:'3600s'},data:{box}}}
+}
+export function sender({phone,service:s},request=fetch){
+ let token,expire=0
+ return async event=>{
+  const now=Math.floor(Date.now()/1000)
+  if(now>=expire){
+   const url='https://oauth2.googleapis.com/token'
+   const jwt=encode({alg:'RS256',typ:'JWT'})+'.'+encode({iss:s.client_email,scope:'https://www.googleapis.com/auth/firebase.messaging',aud:url,iat:now,exp:now+3600})
+   const assertion=jwt+'.'+sign('RSA-SHA256',Buffer.from(jwt),s.private_key).toString('base64url')
+   const res=await request(url,{method:'POST',body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion})})
+   if(!res.ok)throw Object.assign(Error('oauth'),{status:res.status})
+   if(!(token=(await res.json()).access_token))throw Error('oauth')
+   expire=now+3300
+  }
+  const res=await request('https://fcm.googleapis.com/v1/projects/'+s.project_id+'/messages:send',{method:'POST',
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:json(event?packet(phone,event):{validate_only:true,message:{token:phone.token,data:{check:"validation"}}})})
+  if(!res.ok){expire=0;throw Error('FCM '+res.status)}
+  if(!(await res.json()).name)throw Error('FCM')
+ }
+}
+export async function cycle(db,keys,save,send,read=orderRequest,api=marketRequest,report=()=>{}){
+ read=monitoredRead(read,db,save)
+ const events=[],errors=[]
+ global.Android={save,orderEpoch:()=>1,ordersEnabled:()=>true,buyoutEpoch:()=>1,noticeAck:()=>true,orderNotice:s=>events.push(JSON.parse(s))}
+ const today=dayKey(new Date()),from=shiftDay(today,-1),until=shiftDay(today,-35)
+ const alerts=orderAlerts(db,keys),watch=buyoutCycle(db,keys,today,1)
+ const issues={wb:[],ozon:[]}
+ const check=async(label,fn)=>{
+  try{await fn()}catch(e){
+   const market=/wb/i.test(label)?'wb':'ozon'
+   const wait=e.after?' · повтор не раньше '+new Date(e.after).toLocaleTimeString('ru-RU'):''
+   const msg=label+' · '+(e.wait?'пауза после HTTP 429':reason(e))+wait
+   errors.push(msg);issues[market].push(msg)
+  }
+ }
+ let sales
+ if(keys.wbToken)await check('Выкупы WB',async()=>{
+  sales=await read('wbReportSales',keys,{dateFrom:from+'T00:00:00',flag:0})
+  watch.wb(sales)
+ })
+ for(const source of ['wb-fbs','wb-fbw','ozon-fbs','ozon-fbo']){
+  if(!(source.startsWith('wb')?keys.wbToken:keys.ozonClient))continue
+  await check(source.toUpperCase(),async()=>{
+   const old=db.orderSnapshots.find(s=>s.source===source)?.rows||[]
+   const rows=await loadOrderSource(source,orderPeriod(from,today),(op,body)=>op==='wbReportSales'?sales||[]:read(op,keys,body))
+   const {merged}=mergeOrderRows(old.filter(r=>(r.orderedAt||r.eventAt||'').slice(0,10)>=until),rows,new Map())
+   db.orderSnapshots=[...db.orderSnapshots.filter(s=>s.source!==source),{source,rows:merged}]
+   alerts.prepare()
+   db.orderOutbox=db.orderOutbox.filter(o=>o.source!==source||merged.some(r=>r.orderId===o.id&&r.orderedAt?.slice(0,10)>=from))
+   save(json(db));alerts.saved({source,rows})
+  })
+ }
+ if(keys.ozonClient)await check('Выкупы Ozon',async()=>{
+  const call=(op,body)=>api('ozon',op,keys,body)
+  const types=parseAccrualTypes(await call('accrualTypes',{}))
+  const days=[]
+  for(const date of [today,from])await check('Ozon '+date,async()=>{
+   days.push(await fetchAccrualDay(date,call,types,{signal:AbortSignal.timeout(90000)}));watch.ozon(date)
+  })
+  db.ozonAnalytics={accounts:[{clientId:keys.ozonClient,days}]}
+ })
+ for(const m of ['wb','ozon']){
+  if(!(m==='wb'?keys.wbToken:keys.ozonClient))continue
+  const sales=m==='wb'&&db.salesOK?' · выкупы '+new Date(db.salesOK).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}):''
+  report(m,!issues[m].length,issues[m].join(' / ')+(issues[m].length?sales:'')||'Заказы и выкупы проверены')
+ }
+ alerts.buyouts(watch.finish())
+ await alerts.drain()
+ let sent=0
+ for(const event of events){
+  try{await send(event)}catch(e){report('firebase',false,reason(e)+' · принято '+sent+' из '+events.length);errors.push('Firebase');break}
+  alerts.delivered(event.source+':'+event.id,true);sent++
+ }
+ if(sent&&sent===events.length)report('firebase',true,'Принято уведомлений · '+sent)
+ return {sent,errors}
+}
+const results=[]
+const report=(service,ok,message)=>results.push({service,ok,message})
+async function run(){
+ process.umask(0o077)
+ let input=''
+ for await(const part of process.stdin)input+=part
+ const config=JSON.parse(input)
+ try{validate(config)}catch{report('server',false,'Проверьте ключи, проект и кабинет телефона');return}
+ const send=sender(config)
+ if(process.argv[2]==='test'){
+  try{
+   await send({source:'test',id:randomBytes(8).toString('hex'),lines:[{sku:'TEST',name:'Связь с Mac',quantity:1,price:0,currency:'RUB'}],total:'Тест'})
+   report('firebase',true,'Тест принят Firebase')
+  }catch(e){report('firebase',false,'Тест · '+reason(e))}
+  return
+ }
+ const file=config.phone.account+'.json'
+ const save=s=>{
+  try{fs.writeFileSync(file+'.tmp',s,{mode:0o600});fs.renameSync(file+'.tmp',file);return true}
+  catch{throw Error('storage')}
+ }
+ const db=fs.existsSync(file)?JSON.parse(fs.readFileSync(file)):{alertsSince:Date.now(),orderSnapshots:[],products:[]}
+ save(json(db))
+ const {sent}=await cycle(db,config.keys,save,send,orderRequest,marketRequest,report)
+ const delivery=results.find(r=>r.service==='firebase')
+ if(!delivery&&config.verify){
+  try{await send(null);report('firebase',true,'Проверка API без отправки')}
+  catch(e){report('firebase',false,'Проверка API · '+reason(e))}
+ }
+ return sent
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)
+ run().catch(e=>{report('server',false,reason(e))}).then(sent=>console.log(json({results,sent:sent??0})))

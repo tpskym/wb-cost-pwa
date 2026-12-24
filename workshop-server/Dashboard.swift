@@ -1,0 +1,112 @@
+import AppKit
+
+struct Record:Codable {
+    let time:Date
+    let service:String
+    let ok:Bool
+    let message:String
+    var name:String {["wb":"WB","ozon":"Ozon","firebase":"Firebase","server":"Сервер"][service] ?? "Сервер"}
+    var stamp:String {Self.format.string(from:time)}
+    static let format:DateFormatter={let f=DateFormatter();f.dateFormat="dd.MM   HH:mm:ss";return f}()
+}
+final class History {
+    private let file:URL
+    private(set) var rows:[Record]=[]
+    init(_ dir:URL){
+        file=dir.appendingPathComponent("checks.json")
+        if let data=try? Data(contentsOf:file),let saved=try? JSONDecoder().decode([Record].self,from:data){
+            rows=Array(saved.prefix(600))
+        }
+    }
+    func append(_ batch:[Record]) throws {
+        rows=Array((batch+rows).prefix(600))
+        try FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        try JSONEncoder().encode(rows).write(to:file,options:.atomic)
+    }
+    func latest(_ id:String)->Record? {rows.first{$0.service==id}}
+}
+@discardableResult func caption(_ parent:NSView,_ value:String,_ x:Int,_ y:Int,_ width:Int,_ size:CGFloat=13,_ weight:NSFont.Weight = .regular,_ height:Int=21)->NSTextField {
+    let label=NSTextField(labelWithString:value)
+    label.frame=NSRect(x:x,y:y,width:width,height:height)
+    label.font = .systemFont(ofSize:size,weight:weight)
+    label.lineBreakMode = .byTruncatingTail
+    parent.addSubview(label)
+    return label
+}
+final class Tile {
+    let dot:NSTextField,summary:NSTextField,stamp:NSTextField
+    init(_ parent:NSView,_ title:String,_ x:Int){
+        let box=NSBox(frame:NSRect(x:x,y:322,width:222,height:110))
+        box.boxType = .custom;box.cornerRadius=14;box.borderWidth=1
+        box.borderColor = .separatorColor;box.fillColor = .controlBackgroundColor
+        box.contentViewMargins = .zero
+        parent.addSubview(box)
+        let view=box.contentView!
+        caption(view,title,15,72,160,17,.semibold,24)
+        dot=caption(view,"●",184,73,25,17,.bold,24)
+        summary=caption(view,"",15,40,193,14,.medium,23)
+        stamp=caption(view,"",15,12,195,12)
+        stamp.textColor = .secondaryLabelColor
+    }
+    func paint(_ row:Record?,configured:Bool){
+        let fresh=row.map{Date().timeIntervalSince($0.time)<($0.service=="firebase" ? 1200:360)} ?? false
+        let color:NSColor = !configured || row==nil ? .secondaryLabelColor : !row!.ok ? .systemOrange : fresh ? .systemGreen:.secondaryLabelColor
+        dot.textColor=color
+        summary.stringValue = !configured ? "Нет подключения" : row==nil ? "Ожидает проверки" : !row!.ok ? (row!.message.contains("429") ? "Лимит запросов":"Ошибка проверки") : !fresh ? "Давно не проверялся" : row!.service=="firebase" ? (row!.message.hasPrefix("Тест") ? "Тест принят" : row!.message.hasPrefix("Принято") ? "Отправка принята":"API доступен") : "Заказы и выкупы · ОК"
+        summary.toolTip=row?.message
+        stamp.stringValue=configured ? row?.stamp ?? "Нет данных":"Откройте настройки"
+    }
+}
+final class Dashboard {
+    let history=History(folder)
+    let home=NSView(frame:NSRect(x:0,y:86,width:736,height:444))
+    let setup=NSView(frame:NSRect(x:0,y:86,width:736,height:444))
+    let scroll=NSScrollView(frame:NSRect(x:24,y:8,width:688,height:259))
+    let filter=NSButton(checkboxWithTitle:"Только ошибки",target:nil,action:nil)
+    var tiles=[String:Tile]()
+    let selector=NSSegmentedControl(labels:["Состояние","Настройки"],trackingMode:.selectOne,target:nil,action:nil)
+    func install(_ root:NSView){
+        root.addSubview(home);root.addSubview(setup)
+        selector.frame=NSRect(x:479,y:546,width:235,height:32);selector.selectedSegment=0
+        selector.target=self;selector.action=#selector(change);root.addSubview(selector)
+        for (i,pair) in [("wb","WB"),("ozon","Ozon"),("firebase","Firebase")].enumerated(){
+            tiles[pair.0]=Tile(home,pair.1,24+i*233)
+        }
+        caption(home,"Журнал проверок",24,277,360,17,.semibold,26)
+        filter.frame=NSRect(x:570,y:278,width:146,height:24);filter.target=self;filter.action=#selector(draw)
+        home.addSubview(filter)
+        scroll.hasVerticalScroller=true;scroll.autohidesScrollers=true;scroll.drawsBackground=false
+        home.addSubview(scroll)
+        caption(setup,"Подключения",30,382,540,20,.semibold,30)
+        caption(setup,"Для замены доступов остановите сервер. Ключи хранятся в Связке ключей macOS.",30,350,662).textColor = .secondaryLabelColor
+        caption(setup,"Пока Mac подключён к питанию, работающий сервер предотвращает сон.",30,85,665).textColor = .secondaryLabelColor
+        caption(setup,"Закрытие окна оставит сервер в строке меню. Вернуться можно через колокольчик.",30,58,665).textColor = .secondaryLabelColor
+        change();draw()
+    }
+    @objc func change(){setup.isHidden=selector.selectedSegment==0;home.isHidden = !setup.isHidden}
+    final class List:NSView {override var isFlipped:Bool {true}}
+    @objc func draw(){
+        let view=List(frame:NSRect(x:0,y:0,width:668,height:250))
+        let rows=history.rows.filter{filter.state != .on || !$0.ok}
+        var y=0
+        if rows.isEmpty{caption(view,filter.state == .on ? "Ошибок в журнале нет":"Здесь появятся результаты первой проверки",8,16,600).textColor = .secondaryLabelColor}
+        for item in rows {
+            let time=caption(view,item.stamp,5,y+11,134,12)
+            time.font = .monospacedDigitSystemFont(ofSize:12,weight:.regular)
+            time.textColor = .secondaryLabelColor
+            let dot=caption(view,item.ok ? "✓":"!",141,y+9,20,15,.bold)
+            dot.textColor=item.ok ? .systemGreen:.systemOrange
+            caption(view,item.name,162,y+10,80,13,.semibold)
+            let message=NSTextField(wrappingLabelWithString:item.message)
+            message.font = .systemFont(ofSize:13);message.isSelectable=true
+            let h=Int(ceil(message.cell!.cellSize(forBounds:NSRect(x:0,y:0,width:415,height:800)).height))
+            message.frame=NSRect(x:245,y:y+10,width:415,height:h+2);view.addSubview(message)
+            y+=max(39,h+22)
+            let rule=NSBox(frame:NSRect(x:4,y:y-1,width:657,height:1));rule.boxType = .separator;view.addSubview(rule)
+        }
+        view.frame.size.height=CGFloat(max(y,250))
+        let old=scroll.contentView.bounds.origin
+        scroll.documentView=view
+        if old.y>0{view.scroll(old)}
+    }
+}
