@@ -4,10 +4,10 @@ import {readOzonPrice} from './price-editor.js?v=0.2.392';
 
 function check(value,message){if(!value)throw Error(message);}
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-async function pixels(blob){
+async function pixels(blob,width=96){
  const image=await createImageBitmap(blob);
  try{
-  const c=document.createElement('canvas');c.width=96;c.height=128;
+  const c=document.createElement('canvas');c.width=width;c.height=width*4/3;
   const ctx=c.getContext('2d');ctx.imageSmoothingQuality='high';
   ctx.drawImage(image,0,0,c.width,c.height);
   return {ratio:image.width/image.height,data:ctx.getImageData(0,0,c.width,c.height).data};
@@ -23,12 +23,24 @@ export function sameSlide(a,b){
  const n=a.data.length/4;
  return delta/n<6&&large/n<.012;
 }
-async function match(url,file){
+async function readPhoto(url){
  const u=new URL(url);
  check(u.protocol==='https:'&&!u.username&&!u.password&&/(^|\.)(ozone\.ru|ozon\.ru|wbbasket\.ru|wb\.ru|wildberries\.ru)$/.test(u.hostname),'Неизвестный адрес фото');
  const response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(20000)});
  check(response.ok&&response.headers.get('content-type')?.startsWith('image/'),'Фото недоступно для сравнения');
- return sameSlide(await pixels(await response.blob()),await pixels(file));
+ return response.blob();
+}
+async function match(url,file){
+ return sameSlide(await pixels(await readPhoto(url)),await pixels(file));
+}
+export async function previewMatch(url,file,show){
+ const remote=new URL(url);
+ if(/(^|\.)wbbasket\.ru$/.test(remote.hostname)&&!remote.search)remote.searchParams.set('v',Date.now());
+ const blob=await readPhoto(remote.href);
+ show(blob);
+ if(sameSlide(await pixels(blob),await pixels(file)))return true;
+ if(sameSlide(await pixels(blob,30),await pixels(file,30)))return 'similar';
+ return false;
 }
 async function load(market,p,request){
  if(market==='wb'){
@@ -238,13 +250,18 @@ function unchanged(a,b){
 }
 
 export async function checkPhotoOrder(images,files,compare=match){
- const different=[],unavailable=[];
+ const different=[],unavailable=[],similar=[];
  if(!images.length||images.length!==files.length)throw Error('Разное число фото');
  for(let i=0;i<images.length;i++){
-  try{if(!await compare(images[i],files[i]))different.push(i+1);}
+  try{
+   const result=await compare(images[i],files[i],i);
+   if(result==='similar')similar.push(i+1);
+   else if(!result)different.push(i+1);
+  }
   catch{unavailable.push(i+1);}
  }
- return 'Совпало фото '+(images.length-different.length-unavailable.length)+' из '+images.length+
+ return 'Совпало фото '+(images.length-different.length-unavailable.length-similar.length)+' из '+images.length+
+  (similar.length?' · похожи после уменьшения № '+similar.join(', '):'')+
   (different.length?' · отличаются № '+different.join(', '):'')+
   (unavailable.length?' · недоступны № '+unavailable.join(', '):'');
 }

@@ -323,3 +323,7 @@ test('gallery verification compares content in order and separates unavailable f
  assert.equal(await checkPhotoOrder(['a','b','c',null],['a','c','b','d'],compare),'Совпало фото 1 из 4 · отличаются № 2, 3 · недоступны № 4');
  await assert.rejects(checkPhotoOrder(['a'],[],compare));
 });
+test('visually similar previews are reported separately from strict matches',async()=>{
+ const {checkPhotoOrder}=await import('../gallery-update.js');
+ assert.equal(await checkPhotoOrder(['a','b'],['a','c'],async(a,b)=>a===b||'similar'),'Совпало фото 1 из 2 · похожи после уменьшения № 2');
+});

@@ -1,4 +1,4 @@
-import {checkPhotoOrder} from './gallery-update.js?v=0.2.566';
+import {checkPhotoOrder,previewMatch} from './gallery-update.js?v=0.2.567';
 import {actionIcon,confirmAction} from './listing-fields.js?v=0.2.392';
 import {fullGallery,galleryOrder,mapPhotos,diskClient,galleryClient} from './photo-batch.js?v=0.2.565';
 
@@ -307,9 +307,18 @@ function openPhotos(products,keys,document,onOpenSettings){
      rows.push(row);show(row);
      if(comparePhotos&&row.changes.length===row.before.images.length&&row.changes.every((c,i)=>c.number===i+1)){
       const note=document.createElement('p');
+      const compare=(url,file,index)=>previewMatch(url,file,blob=>{
+       if(!note.isConnected)return;
+       const preview=URL.createObjectURL(blob);
+       urls.push(preview);
+       const section=note.closest('section');
+       const tile=section.querySelector('.pb-strip').children[index];
+       const old=section.querySelectorAll('.pb-line')[index]?.querySelector('img');
+       for(const img of [tile.querySelector('img'),old])if(img)img.src=preview;
+      });
       row.status.before(note);
       note.textContent='Сравнение с исходной нумерацией файлов…';
-      note.textContent='По номерам файлов · '+await checkPhotoOrder(row.before.images,row.changes.map(c=>c.file));
+      note.textContent='По номерам файлов · '+await checkPhotoOrder(row.before.images,row.changes.map(c=>c.file),compare);
      }
     }catch(error){
      const reason=market.toUpperCase()+' · '+plan.sku+' · '+error.message;
