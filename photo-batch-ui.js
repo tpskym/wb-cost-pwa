@@ -1,5 +1,5 @@
-import {actionIcon} from './listing-fields.js?v=0.2.392';
-import {galleryOrder,mapPhotos,diskClient,galleryClient} from './photo-batch.js?v=0.2.560';
+import {actionIcon,confirmAction} from './listing-fields.js?v=0.2.392';
+import {galleryOrder,mapPhotos,diskClient,galleryClient} from './photo-batch.js?v=0.2.561';
 
 const key='workshop-marketplace-keys-v1';
 const legacy='workshop-yandex-disk-photos';
@@ -88,6 +88,7 @@ function openPhotos(products,keys,document,onOpenSettings){
  <label><input type="checkbox" id="pb-oz"> Ozon</label></div>
  <div class="pb-line"><span id="pb-account"></span><button type="button" id="pb-settings">API и доступы ↗</button></div>
  <label>Товары<select id="pb-product" class="ui-select"></select></label>
+ <div id="pb-drive" hidden style="overflow-wrap:anywhere"><div class="pb-line"><button type="button" id="pb-inspect">Проверить фото на Диске</button><button type="button" id="pb-trash" hidden>В корзину Диска</button></div><p role="status" id="pb-inventory"></p><details id="pb-hashes" hidden><summary>Размеры и контрольные суммы</summary><div id="pb-list"></div></details></div>
  <div class="pb-source">
   <button type="button" class="file-button" id="pb-pick" aria-describedby="pb-hint">${actionIcon('upload')}<span id="pb-caption"></span></button>
   <span id="pb-selection" role="status"></span>
@@ -129,6 +130,7 @@ function openPhotos(products,keys,document,onOpenSettings){
   onOpenSettings();
   document.querySelector('#pb-token')?.focus();
  };
+ let diskPlan=null;
  const source=()=>$('dir').hidden?$('files'):$('dir');
  $('pick').onclick=()=>source().click();
  function reset(){
@@ -145,6 +147,7 @@ function openPhotos(products,keys,document,onOpenSettings){
   $('reset').hidden=!count;
   const cleanup=single&&!count&&$('oz').checked&&!$('wb').checked;
   if(cleanup)$('hint').textContent='Для удаления без замены сразу нажмите «Сверить с площадками». Для замены выберите файлы с номерами.';
+  diskPlan=null;$('drive').hidden=!(single&&$('oz').checked&&!$('wb').checked&&session);$('trash').hidden=$('hashes').hidden=true;$('inventory').textContent='';$('list').replaceChildren();
   $('check').disabled=!cleanup&&(!count||!($('wb').checked||$('oz').checked));
  }
  field.oninput=field.onchange=reset;
@@ -159,6 +162,34 @@ function openPhotos(products,keys,document,onOpenSettings){
   try{await fn();}catch(e){message(e.message);}
   finally{busy=field.disabled=$('close').disabled=$('refresh').disabled=false;}
  };
+
+ function diskReport(plan){
+  diskPlan=plan;
+  $('trash').hidden=!plan.files.length;
+  $('inventory').textContent=plan.sku+' · Фото Мастерской на Диске — '+plan.files.length+'. Остальные объекты — '+plan.other+'.';
+  $('hashes').hidden=!plan.files.length;
+  $('list').replaceChildren(...plan.files.map(f=>{
+   const line=document.createElement('p');
+   line.textContent='№ '+f.name.slice(0,3)+' · '+f.size+' Б · '+(f.sha256||f.md5);
+   return line;
+  }));
+ }
+ $('inspect').onclick=run(async()=>{
+  reset();
+  if($('drive').hidden)return;
+  message('Проверяем папку на Яндекс Диске…');
+  diskReport(await diskClient(session).inventory(items[Number(options.value)].sku.trim()));
+  message('');
+ });
+ $('trash').onclick=run(async()=>{
+  const plan=diskPlan;
+  if($('drive').hidden||!plan?.files.length||plan.sku!==items[Number(options.value)].sku.trim())return;
+  const ok=await confirmAction('В корзину Диска попадут все фото Мастерской в папке /Мастерская/Ozon/'+plan.sku+' ('+plan.files.length+' шт.). Временные ссылки могут перестать работать. Видео и другие файлы останутся на месте.',{title:'Переместить фотографии в корзину?',accept:'Переместить в корзину',document});
+  if(!ok||plan!==diskPlan)return;
+  reset();
+  diskReport(await diskClient(session).trashPhotos(plan,(n,total)=>message('Перенос в корзину · '+n+' из '+total)));
+  message(diskPlan.files.length?'Проверьте оставшиеся фотографии':'В корзину перемещено фото — '+plan.files.length);
+ });
  function image(url,alt){
   const img=document.createElement('img');img.alt=alt;img.referrerPolicy='no-referrer';img.src=url;
   return img;

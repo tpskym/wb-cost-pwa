@@ -263,3 +263,29 @@ test('Ozon empty gallery imports only ordered photos, preserves color and stops 
  mutate=true;await assert.rejects(client.replace(row),/изменилась/);
  assert.equal(sent.length,1);
 });
+test('Disk trash is scoped, version checked, skips other files and always recoverable',async()=>{
+ const path='/Мастерская/Ozon/ABC',name='001-12345678-abcd-4123-a456-123456789abc.png';
+ const photo={path:'disk:'+path+'/'+name,name,type:'file',md5:'a'.repeat(32),size:500};
+ let files=[photo,{type:'file',name:'other.jpg'},{type:'dir',name},{type:'file',name:name.replace('.png','.mp4')}],calls=0;
+ const client=diskClient('fake',async(href,{method})=>{
+  const q=new URL(href).searchParams;
+  if(method==='GET'){
+   assert.equal(q.get('path'),path);
+   const offset=Number(q.get('offset'));
+   return Response.json({type:'dir',path:'disk:'+path,_embedded:{items:files.slice(offset,offset+2),offset,total:files.length}});
+  }
+  assert.equal(method,'DELETE');assert.equal(q.get('path'),path+'/'+name);
+  assert.equal(q.get('permanently'),'false');assert.equal(q.get('md5'),photo.md5);
+  calls++;files.shift();return new Response(null,{status:204});
+ });
+ await assert.rejects(client.inventory('../ABC'));
+ const plan=await client.inventory('ABC');
+ assert.equal(plan.files.length,1);assert.equal(plan.other,3);
+ files[0]={...photo,md5:'b'.repeat(32)};
+ await assert.rejects(client.trashPhotos(plan),/изменилась/);
+ files[0]={...photo,path:'disk:/elsewhere/'+name};
+ await assert.rejects(client.trashPhotos(plan),/метаданные/);
+ files[0]=photo;assert.equal(calls,0);
+ assert.deepEqual(await client.trashPhotos(plan),{sku:'ABC',files:[],other:3});
+ assert.equal(calls,1);
+});

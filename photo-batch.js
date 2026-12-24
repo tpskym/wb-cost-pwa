@@ -86,8 +86,41 @@ export function diskClient(token,send=fetch){
   check(response.ok,'Яндекс Диск · HTTP '+response.status+' · проверьте доступ и свободное место');
   if(method==='GET')return response.json();
  };
+ const photoPath=sku=>{
+  check(typeof sku==='string'&&sku.trim()===sku&&sku&&!/[\/\\\x00-\x1f]/.test(sku)&&sku!=='.'&&sku!=='..','Недопустимый артикул для Диска');
+  return '/Мастерская/Ozon/'+sku;
+ };
+ async function inventory(sku){
+  const path=photoPath(sku),files=[];
+  let total,offset=0;
+  do{
+   const folder=await api('GET','/resources',{path,limit:100,offset,sort:'name'});
+   const page=folder?._embedded;
+   check(folder?.type==='dir'&&folder.path==='disk:'+path&&Array.isArray(page?.items)&&Number.isSafeInteger(page.total)&&page.total>=0&&page.offset===offset&&(total===undefined||page.total===total),'Не удалось сверить папку Диска');
+   total=page.total;
+   check(page.items.length||!total,'Неполный список файлов Диска');
+   for(const f of page.items){
+    if(f.type!=='file'||!/^\d{3}-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.(png|jpe?g)$/i.test(f.name))continue;
+    check(f.path==='disk:'+path+'/'+f.name&&/^[a-f0-9]{32}$/i.test(f.md5)&&Number.isSafeInteger(f.size),'Проверьте метаданные фотографий на Диске');
+    files.push({name:f.name,md5:f.md5,size:f.size,sha256:f.sha256||''});
+   }
+   offset+=page.items.length;
+  }while(offset<total);
+  check(offset===total&&new Set(files.map(f=>f.name)).size===files.length,'Список изменился. Повторите проверку Диска');
+  return {sku,files,other:total-files.length};
+ }
+ async function trashPhotos(plan,notify=()=>{}){
+  const fresh=await inventory(plan.sku);
+  check(fresh.files.length&&JSON.stringify(fresh)===JSON.stringify(plan),'Папка изменилась. Повторите проверку Диска');
+  for(const [i,f] of fresh.files.entries()){
+   notify(i+1,fresh.files.length);
+   await api('DELETE','/resources',{path:photoPath(fresh.sku)+'/'+f.name,permanently:false,md5:f.md5});
+  }
+  return inventory(fresh.sku);
+ }
  const folders=new Set();
  return {
+  inventory,trashPhotos,
   test:()=>api('GET','',{fields:'user.display_name'}),
   async publish(sku,{number,file}){
    check(!/[\/\\\x00-\x1f]/.test(sku)&&!['.','..'].includes(sku),'Недопустимый артикул для Диска');
