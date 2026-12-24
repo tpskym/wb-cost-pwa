@@ -1,5 +1,5 @@
 import {actionIcon,confirmAction} from './listing-fields.js?v=0.2.392';
-import {galleryOrder,mapPhotos,diskClient,galleryClient} from './photo-batch.js?v=0.2.561';
+import {galleryOrder,mapPhotos,diskClient,galleryClient} from './photo-batch.js?v=0.2.563';
 
 const key='workshop-marketplace-keys-v1';
 const legacy='workshop-yandex-disk-photos';

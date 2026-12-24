@@ -71,7 +71,7 @@ export function ozonBody(before,changes,urls,remove=[]){
  const images=order.map(n=>slots[n-1]);
  links(images);
  check(before.sku&&images.length<=50&&!before.images360.length,'Ozon v2 · проверьте артикул, число фото и наличие 360°');
- return {items:[{offer_id:before.sku,images,...(before.color_image?{color_image:before.color_image}:{})}]};
+ return {items:[{offer_id:before.sku,primary_image:images[0],images:images.slice(1),...(before.color_image?{color_image:before.color_image}:{})}]};
 }
 
 export function diskClient(token,send=fetch){

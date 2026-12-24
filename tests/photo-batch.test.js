@@ -16,7 +16,7 @@ test('exact folder and numbered photos only',()=>{
 });
 test('Ozon v2 preserves first photo, other photos and color',async()=>{
  const body=ozonBody(before,changes,['https://new']);
- assert.deepEqual(body,{items:[{offer_id:'ABC',images:['https://a','https://new','https://c'],color_image:'https://color'}]});
+ assert.deepEqual(body,{items:[{offer_id:'ABC',primary_image:'https://a',images:['https://new','https://c'],color_image:'https://color'}]});
  assert.equal(before.images[1],'https://b');
  assert.deepEqual(snapshot('ozon','ABC',[{...card,images:before.images}]),before);
  await marketRequest('ozon','importPictures',{ozonClient:'123',ozonKey:'abc'},body,async(url,options)=>{
@@ -82,7 +82,7 @@ test('extra live photos and videos stay separate from the replacement',async()=>
   sends.push(body);return {result:{task_id:23}};
  }});
  await client.replace({market:'ozon',sku:'ABC',changes:[{number:3,file}],before});
- assert.deepEqual(sends,[{items:[{offer_id:'ABC',images:['https://a','https://extra','https://new','https://c'],color_image:'https://color'}]}]);
+ assert.deepEqual(sends,[{items:[{offer_id:'ABC',primary_image:'https://a',images:['https://extra','https://new','https://c'],color_image:'https://color'}]}]);
  assert.throws(()=>snapshot('ozon','ABC',[{...live,images:['https://v.mp4']}]));
  assert.deepEqual(snapshot('wb','ABC',[{nmID:6,vendorCode:'ABC',video:'https://wb.mp4',photos:[{big:'https://photo'}]}]).images,['https://photo']);
 });
@@ -211,8 +211,8 @@ test('Ozon removes original slots while replacing others and keeps the color',()
  const ten={...before,images:Array.from({length:10},(_,i)=>'https://old/'+i)};
  const next=Array.from({length:8},(_,i)=>'https://new/'+i);
  const plan=next.map((_,i)=>({number:i+1}));
- assert.deepEqual(ozonBody(ten,plan,next,[9,10]).items[0],{offer_id:'ABC',images:next,color_image:'https://color'});
- assert.deepEqual(ozonBody(before,changes,['https://new'],[1]).items[0].images,['https://new','https://c']);
+ assert.deepEqual(ozonBody(ten,plan,next,[9,10]).items[0],{offer_id:'ABC',primary_image:next[0],images:next.slice(1),color_image:'https://color'});
+ assert.deepEqual(ozonBody(before,changes,['https://new'],[1]).items[0],{offer_id:'ABC',primary_image:'https://new',images:['https://c'],color_image:'https://color'});
  for(const remove of [[2],[1,1],[0],[4],[1.5]])assert.throws(()=>ozonBody(before,changes,['https://new'],remove));
  assert.throws(()=>ozonBody(before,[],[],[1,2,3]));
 });
@@ -225,7 +225,7 @@ test('removal alone rechecks live order without disk and never deletes on WB',as
  }});
  const row={before,sku:'ABC',market:'ozon',changes:[],remove:[2]};
  await client.replace(row);
- assert.deepEqual(sent[0].items[0].images,['https://a','https://c']);
+ assert.deepEqual(sent[0].items[0],{offer_id:'ABC',primary_image:'https://a',images:['https://c'],color_image:'https://color'});
  await assert.rejects(client.replace({...row,market:'wb'}));
  await assert.rejects(client.replace({...row,before:{...before,images:[...before.images].reverse()}}));
  assert.equal(sent.length,1);
@@ -258,7 +258,7 @@ test('Ozon empty gallery imports only ordered photos, preserves color and stops 
   assert.equal(op,'importPictures');sent.push(body);return {result:{task_id:10}};
  }});
  await client.replace(row);
- assert.deepEqual(sent,[{items:[{offer_id:'ABC',images:row.changes.map(c=>'https://photo/'+c.number),color_image:'https://color'}]}]);
+ assert.deepEqual(sent,[{items:[{offer_id:'ABC',primary_image:'https://photo/1',images:row.changes.slice(1).map(c=>'https://photo/'+c.number),color_image:'https://color'}]}]);
  for(const invalid of [{changes:[]},{changes},{remove:[1]},{before},{changes:Array.from({length:51},(_,i)=>({number:i+1,file}))},{initial:false}])await assert.rejects(client.replace({...row,...invalid}));
  mutate=true;await assert.rejects(client.replace(row),/изменилась/);
  assert.equal(sent.length,1);
@@ -288,4 +288,13 @@ test('Disk trash is scoped, version checked, skips other files and always recove
  files[0]=photo;assert.equal(calls,0);
  assert.deepEqual(await client.trashPhotos(plan),{sku:'ABC',files:[],other:3});
  assert.equal(calls,1);
+});
+
+test('Ozon replacement sends exactly one main photo and seven additional images',()=>{
+ const images=Array.from({length:8},(_,i)=>'https://example.org/'+i);
+ const plan=images.map((_,i)=>({number:i+1}));
+ const [result]=ozonBody({...before,images:images.map(x=>x+'old')},plan,images).items;
+ assert.equal(result.primary_image,images[0]);
+ assert.deepEqual(result.images,images.slice(1));
+ assert.equal(result.color_image,before.color_image);
 });
