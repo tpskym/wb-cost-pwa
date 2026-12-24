@@ -1,3 +1,4 @@
+import {videoBatch,videoPanel} from './sku-video.js?v=0.2.562';
 import {updateGalleryBatch} from './gallery-update.js?v=0.2.556';
 import {publishOzonBatch} from './ozon-video-batch.js?v=0.2.549';
 import {diskClient} from './photo-batch.js?v=0.2.561';
@@ -64,6 +65,23 @@ export function mountMarketplaceUI({container,product:p,owner,save,toast,lookupC
  const $=selector=>container.querySelector(selector),report=message=>{$('#api-status').textContent=message;};
  let running=false;const run=fn=>async()=>{if(running)return;running=true;const status=$('#api-status');const buttons=[...container.querySelectorAll('button,select')],disabled=buttons.map(b=>b.disabled);buttons.forEach(b=>b.disabled=true);try{await fn();}catch(e){report(redact(e.message,credentials));}finally{running=false;buttons.forEach((button,i)=>{button.disabled=disabled[i];});if(status===$('#api-status')){$('#api-next').disabled=!cursor;}}};
  const request=(operation,body)=>marketRequest(market,operation,credentials,body);
+ if(!settingsOnly){
+  const doc=container.ownerDocument,clips=videoPanel(doc,market);
+  $('#api-draft-editor').before(clips);
+  const input=clips.querySelector('input'),status=clips.querySelector('[role=status]');
+  clips.querySelector('button').onclick=run(async()=>{
+   const selection=input.files;
+   const active=()=>{if(!clips.isConnected||selection!==input.files)throw Error('Проверьте выбор роликов заново');};
+   status.textContent='';
+   const progress=text=>status.append(doc.createElement('br'),text);
+   try{
+    await videoBatch({market,files:[...selection],request,active,progress,
+     confirm:message=>confirmAction(message,{document:doc,title:'Загрузить видео по артикулам?',accept:'Загрузить видео'}),
+     publish:(sku,change)=>diskClient(currentDisk()).publish(sku,change),
+     upload:(id,file)=>uploadWBPhoto(credentials,id,1,file)});
+   }catch(error){progress('Остановлено. '+redact(error.message,credentials));throw error;}
+  });
+ }
  if(!settingsOnly){
   const doc=container.ownerDocument,panel=doc.createElement('details');
   panel.className='gallery-update';
