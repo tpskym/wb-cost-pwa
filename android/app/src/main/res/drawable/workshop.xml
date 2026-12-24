@@ -1,6 +1,13 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
-    android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FFFFFF"
-        android:pathData="M2,15a2.5,2.5 0,0 1,5 0v4a2.5,2.5 0,0 1,-5 0Z M9.5,10a2.5,2.5 0,0 1,5 0v9a2.5,2.5 0,0 1,-5 0Z M17,5a2.5,2.5 0,0 1,5 0v14a2.5,2.5 0,0 1,-5 0Z"/>
+    android:viewportWidth="57.6" android:viewportHeight="57.6">
+    <!-- Same silhouette as workshop_graph, cropped to 20dp for the status bar. -->
+    <group android:translateX="-25.2" android:translateY="-25.2">
+        <path android:fillColor="#FFFFFF"
+            android:pathData="M30,61.5a6.5,6.5 0,0 1,13 0v7a6.5,6.5 0,0 1,-13 0Z"/>
+        <path android:fillColor="#FFFFFF"
+            android:pathData="M47.5,50.5a6.5,6.5 0,0 1,13 0v18a6.5,6.5 0,0 1,-13 0Z"/>
+        <path android:fillColor="#FFFFFF"
+            android:pathData="M65,39.5a6.5,6.5 0,0 1,13 0v29a6.5,6.5 0,0 1,-13 0Z"/>
+    </group>
 </vector>

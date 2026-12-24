@@ -47,7 +47,7 @@ internal object HistoryNotice {
         val stop=PendingIntent.getBroadcast(app,notification,Intent(app,StopHistory::class.java)
             .setAction(stopAction).setData(android.net.Uri.parse("workshop://history/$id")),flags)
         val message=Notification.Builder(app,channel)
-            .setSmallIcon(R.drawable.ic_history).setOnlyAlertOnce(true).setOngoing(true)
+            .setSmallIcon(R.drawable.workshop).setColor(app.getColor(R.color.workshop_notification)).setOnlyAlertOnce(true).setOngoing(true)
             .setCategory(Notification.CATEGORY_PROGRESS).setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentTitle("$title · загрузка истории").setContentText(detail)
             .setStyle(Notification.BigTextStyle().bigText(detail))

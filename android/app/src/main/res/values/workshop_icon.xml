@@ -1,3 +1,4 @@
 <resources>
     <color name="workshop_icon_background">#EDF2FF</color>
+    <color name="workshop_notification">#557BC7</color>
 </resources>

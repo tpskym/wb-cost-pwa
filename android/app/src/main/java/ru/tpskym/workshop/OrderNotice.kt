@@ -86,7 +86,7 @@ internal object OrderNotice {
         val intent=if(test)Intent(app,MainActivity::class.java).setAction(if(probe)"workshop.settings" else "workshop.sales")
             else orderIntent(app,space,id)
         val pending=PendingIntent.getActivity(app,91,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val builder=Notification.Builder(app,channel).setSmallIcon(R.drawable.workshop).setContentTitle(title)
+        val builder=Notification.Builder(app,channel).setSmallIcon(R.drawable.workshop).setColor(app.getColor(R.color.workshop_notification)).setContentTitle(title)
             .setContentText(text.replace('\n',' ')).setStyle(Notification.BigTextStyle().bigText(text))
             .setCategory(Notification.CATEGORY_EVENT).setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentIntent(pending).setAutoCancel(true).setOnlyAlertOnce(true)

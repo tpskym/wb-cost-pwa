@@ -12,11 +12,13 @@ import org.json.JSONObject
 
 /** Isolated emulator-only smoke test. Never import or write production credentials. */
 class NoticeCheck: Instrumentation() {
+    private var iconsOnly=false
     private var workerOnly=false
     private var financeOnly=false
     private var filesOnly=false
     private var updatesOnly=false
     override fun onCreate(arguments:Bundle?){
+        iconsOnly=arguments?.getString("mode")=="icons"
         workerOnly=arguments?.getString("mode")=="worker"
         financeOnly=arguments?.getString("mode")=="finance"
         filesOnly=arguments?.getString("mode")=="files"
@@ -28,6 +30,30 @@ class NoticeCheck: Instrumentation() {
         val result=Bundle()
         val ok=runCatching{
             val app=targetContext.applicationContext as Workshop
+            if(iconsOnly){
+                check(app.packageName.endsWith(".debug"))
+                val space=app.keys.space
+                OrderNotice.register(app)
+                val order=JSONObject("""{"source":"test","id":"icons","lines":[{"name":"Подставка","sku":"TEST","quantity":1}]}""")
+                check(OrderNotice.show(app,space,order,test=true))
+                Updates.notify(app,"Проверка уведомлений об обновлении")
+                HistoryNotice.update(app,space,"icons","finance",2,4,"Тестовая загрузка",false)
+                val manager=app.getSystemService(NotificationManager::class.java)
+                val ids=setOf(77,82,91)
+                for(attempt in 1..30){
+                    val notices=manager.activeNotifications.filter{it.id in ids}
+                    if(notices.map{it.id}.toSet()==ids){
+                        for(item in notices){
+                            check(item.notification.smallIcon.resId==R.drawable.workshop)
+                            check(item.notification.color==app.getColor(R.color.workshop_notification))
+                        }
+                        result.putString("icons","PASS order, update, history")
+                        return@runCatching
+                    }
+                    Thread.sleep(100)
+                }
+                error("Missing test notifications")
+            }
             if(workerOnly){
                 checkScheduledOrder(app,result)
                 return@runCatching

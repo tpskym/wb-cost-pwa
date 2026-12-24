@@ -264,7 +264,7 @@ internal object Updates {
         nm.createNotificationChannel(NotificationChannel(channel,"Обновления",NotificationManager.IMPORTANCE_DEFAULT))
         val click=PendingIntent.getActivity(c,77,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         if(!nm.areNotificationsEnabled())return
-        nm.notify(77,Notification.Builder(c,channel).setSmallIcon(R.drawable.workshop).setContentTitle("Мастерская")
+        nm.notify(77,Notification.Builder(c,channel).setSmallIcon(R.drawable.workshop).setColor(c.getColor(R.color.workshop_notification)).setContentTitle("Мастерская")
             .setContentText(text).setContentIntent(click).setAutoCancel(true).build())
     }
     fun result(c:Context,status:Int,intent:Intent){
