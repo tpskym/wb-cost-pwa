@@ -1968,3 +1968,5 @@ dialog.buyout-costs{width:min(760px,94vw);max-height:88dvh;overflow:hidden;paddi
 .photo-batch .pb-gallery .pb-mark a{border-color:#b55c24}
 .photo-batch .pb-gallery div:has(:checked) label{color:#a12718;font-weight:700}
 .photo-batch .pb-strip>img{flex:none}
+
+#backup-settings button[data-open-server]{min-height:44px;font-size:15px;padding:10px 16px;border-radius:10px}

@@ -25,7 +25,7 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {androidCosts,openCostReport} from './cost-report.js?v=0.2.535';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.392';
-import {mountReleaseHistory} from './release-history.js?v=0.2.567';
+import {mountReleaseHistory} from './release-history.js?v=0.2.568';
 import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,roiDrrLabel,roiDrrPercent,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.543';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
@@ -41,7 +41,7 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.567';
+const APP_VERSION='0.2.568';
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.433';
 import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.567';
@@ -147,10 +147,18 @@ const backupModeRestoreDescriptions={
  costs:'Добавляет или обновляет выбранные данные товаров по артикулу.',
  [newSkuBackupMode]:'Обновляет расчёты и фото для списка. Для новых артикулов модели загружаются автоматически, для существующих — по выбору группы или товара.'
 };
+document.addEventListener('click',event=>{
+ if(event.target.closest?.('[data-open-server]'))location.href='workshop-server://open';
+});
 function renderBackupContent(){
  const mode=selectedBackupMode();
  return `<details class="panel backup-settings backup-disclosure" id="backup-settings">
   <summary>Настройки подключения и устройства</summary>
+  <details class="backup-mode-guide">
+   <summary>Сервер уведомлений на Mac</summary>
+   <p>Оповещения о заказах и выкупах WB и Ozon на Android. Требуется установленное приложение «Мастерская · Сервер». После запуска браузер можно закрыть.</p>
+   <button type="button" data-open-server>Открыть сервер на Mac</button>
+  </details>
   ${renderGoogleDriveSetup({clientId:config.clientId,status:googleStatus,driveId,origin:location.origin})}
   <details class="backup-mode-guide">
    <summary>Папка для этикеток и моделей</summary>
