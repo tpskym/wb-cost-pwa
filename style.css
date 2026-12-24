@@ -1952,3 +1952,13 @@ dialog.buyout-costs{width:min(760px,94vw);max-height:88dvh;overflow:hidden;paddi
  :is(.wb-video-batch,.gallery-update) input[type=file] { color: transparent; }
  :is(.wb-video-batch,.gallery-update) input::file-selector-button { color: var(--ink, #213b32); width: 100%; margin: 0; }
  :is(.wb-video-batch,.gallery-update) output { font-size: 14px; overflow-wrap: anywhere; }
+
+.model-updates{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:18px 0}
+.model-updates input[type=search]{min-height:44px;width:100%;font-size:16px}
+.model-updates .costs-transfer-list{margin:0;max-height:min(32dvh,310px)}
+.model-updates fieldset{border:1px solid #d5dfcd;border-radius:12px}
+.model-updates label{font-size:14px;display:flex;align-items:center;gap:10px;min-height:44px;margin:0;cursor:pointer}
+.model-updates input[type=checkbox]{width:20px;height:20px;flex:none;margin:0;accent-color:#305843}
+.model-updates legend{max-width:100%;overflow-wrap:anywhere;font-weight:650}
+.model-updates small{font-size:13px;display:block;color:#52675b;line-height:1.5}
+.model-updates label:focus-within{outline:2px solid #47755d;outline-offset:-2px}

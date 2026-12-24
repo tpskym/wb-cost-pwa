@@ -49,10 +49,10 @@ export async function parseFullBackup(blob,{onProgress=()=>{},signal}={}){
  signal?.throwIfAborted();
  return {database,files,replaceAll,...(accessEnvelope&&{accessEnvelope})};
 }
-export function stageFullRestore(parsed,{localDatabase}={}){
+export function stageFullRestore(parsed,{localDatabase,modelUpdates}={}){
  if(backupMode(parsed.database)===newSkuBackupMode){
   if(!localDatabase)throw Error('Для переноса новых артикулов нужна текущая база.');
-  return stageNewSkuRestore(parsed,localDatabase);
+  return stageNewSkuRestore(parsed,localDatabase,modelUpdates);
  }
  const database=structuredClone(parsed.database);database.id=crypto.randomUUID();
  const references=new Map();
@@ -99,7 +99,30 @@ export function stageFullRestore(parsed,{localDatabase}={}){
  return {database,records};
 }
 
-function stageNewSkuRestore(parsed,local){
+// Only offer files that can actually become active for this local article.
+export function existingModelChoices(plan,files){
+ const primary=new Map(),slots=new Map();
+ for(const file of files.filter(f=>f.category==='model').sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)))){
+  if(!file.plateQuantity)primary.set(modelKey(file.productId,file.fileId),file);
+  if(!slots.has(file.productId))slots.set(file.productId,new Map());
+  slots.get(file.productId).set(file.plateQuantity||1,file);
+ }
+ const choices=[];
+ for(const {source,current} of plan){
+  if(!current||!String(current.sku||'').trim())continue;
+  const models=new Map(slots.get(source.id));
+  const ref=source.printModel;
+  if(ref){
+   const shared=primary.get(modelKey(ref.ownerId,ref.fileId));
+   if(shared)models.set(1,shared);
+   else models.delete(1);
+  }
+  if(models.size)choices.push({current,models});
+ }
+ return choices;
+}
+
+function stageNewSkuRestore(parsed,local,modelUpdates=new Set()){
  const plan=planNewSkuImport(parsed.database,local);
  if(!plan.length)throw Error('В архиве нет товаров, которые можно сопоставить или добавить.');
  const database=structuredClone(local);
@@ -159,8 +182,23 @@ function stageNewSkuRestore(parsed,local){
   if(mapped)added.get(source.id).printModel={...mapped};
  }
  // List thumbnails accompany costs for both existing and newly added articles.
- // Model eligibility remains independent: existing models are never replaced here.
  const importedAt=Date.now();
+ // Keep the old records for backup and variants that still reference them.
+ // The plate picker uses the newest record for each quantity.
+ if(modelUpdates.size){
+  for(const {current,models} of existingModelChoices(plan,parsed.files)){
+   if(!modelUpdates.has(current.id))continue;
+   const target=database.products[indexes.get(current.id)];
+   for(const [quantity,file] of models){
+    const id=crypto.randomUUID();
+    records.push({id,owner:database.id+':'+target.id,category:'model',name:file.name,blob:file.blob,
+     sourceCreatedAt:file.createdAt,createdAt:new Date(importedAt).toISOString(),
+     ...(quantity>1&&{plateQuantity:quantity})});
+    if(quantity===1)target.printModel={ownerId:target.id,fileId:id};
+    else target.plateCapacity=Math.max(target.plateCapacity||1,quantity);
+   }
+  }
+ }
  const images=parsed.files.filter(file=>file.category==='product-image'&&imageTargets.has(file.productId))
   .sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)));
  for(const [index,file] of images.entries())records.push({
@@ -172,6 +210,6 @@ function stageNewSkuRestore(parsed,local){
  return {database,records};
 }
 // Storage commit is last: a failed file write can never activate an incomplete database.
-export async function commitFullRestore(parsed,{savePrevious,writeFiles,commitDatabase,localDatabase,onProgress=()=>{}}){
- const staged=stageFullRestore(parsed,{localDatabase});onProgress({stage:'Сохранение резервной копии'});await savePrevious();onProgress({stage:'Сохранение файлов',done:0,total:staged.records.length,unit:'files'});await writeFiles(staged.records);onProgress({stage:'Сохранение базы'});await commitDatabase(staged.database);onProgress({stage:'Восстановлено',done:1,total:1});return staged.database;
+export async function commitFullRestore(parsed,{savePrevious,writeFiles,commitDatabase,localDatabase,modelUpdates,onProgress=()=>{}}){
+ const staged=stageFullRestore(parsed,{localDatabase,modelUpdates});onProgress({stage:'Сохранение резервной копии'});await savePrevious();onProgress({stage:'Сохранение файлов',done:0,total:staged.records.length,unit:'files'});await writeFiles(staged.records);onProgress({stage:'Сохранение базы'});await commitDatabase(staged.database);onProgress({stage:'Восстановлено',done:1,total:1});return staged.database;
 }

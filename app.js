@@ -25,7 +25,7 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {androidCosts,openCostReport} from './cost-report.js?v=0.2.535';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.392';
-import {mountReleaseHistory} from './release-history.js?v=0.2.556';
+import {mountReleaseHistory} from './release-history.js?v=0.2.557';
 import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,roiDrrLabel,roiDrrPercent,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.543';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
@@ -35,17 +35,17 @@ import {draftFromListingTemplate} from './listing-templates.js?v=0.2.392';
 import {mountFilamentStock,mountProductFilaments,materialColorSlots} from './filament-stock.js?v=0.2.392';
 import {mountSales} from './sales.js?v=0.2.546';
 import {sharedListingChangesApplied,applySharedListingChanges,marketRequest,pullProductBarcodes,readWbFbsCommission,readAllWBCards,redact} from './marketplace-api.js?v=0.2.392';
-import {actionIcon,confirmAction,listingItem} from './listing-fields.js?v=0.2.495';
+import {actionIcon,confirmAction,listingItem} from './listing-fields.js?v=0.2.557';
 import {bindProductCardText} from './product-card-text.js?v=0.2.495';
 import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0.2.392';
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.556';
+const APP_VERSION='0.2.557';
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.433';
 import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.556';
-import {createFullBackup,parseFullBackup,commitFullRestore} from './full-backup.js?v=0.2.544';
+import {createFullBackup,parseFullBackup,commitFullRestore,existingModelChoices} from './full-backup.js?v=0.2.557';
 import {migrateProductModels,normalizeZipNames,replacePrintModel,assignPrintModel,selectedPrintModel,groupPrintModels,rehomePrintModels,listFiles,getFile,putFile,putFiles,deleteFile,makeZip,safeFilename,createCardDesignArchive} from './attachments.js?v=0.2.392';
 import {catalogueProductBatches,productLabelPrompt,variantColors,variantSkuPrefix,variantSkuForColor,loadedListingForSku,savedListingDescription,normalizeDescriptionBreaks,productCostsBySku,groups,fields,blankProduct,calculateManual,ensureMarketplaces,validateDB,createTemplate,applyTemplate} from './calc.js?v=0.2.544';
 const KEY='workshop-db-v1',CONFIG='workshop-config-v1', $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),rub=n=>n===null?'—':new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',maximumFractionDigits:2}).format(n),pct=n=>n===null?'—':n.toFixed(2).replace('.',',')+'%';
@@ -145,7 +145,7 @@ const backupModeDescriptions={
 const backupModeRestoreDescriptions={
  full:'Заменяет данные из копии. Очередь печати и остатки филамента сохраняются на устройстве.',
  costs:'Добавляет или обновляет выбранные данные товаров по артикулу.',
- [newSkuBackupMode]:'Обновляет расчёты и фото для списка. Модели добавляет только для новых артикулов.'
+ [newSkuBackupMode]:'Обновляет расчёты и фото для списка. Для новых артикулов модели загружаются автоматически, для существующих — по выбору группы или товара.'
 };
 function renderBackupContent(){
  const mode=selectedBackupMode();
@@ -532,9 +532,75 @@ function selectCostsTransfer(parsed,{exporting=false}={}) {
   dialog.showModal();
  });
 }
+function modelUpdatePicker(choices,selected){
+ const root=document.createElement('section');
+ root.className='model-updates';
+ root.innerHTML=`<strong>Обновить модели существующих товаров</strong>
+ <input type="search" aria-label="Группа, артикул или название" placeholder="Группа, артикул или название">
+ <label><input type="checkbox" data-all><span>Выбрать все</span></label>
+ <div class="costs-transfer-list"></div><output role="status"></output>`;
+ const search=root.querySelector('input[type=search]'),list=root.querySelector('.costs-transfer-list');
+ const all=root.querySelector('[data-all]');
+ function draw(){
+  const query=search.value.trim().toLowerCase(),groups=new Map();
+  for(const {current,models} of choices){
+   const group=current.productGroup?.trim()||'Без группы';
+   if(![group,current.sku,current.name].join(' ').toLowerCase().includes(query))continue;
+   if(!groups.has(group))groups.set(group,[]);
+   groups.get(group).push({current,models});
+  }
+  list.replaceChildren();
+  const checks=[];
+  const bind=(box,ids)=>{
+   checks.push({box,ids});
+   box.onchange=()=>{
+    for(const id of ids)box.checked?selected.add(id):selected.delete(id);
+    for(const row of list.querySelectorAll('[data-product]'))row.checked=selected.has(row.value);
+    sync();
+   };
+  };
+  function sync(){
+   for(const {box,ids} of checks){
+    const count=ids.filter(id=>selected.has(id)).length;
+    box.checked=count>0&&count===ids.length;
+    box.indeterminate=count>0&&!box.checked;
+   }
+   root.querySelector('output').textContent='Выбрано товаров: '+selected.size+' из '+choices.length;
+  }
+  const visible=[];
+  for(const [group,items] of groups){
+   const section=document.createElement('fieldset');
+   section.innerHTML=`<legend>${esc(group)} · ${items.length}</legend>
+    <label><input type="checkbox" data-group-models>${query?'Выбрать найденные в группе':'Выбрать всю группу'}</label>`;
+   const ids=items.map(item=>item.current.id);
+   visible.push(...ids);
+   bind(section.querySelector('input'),ids);
+   for(const {current,models} of items){
+    const label=document.createElement('label');
+    const names=[...models].sort(([a],[b])=>a-b).map(([qty,file])=>qty+' шт. · '+file.name);
+    label.innerHTML=`<input type="checkbox" data-product><span><b>${esc(current.sku)}</b> · ${esc(current.name)}<small>${esc(names.join(' • '))}</small></span>`;
+    const box=label.querySelector('input');
+    box.value=current.id;
+    box.checked=selected.has(current.id);
+    bind(box,[current.id]);
+    section.append(label);
+   }
+   list.append(section);
+  }
+  all.disabled=!visible.length;
+  all.nextElementSibling.textContent=query?'Выбрать все найденные':'Выбрать все';
+  if(!visible.length)list.textContent='Ничего не найдено';
+  bind(all,visible);
+  sync();
+ }
+ search.oninput=draw;
+ draw();
+ return root;
+}
 async function restoreFullArchive(file,{cloud=false,progress:existingProgress}={}){
  if(!file||fullBackupBusy&&!cloud)return;fullBackupBusy=true;lockBackupUI();const progress=existingProgress||showArchiveProgress('Загрузка из архива',{restore:true});progress.update({stage:'Читаем архив'});
  try{toast('Проверяю полный архив…');let parsed=await parseFullBackup(file,{onProgress:progress.update,signal:progress.signal});const mode=backupMode(parsed.database);progress.suspend();
+ const modelUpdates=new Set();
  let costImport=null;
  if(mode===newSkuBackupMode){
   if(recoveryRaw)throw Error('Для восстановления повреждённой базы нужен полный бэкап.');
@@ -550,13 +616,17 @@ async function restoreFullArchive(file,{cloud=false,progress:existingProgress}={
   const updated=costImport.filter(item=>item.current).length;
   const added=costImport.length-updated;
   const skipped=parsed.database.products.length-costImport.length;
-  const message=`Обновятся расчёты у товаров: ${updated}. Добавится товаров: ${added}. Фото для списка обновятся у всех выбранных товаров. Модели будут перенесены только для новых артикулов.`
+  const choices=existingModelChoices(costImport,parsed.files);
+  const content=choices.length?modelUpdatePicker(choices,modelUpdates):null;
+  const message=`Обновим расчёты и фото у существующих товаров (${updated}). Добавим новых товаров: ${added}.`
+   +(added?' Модели новых артикулов загрузятся автоматически.':'')
+   +(updated&&!choices.length?' Для существующих артикулов в архиве нет моделей.':'')
    +(skipped?` Пропущено неоднозначных совпадений: ${skipped}.`:'');
-  if(!await confirmAction(message,{title:'Загрузить себестоимость и модели?',accept:'Загрузить'}))return;
+  if(!await confirmAction(message,{title:'Загрузить себестоимость и модели?',accept:'Загрузить',content}))return;
  }else if(!await confirm('Восстановить '+parsed.database.products.length+' товаров и '+parsed.files.length+' файлов из архива? '+backupModes[mode]+'. '+(parsed.replaceAll?'Локальная база будет полностью заменена, включая очередь печати и остатки филамента.':mode==='costs'?'Будут перенесены отмеченные параметры, этикетки, файлы моделей и фото товаров для списка.':'Нормы WB/Ozon, затраты и остальные переносимые данные будут заменены содержимым архива. Очередь печати и остатки филамента сохранятся.')+' Предыдущая база и её файлы останутся доступны через «Восстановить резервную базу».'))return;
  progress.resume();
  await progress.beginCommit();
- const restored=await commitFullRestore(parsed,{onProgress:progress.update,localDatabase:db,savePrevious:backup,writeFiles:putFiles,commitDatabase:async database=>{synchronizeProductWeights(database);database.revision++;database.updatedAt=new Date().toISOString();await databaseStorage.saveRaw(JSON.stringify(database));}});
+ const restored=await commitFullRestore(parsed,{modelUpdates,onProgress:progress.update,localDatabase:db,savePrevious:backup,writeFiles:putFiles,commitDatabase:async database=>{synchronizeProductWeights(database);database.revision++;database.updatedAt=new Date().toISOString();await databaseStorage.saveRaw(JSON.stringify(database));}});
  db=restored;recoveryRaw=null;
  if(!costImport)selected=db.products[0].id;
  toast(costImport?'Себестоимость загружена · товаров: '+costImport.length:mode==='costs'?'Выбранные товары и файлы перенесены':'База и все файлы восстановлены из архива');return true;

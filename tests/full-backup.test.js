@@ -196,3 +196,29 @@ test('old new-article archives without thumbnails preserve local photos and ambi
  const old=await parseFullBackup(await createFullBackup(database,[],{mode:'new-skus'}));
  assert.equal(stageFullRestore(old,{localDatabase:local}).records.length,0);
 });
+
+test('existing model selection uses local IDs, shared primary and newest plate without changing other variants',async()=>{
+ const {database,records}=fixture();
+ const [owner,variant]=database.products;
+ owner.sku='BASE';
+ variant.sku='blue';
+ variant.printModel={ownerId:owner.id,fileId:records[0].id};
+ const plate={...records[0],id:'plate',owner:database.id+':'+variant.id,plateQuantity:3,name:'three.3mf'};
+ const older={...plate,id:'older',name:'old.3mf',createdAt:'2025-01-01T00:00:00Z'};
+ const parsed=await parseFullBackup(await createFullBackup(database,[...records,plate,older],{mode:'new-skus'}));
+ const original={...blankProduct(),sku:'BASE'};
+ const oldRef={ownerId:original.id,fileId:'local-file'};
+ original.printModel=oldRef;
+ const selected={...blankProduct(),sku:' BLUE ',printModel:oldRef,plateCapacity:5};
+ const localDatabase={schema:1,id:'local',products:[original,selected]};
+ const {database:result,records:files}=stageFullRestore(parsed,{localDatabase,modelUpdates:new Set([selected.id])});
+ assert.deepEqual(result.products[0].printModel,oldRef);
+ assert.deepEqual(selected.printModel,oldRef);
+ assert.equal(files.length,2);
+ assert.ok(files.every(file=>file.owner==='local:'+selected.id));
+ assert.deepEqual(result.products[1].printModel,{ownerId:selected.id,fileId:files.find(f=>!f.plateQuantity).id});
+ assert.equal(files.find(f=>f.plateQuantity===3).name,'three.3mf');
+ assert.equal(result.products[1].plateCapacity,5);
+ const missing=stageFullRestore({...parsed,files:[]},{localDatabase,modelUpdates:new Set([selected.id])});
+ assert.deepEqual(missing.database.products[1].printModel,oldRef);
+});

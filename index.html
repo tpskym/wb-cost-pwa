@@ -23,10 +23,10 @@ document.getElementById('boot-retry').onclick=()=>location.reload();
 </script>
 <script type="module">
 const link=document.createElement('link');
-link.rel='stylesheet';link.href='style.css?v=0.2.551';
+link.rel='stylesheet';link.href='style.css?v=0.2.557';
 document.head.append(link);
 try{
- await import('./app.js?v=0.2.556');
+ await import('./app.js?v=0.2.557');
  document.getElementById('boot').remove();
 }catch(error){
  console.error(error);

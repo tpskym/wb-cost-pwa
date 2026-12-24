@@ -51,7 +51,7 @@ export function dimensionTriple(def){return !def.dictionary&&!def.multiple&&(/д
 export function splitDimensions(value){const match=String(value||'').trim().match(/^(\d+(?:[.,]\d+)?)\s*[хx×*]\s*(\d+(?:[.,]\d+)?)\s*[хx×*]\s*(\d+(?:[.,]\d+)?)(?:\s*(?:мм|см|м))?$/i);return match?match.slice(1).map(v=>v.replace(',','.')):['','',''];}
 export function joinDimensions(values,def){const text=def.name+' '+def.description;const separator=/д\s*×\s*ш|длина\s*×\s*ширина/i.test(text)?'×':/д\s*х\s*ш|длина\s*х\s*ширина/i.test(text)?'х':'x';return values.some(v=>String(v).trim())?values.map(v=>String(v).trim().replace(',','.')).join(separator):'';}
 
-export function confirmAction(message,{title='Подтвердите действие',accept='Продолжить',preview='',document:doc=globalThis.document}={}){
+export function confirmAction(message,{title='Подтвердите действие',accept='Продолжить',preview='',content,document:doc=globalThis.document}={}){
  if(!doc||typeof doc.createElement('dialog').showModal!=='function')return Promise.resolve(globalThis.confirm(preview?title+'\n\n'+message+'\n\n'+preview:message));
  return new Promise(resolve=>{
   const previous=doc.activeElement,dialog=doc.createElement('dialog');
@@ -59,6 +59,7 @@ export function confirmAction(message,{title='Подтвердите дейст�
   const heading=doc.createElement('h2');heading.id='action-confirm-title';heading.textContent=title;
   const text=doc.createElement('p');text.textContent=message;
   dialog.append(heading,text);
+  if(content)dialog.append(content);
   if(preview){
    const content=doc.createElement('pre');
    content.className='confirm-preview';
