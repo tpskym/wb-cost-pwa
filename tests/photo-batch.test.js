@@ -298,3 +298,21 @@ test('Ozon replacement sends exactly one main photo and seven additional images'
  assert.deepEqual(result.images,images.slice(1));
  assert.equal(result.color_image,before.color_image);
 });
+test('full gallery grows 8 to 9, preserving order and color and rejecting gaps',async()=>{
+ const images=Array.from({length:8},(_,i)=>'https://old/'+i);
+ const changes=Array.from({length:9},(_,i)=>({number:i+1,file}));
+ const urls=changes.map(c=>'https://new/'+c.number);
+ const old={...before,images};
+ assert.deepEqual(ozonBody(old,changes,urls,[],true).items[0],{offer_id:'ABC',primary_image:urls[0],images:urls.slice(1),color_image:old.color_image});
+ assert.throws(()=>ozonBody(old,changes,urls));
+ assert.throws(()=>ozonBody(old,changes,urls,[2],true));
+ const cards=[{vendorCode:'ABC',nmID:6,photos:images.map(big=>({big}))}];
+ const sent=[];
+ const client=galleryClient({},null,{pause,request:async()=>({cards}),upload:async(_,id,n)=>sent.push(n)});
+ const row={market:'wb',sku:'ABC',expand:true,changes,before:snapshot('wb','ABC',cards)};
+ const gap=changes.with(8,{number:10,file});
+ assert.throws(()=>ozonBody(old,gap,urls,[],true));
+ await assert.rejects(client.replace({...row,changes:gap}));
+ await client.replace(row);
+ assert.deepEqual(sent,[1,2,3,4,5,6,7,8,9]);
+});

@@ -1,5 +1,5 @@
 import {actionIcon,confirmAction} from './listing-fields.js?v=0.2.392';
-import {galleryOrder,mapPhotos,diskClient,galleryClient} from './photo-batch.js?v=0.2.563';
+import {fullGallery,galleryOrder,mapPhotos,diskClient,galleryClient} from './photo-batch.js?v=0.2.565';
 
 const key='workshop-marketplace-keys-v1';
 const legacy='workshop-yandex-disk-photos';
@@ -98,7 +98,7 @@ function openPhotos(products,keys,document,onOpenSettings){
  <input type="file" id="pb-dir" webkitdirectory multiple aria-label="Папка с артикулами">
  <input type="file" id="pb-files" accept=".png,.jpg,.jpeg" multiple aria-label="Слайды">
  <button type="button" id="pb-check" disabled>Сверить с площадками</button>
- <p>Номер в имени файла подсказывает позицию фото. Перед заменой сверьте её с каждой площадкой. Видео в нумерацию не входят.</p>
+ <p>Чтобы увеличить галерею, выберите полный комплект от 001 без пропусков. Он заменит все прежние фото и добавит новые в конец. Номер в имени файла подсказывает позицию фото. Перед заменой сверьте её с каждой площадкой. Видео в нумерацию не входят.</p>
  </fieldset>
  <p role="status" id="pb-message"></p><div id="pb-preview"></div>
  <div id="pb-approval" hidden><p id="pb-summary"></p>
@@ -207,9 +207,9 @@ function openPhotos(products,keys,document,onOpenSettings){
    strip.append(tile);
   });
   block.append(strip);
-  if(row.initial){
+  if(row.initial||row.expand){
    const limit=row.market==='ozon'?50:30;
-   row.valid=!row.before.images360?.length&&row.changes.length>0&&row.changes.length<=limit&&row.changes.every((c,i)=>c.number===i+1);
+   row.valid=!row.before.images360?.length&&fullGallery(row.before,row.changes,limit);
    for(const {file,number} of row.changes){
     const line=document.createElement('div'),url=URL.createObjectURL(file);
     urls.push(url);line.className='pb-line';
@@ -217,7 +217,7 @@ function openPhotos(products,keys,document,onOpenSettings){
     block.append(line);
    }
    row.status=document.createElement('p');
-   row.status.textContent=row.before.images360?.length?'Загрузка остановлена для защиты фото 360°':row.valid?'Пустая галерея '+row.market.toUpperCase()+' · первая загрузка':'Нужны номера от 01 подряд, до '+limit+' фото';
+   row.status.textContent=row.before.images360?.length?'Загрузка остановлена для защиты фото 360°':row.valid&&row.expand?'Полная замена и расширение · было '+row.before.images.length+' · станет '+row.changes.length+' фото':row.valid?'Пустая галерея '+row.market.toUpperCase()+' · первая загрузка':'Нужны номера от 01 подряд, до '+limit+' фото';
    block.append(row.status);$('preview').append(block);
    return;
   }
@@ -301,6 +301,7 @@ function openPhotos(products,keys,document,onOpenSettings){
     try{
      row.before=await client.read(row);
      row.initial=!row.before.images.length;
+     row.expand=!row.initial&&row.changes.length>row.before.images.length;
      rows.push(row);show(row);
     }catch(error){
      const reason=market.toUpperCase()+' · '+plan.sku+' · '+error.message;
@@ -318,7 +319,7 @@ function openPhotos(products,keys,document,onOpenSettings){
  });
  function updateSummary(){
   const removed=rows.reduce((n,r)=>n+(r.remove?.length||0),0);
-  $('send').textContent=removed?'Подтвердить изменения и удаление ('+removed+')':rows.some(r=>r.initial)?'Подтвердить отправку':'Подтвердить замену';
+  $('send').textContent=removed?'Подтвердить изменения и удаление ('+removed+')':rows.some(r=>r.initial||r.expand)?'Подтвердить отправку':'Подтвердить замену';
   $('summary').textContent=(removed?'Из галерей Ozon будут удалены фото — '+removed+'. ':'')+'Фотографий к отправке — '+rows.reduce((n,r)=>n+r.changes.length,0)+'. '+($('oz').checked&&rows.some(r=>r.changes.length)?'Файлы сохранятся в /Мастерская/Ozon на вашем Диске. Ozon получит временные ссылки для скачивания. ':'')+'Не закрывайте вкладку во время отправки.';
  }
  const messageText=row=>row.market.toUpperCase()+' · '+row.sku;
@@ -327,7 +328,7 @@ function openPhotos(products,keys,document,onOpenSettings){
   for(const row of rows.filter(r=>r.started)){
    try{
     const after=await client.read(row);
-    const order=row.market==='ozon'?galleryOrder(row.before,row.changes,row.remove):Array.from({length:row.initial?row.changes.length:row.before.images.length},(_,i)=>i+1);
+    const order=row.market==='ozon'?galleryOrder(row.before,row.changes,row.remove,row.expand):Array.from({length:row.initial||row.expand?row.changes.length:row.before.images.length},(_,i)=>i+1);
     const changed=new Set(row.changes.map(c=>order.indexOf(c.number)));
     const same=after.color_image===row.before.color_image&&JSON.stringify(after.images360)===JSON.stringify(row.before.images360)&&after.id===row.before.id&&after.images.length===order.length&&after.images.every((url,i)=>changed.has(i)||row.before.images[order[i]-1]===url);
     row.status.replaceChildren(row.report+' · '+(!same?'Проверьте состав галереи':[...changed].every(i=>!row.before.images.includes(after.images[i]))?'Ссылки обновились. Сверьте фото':'Обновление пока не подтверждено'));
