@@ -11,12 +11,19 @@ export function validateBackupAccess(value){
     typeof ciphertext!=='string'||ciphertext.length<32||ciphertext.length>1000000||!(/^(?:[a-f0-9]{2})+$/.test(ciphertext)))throw Error('Некорректный зашифрованный файл доступов');
  return {version,salt,iv,ciphertext};
 }
+// Undated attachments must not outrank a dated model for the same plate.
+function attachmentDate(value){
+ if(typeof value==='string'&&value.trim()&&!/^\d{10,13}$/.test(value))return value;
+ if(typeof value==='string')value=Number(value);
+ if(!Number.isSafeInteger(value)||value<0||value>9999999999999)value=0;
+ return new Date(value<10000000000?value*1000:value).toISOString();
+}
 export async function createFullBackup(database,records,{mode=database.backupMode??'full',replaceAll=false,accessEnvelope,onProgress=()=>{},signal}={}){
  if(replaceAll)mode='full';
  if(mode===newSkuBackupMode)records=records.filter(file=>['model','product-image'].includes(file.category));
  const db=validateDB(replaceAll?{...stripBackupSecrets(database),backupMode:"full"}:createBackupSnapshot(database,mode)),owners=new Map(db.products.map(p=>[db.id+':'+p.id,p.id]));
  const files=[],entries=[];
- for(const record of records){if(mode==='costs'&&!['product-image','model','card-design'].includes(record.category))continue;const cache=record.category==='marketplace-image'&&record.owner===db.id+':marketplace-photos'&&typeof record.sku==='string'&&record.sku.trim();if(record.category==='marketplace-image'?!cache:!owners.has(record.owner))throw Error('Файл не принадлежит базе');const path='files/'+String(files.length+1).padStart(6,'0')+'/'+safeFilename(record.name);files.push({path,fileId:record.id,productId:cache?null:owners.get(record.owner),...(cache?{sku:record.sku}:{}),...(record.plateQuantity?{plateQuantity:record.plateQuantity}:{}),name:record.name,category:record.category,createdAt:record.createdAt,type:record.blob.type,size:record.blob.size});entries.push({name:path,blob:record.blob});}
+ for(const record of records){if(mode==='costs'&&!['product-image','model','card-design'].includes(record.category))continue;const cache=record.category==='marketplace-image'&&record.owner===db.id+':marketplace-photos'&&typeof record.sku==='string'&&record.sku.trim();if(record.category==='marketplace-image'?!cache:!owners.has(record.owner))throw Error('Файл не принадлежит базе');const path='files/'+String(files.length+1).padStart(6,'0')+'/'+safeFilename(record.name||"file");files.push({path,fileId:record.id,productId:cache?null:owners.get(record.owner),...(cache?{sku:record.sku}:{}),...(record.plateQuantity?{plateQuantity:record.plateQuantity}:{}),name:record.name||"file",category:record.category,createdAt:attachmentDate(record.createdAt),type:record.blob.type,size:record.blob.size});entries.push({name:path,blob:record.blob});}
  const access=mode==='full'&&accessEnvelope?accessFilename:undefined;
  if(access)entries.push({name:access,blob:new Blob([JSON.stringify(validateBackupAccess(accessEnvelope))])});
  const manifest={access,format:'workshop-full-backup',version:1,...(replaceAll?{replaceAll:true}:{}),createdAt:new Date().toISOString(),database:'database.json',files};
@@ -34,9 +41,16 @@ export async function parseFullBackup(blob,{onProgress=()=>{},signal}={}){
  onProgress({stage:'Проверка файлов',done:0,total:manifest.files.length,unit:'files'});
  for(const f of manifest.files){
   signal?.throwIfAborted();
-  if(!f||typeof f.path!=='string'||!f.path.startsWith('files/')||used.has(f.path)||!entries.has(f.path)||!(f.category==='marketplace-image'?f.productId===null&&typeof f.sku==='string'&&f.sku.trim():products.has(f.productId))||typeof f.name!=='string'||!f.name||!categories.includes(f.category)||typeof f.createdAt!=='string'||typeof f.type!=='string'||!Number.isSafeInteger(f.size)||f.size<0||entries.get(f.path).size!==f.size)throw Error('Некорректные данные файла в архиве');
+  const invalid=reason=>{throw Error('Файл №'+(files.length+1)+' в архиве — '+reason);};
+  if(typeof f?.path!=='string'||!f.path.startsWith('files/')||!entries.has(f.path))invalid('файл отсутствует или неверно указан путь');
+  if(used.has(f.path))invalid('повторяется путь к файлу');
+  if(!categories.includes(f.category))invalid('неизвестная категория');
+  if(f.category==='marketplace-image'?f.productId!==null||typeof f.sku!=='string'||!f.sku.trim():!products.has(f.productId))invalid('нет связанного товара');
+  if(entries.get(f.path).size!==f.size)invalid('размер не совпадает с описанием');
+  const name=f.name||f.path.split('/').pop(),type=f.type??'';
+  if(typeof name!=='string'||!name.trim()||typeof type!=='string')invalid('неверное имя или тип файла');
   if(f.plateQuantity!==undefined&&(f.category!=='model'||!Number.isInteger(f.plateQuantity)||f.plateQuantity<2||f.plateQuantity>100))throw Error('Некорректное количество деталей в модели');
-  used.add(f.path);files.push({...f,blob:new Blob([entries.get(f.path)],{type:f.type})});onProgress({stage:'Проверка файлов',done:files.length,total:manifest.files.length,unit:'files'});await new Promise(resolve=>setTimeout(resolve,0));
+  used.add(f.path);files.push({...f,name,type,createdAt:attachmentDate(f.createdAt),blob:new Blob([entries.get(f.path)],{type})});onProgress({stage:'Проверка файлов',done:files.length,total:manifest.files.length,unit:'files'});await new Promise(resolve=>setTimeout(resolve,0));
  }
  let accessEnvelope;
  if(manifest.access!==undefined){

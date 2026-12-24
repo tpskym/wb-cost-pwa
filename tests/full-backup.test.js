@@ -222,3 +222,32 @@ test('existing model selection uses local IDs, shared primary and newest plate w
  const missing=stageFullRestore({...parsed,files:[]},{localDatabase,modelUpdates:new Set([selected.id])});
  assert.deepEqual(missing.database.products[1].printModel,oldRef);
 });
+
+test('cost ZIP accepts missing metadata and numeric dates while preserving labels and model selection',async()=>{
+ const {database,records}=fixture();
+ const [a,b]=database.products;
+ a.sku='A';b.sku='B';
+ const model={...records[0],createdAt:undefined};
+ const photo={...model,id:'photo',category:'product-image',name:'test.png',createdAt:1700000000000};
+ const entries=await readZip(await createFullBackup(database,[model,photo],{mode:'new-skus'}));
+ const manifest=JSON.parse(await entries.get('manifest.json').text());
+ assert.equal(manifest.files[1].createdAt,'2023-11-14T22:13:20.000Z');
+ delete manifest.files[0].createdAt;
+ delete manifest.files[1].type;
+ manifest.files[1].createdAt=1700000000;
+ const parse=()=>{
+  entries.set('manifest.json',new Blob([JSON.stringify(manifest)]));
+  return parseFullBackupEntries(entries);
+ };
+ const parsed=await parse();
+ assert.equal(parsed.files[1].createdAt,'2023-11-14T22:13:20.000Z');
+ const localDatabase={schema:1,id:'local',products:[{...blankProduct(),sku:'A'}],templates:[]};
+ for(const selected of [false,true]){
+  const staged=stageFullRestore(parsed,{localDatabase,modelUpdates:new Set(selected?[localDatabase.products[0].id]:[])});
+  assert.deepEqual(staged.database.products[0].labelPdf,a.labelPdf);
+  assert.equal(!!staged.database.products[0].printModel,selected);
+  assert.ok(staged.records.some(r=>r.category==='product-image'));
+ }
+ manifest.files[1].size++;
+ await assert.rejects(parse,/№2.*размер/);
+});
