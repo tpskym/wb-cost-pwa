@@ -1,3 +1,4 @@
+import {mountDailyOrders} from 'pwa/daily-orders.js'
 import {buyoutCycle} from './buyout-alerts.js'
 import {organizeReport} from "./report-controls.js"
 import {profitPage} from './profit.js'
@@ -513,6 +514,7 @@ purchases=buyoutChart(charts,()=>buyoutHistory(db,keys,dayKey(new Date()),90),(d
   historyQueue.enqueue(financePlan(db,keys,range,replace,sources))
 })
 sales.querySelector('.table-browser').prepend(sales.querySelector('.orders-analytics'))
+mountDailyOrders({root:sales.querySelector('.table-browser'),database:db,getCredentials:()=>keys,mobile:true})
 const rail=sales.querySelector('.table-filter-rail')
 const options=document.createElement('details')
 options.className='order-options'

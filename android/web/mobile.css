@@ -685,3 +685,10 @@ html.motion-off .mobile *,html.motion-off .mobile *::before,html.motion-off .mob
  .mobile .campaign-compare thead th{font-size:13px}
  .mobile .campaign-compare td{font-size:15px}
 }
+.mobile .day-ledger .day-body button{min-height:48px}
+.mobile .day-ledger .day-switch button:last-child[aria-pressed=true]{background:#285898;color:white}
+.mobile .day-ledger .day-fields{grid-template-columns:minmax(0,1fr)}
+.mobile .day-ledger .day-step input{padding:4px;font-size:14px}
+.mobile .day-ledger .day-list{display:flex;flex-direction:column;align-items:stretch;max-height:none;overflow:visible}
+.mobile .day-ledger .day-list>details{flex:none;min-width:0;width:100%;box-sizing:border-box}
+.mobile .day-card .table-product-image:not(:has(img:not([hidden])))::after{content:"Нет фото";position:absolute;inset:0;display:grid;place-items:center;background:#edf2f2;color:#435c58}

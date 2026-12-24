@@ -368,6 +368,42 @@ class NoticeCheck: Instrumentation() {
                     js("document.querySelector('[data-analytics-report-panel=promotion]').firstElementChild.remove()")
                 }
             }
+            runOnMainSync{app.navigate(0)}
+            Thread.sleep(800)
+            val ledger="document.querySelector('.day-ledger')"
+            js("$ledger.open=true")
+            Thread.sleep(250)
+            js("$ledger.scrollIntoView()")
+            Thread.sleep(400)
+            check(js("$ledger.offsetWidth>0 && $ledger.scrollWidth<=$ledger.clientWidth+1")=="true"){"day layout"}
+            capture("day")
+            val line="$ledger.querySelector('.day-card')"
+            result.putString("sizes",js("Array.from(document.querySelectorAll('.day-ledger,.day-list,.day-list details,.day-card')).map(x=>[x.tagName,x.offsetWidth,x.offsetHeight,getComputedStyle(x).display])"))
+            check(js("$line.offsetHeight>0 && $line.parentElement.parentElement.clientHeight>0")=="true"){"day card"}
+            js("$line.click();$line.scrollIntoView()")
+            Thread.sleep(500)
+            capture("dayItem")
+            check(js("$line.parentElement.open && $line.parentElement.innerText.includes('498')")=="true"){"order detail"}
+            js("$ledger.querySelector('.day-step button').click()")
+            check(js("$ledger.querySelector('input').value!==$ledger.querySelector('input').max")=="true")
+            js("$ledger.querySelector('.day-step button:last-child').click()")
+            runOnMainSync{app.navigate(0,"orders")}
+            Thread.sleep(600)
+            check(js("$ledger.offsetWidth>0")=="true"){"orders navigation"}
+            js("$ledger.querySelector('.day-switch button:last-child').click()")
+            check(js("$ledger.querySelector('.day-switch button:last-child').ariaPressed")=="\"true\"")
+            js("$ledger.querySelector('.day-load').click()")
+            for(attempt in 1..60){
+                if(js("!$ledger.querySelector('.day-load').disabled")=="true")break
+                Thread.sleep(100)
+            }
+            check(js("$line.offsetHeight>0")=="true"){"buyout card "+js("$ledger.querySelector('[role=status]').innerText")}
+            js("$line.click();$line.scrollIntoView()")
+            Thread.sleep(450)
+            capture("daySale")
+            check(js("['Тестовый товар','Ozon','2 шт.','100','200','249'].every(t=>$line.parentElement.innerText.includes(t))")=="true"){"buyout detail"}
+            check(js("$line.querySelector('img')?.src.includes('test.jpg')")=="true"){"photo URL"}
+            result.putString("ledger","PASS day layout, date arrows, orders, buyouts, order and sale amounts, photo URL")
             runOnMainSync{app.navigate(2)}
             Thread.sleep(600)
             capture("settings")
