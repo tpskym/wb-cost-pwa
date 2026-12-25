@@ -77,6 +77,7 @@ let dry
 await sender({phone,service},async(url,o)=>{if(url.includes('oauth2'))return Response.json({access_token:'dummy'});dry=JSON.parse(o.body);return Response.json({name:'ok'})})(null)
 assert.equal(dry.validate_only,true);assert.equal(dry.message.token,phone.token)
 console.log('PASS · redaction, 429 backoff across restart, WB/Ozon isolation, FCM validation')
+
 const {thumbnail}=await import('./build/server.mjs')
 const offline=async()=>{throw Error('offline')}
 for(const address of ['http://cdn.ozone.ru/a','https://cdn.ozone.ru.invalid/a','https://a@cdn.wb.ru/p']){
@@ -113,3 +114,58 @@ const longUrl='https://cdn.ozone.ru/'+('x'.repeat(980))
 const big={...events[0],lines:[{...events[0].lines[0],imageUrl:longUrl}],preview:Buffer.alloc(1340,7).toString('base64')}
 assert.equal(restore(big).preview,big.preview)
 assert.equal(restore({...big,preview:undefined}).lines[0].imageUrl,longUrl)
+
+// Accrual without offer_id, posting number or any locally known order.
+const {resolveBuyoutProducts}=await import('./build/server.mjs')
+const skuOnlyDb={orderSnapshots:[],products:[],alertsSince:Date.now()}
+const ozonKeys={ozonClient:'42',ozonKey:'fake'}
+let sold=false,infoCalls=0
+const delivered=[]
+const mockApi=async(market,op,credentials,body)=>{
+ assert.equal(market,'ozon')
+ if(op==='accrualTypes')return {accrual_types:[]}
+ if(op==='info'){
+  infoCalls++
+  assert.deepEqual(body.sku,['77881'])
+  assert.deepEqual(body.offer_id,[])
+  return {items:[
+   {sku:999,offer_id:'77881',name:'Не тот товар',primary_image:['https://cdn1.ozone.ru/other.jpg']},
+   {sku:555,sources:[{sku:77881}],offer_id:'MINT-7',name:'Подставка',primary_image:['https://cdn1.ozone.ru/mint.jpg']}
+  ]}
+ }
+ assert.equal(op,'accrualDay')
+ const date=new Date(Date.now()+10800000).toISOString().slice(0,10)
+ const product={sku:77881,quantity:2,commission:{sale_price:{currency:'RUB',amount:'200'},commission:{currency:'RUB',amount:'-30'}}}
+ return {accruals:sold&&body.date===date?[{date,accrual_id:'synthetic',total_amount:{currency:'RUB',amount:'170'},posting:{products:[product]}}]:[],last_id:''}
+}
+const runSku=()=>cycle(skuOnlyDb,ozonKeys,()=>true,e=>delivered.push(restore(e)),async()=>({postings:[],has_next:false}),mockApi)
+assert.deepEqual(await runSku(),{sent:0,errors:[]})
+sold=true
+assert.deepEqual(await runSku(),{sent:1,errors:[]})
+assert.deepEqual(await runSku(),{sent:0,errors:[]})
+assert.equal(infoCalls,1)
+const [resolved]=delivered[0].lines
+assert.equal(resolved.sku,'MINT-7')
+assert.equal(resolved.name,'Подставка')
+assert.equal(resolved.imageUrl,'https://cdn1.ozone.ru/mint.jpg')
+assert.equal(resolved.quantity,2)
+assert.equal(resolved.price,100)
+assert.equal(delivered[0].fromReport,true)
+assert.equal(delivered[0].source,'ozon-buyout')
+const fakeEvent=()=>({market:'ozon',item:{sku:'77881'},row:{sku:'77881',price:100}})
+const history={orderSnapshots:[{source:'ozon-fbo',rows:[{sku:'MINT-7',ozonSku:'77881',name:'Подставка',price:300}]}]}
+const fallback=fakeEvent()
+await resolveBuyoutProducts([fallback],history,[],ozonKeys,offline)
+assert.equal(fallback.row.sku,'MINT-7')
+assert.equal(fallback.row.price,100)
+history.orderSnapshots[0].rows.push({sku:'RED-5',ozonSku:'77881'})
+const ambiguous=fakeEvent()
+await resolveBuyoutProducts([ambiguous],history,[],ozonKeys,offline)
+assert.equal(ambiguous.row.sku,'SKU Ozon 77881')
+const wbMissing={market:'wb',sale:'S1',item:{},row:{sku:''}}
+await resolveBuyoutProducts([wbMissing],{},[{saleID:'S1',nmId:42}],keys,async()=>({cards:[
+ {nmID:42,vendorCode:'TEST-WB',title:'Тест',photos:[{big:'https://basket-01.wbbasket.ru/test.jpg'}]}
+]}))
+assert.equal(wbMissing.row.sku,'TEST-WB')
+assert.equal(wbMissing.row.imageUrl,'https://basket-01.wbbasket.ru/test.jpg')
+console.log('PASS · SKU only, matching by source, exact product, original amount, dedup, offline fallback, ambiguous history, WB nmId')

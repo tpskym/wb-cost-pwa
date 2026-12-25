@@ -4,7 +4,8 @@ import {orderAlerts} from '../android/web/alerts.js'
 import {buyoutCycle} from '../android/web/buyout-alerts.js'
 import {loadOrderSource,orderRequest,orderPeriod,mergeOrderRows} from 'pwa/marketplace-orders.js'
 import {shiftDay} from 'pwa/ozon-promotion.js'
-import {marketRequest} from 'pwa/marketplace-api.js'
+import {marketRequest,readAllWBCards} from 'pwa/marketplace-api.js'
+import {mainPhoto} from 'pwa/marketplace-metrics.js'
 import {dayKey,fetchAccrualDay,parseAccrualTypes} from 'pwa/ozon-analytics.js'
 import fs from 'node:fs'
 import {spawnSync} from 'node:child_process'
@@ -98,6 +99,71 @@ export function sender({phone,service:s},request=fetch){
   return mode
  }
 }
+// Resolve display fields after the sale was identified. Never change its id,
+// deduplication key, quantity or amount using a different order with the same SKU.
+export async function resolveBuyoutProducts(events,db,sales,keys,api=marketRequest){
+ if(!events.length)return
+ const deadline=AbortSignal.timeout(7000)
+ const call=(market,op,body)=>api(market,op,keys,body,(url,opts)=>fetch(url,{
+  ...opts,signal:AbortSignal.any([deadline,opts.signal].filter(Boolean))
+ }))
+ const ozon=events.filter(e=>e.market==='ozon'&&e.item.sku&&!String(e.item.article||'').trim())
+ const wb=events.filter(e=>e.market==='wb'&&!String(e.row.sku||'').trim())
+ if(ozon.length){
+  const ids=[...new Set(ozon.map(e=>String(e.item.sku)))]
+  const cards=new Map(),history=new Map()
+  function index(map,id,article,name,imageUrl){
+   if(!id||!article)return
+   const key=String(id)
+   if(!map.has(key))map.set(key,new Map())
+   map.get(key).set(String(article),{sku:String(article),name:name||String(article),imageUrl})
+  }
+  for(const snapshot of db.orderSnapshots){
+   if(!snapshot.source.startsWith('ozon-'))continue
+   for(const r of snapshot.rows)index(history,r.ozonSku,r.sku,r.name,r.imageUrl)
+  }
+  for(let i=0;i<ids.length;i+=100){
+   if(deadline.aborted)break
+   try{
+    const response=await call('ozon','info',{sku:ids.slice(i,i+100),offer_id:[],product_id:[]})
+    for(const card of response.items??response.result?.items??[]){
+     const photo=mainPhoto(card.primary_image)||mainPhoto(card.images)
+     for(const id of [card.sku,...(card.sources??[]).map(s=>s.sku)])
+      index(cards,id,card.offer_id,card.name,photo)
+    }
+   }catch{ /* The report can still be displayed if catalogue access is unavailable. */ }
+  }
+  for(const {item,row} of ozon){
+   const id=String(item.sku)
+   const candidates=cards.get(id)??history.get(id)
+   if(candidates?.size===1){
+    const product=candidates.values().next().value
+    if(row.sku && row.sku!==id && row.sku!==product.sku)continue
+    row.sku=product.sku
+    row.name=product.name
+    row.imageUrl=product.imageUrl||row.imageUrl
+   }else if(!row.sku||row.sku===id){
+    // A numeric marketplace SKU must not select an unrelated numeric seller offer.
+    row.sku='SKU Ozon '+id
+    row.name=row.sku
+   }
+  }
+ }
+ if(wb.length){
+  const bySale=new Map((sales||[]).map(s=>[String(s.saleID),s.nmId]))
+  const ids=new Map(wb.map(e=>[e,bySale.get(e.sale)]))
+  if(![...ids.values()].some(Boolean))return
+  const cards=await readAllWBCards((op,body)=>call('wb',op,body)).catch(()=>[])
+  for(const [event,id] of ids){
+   if(!id)continue
+   const card=cards.find(c=>String(c.nmID)===String(id))
+   event.row.sku=card?.vendorCode||'Артикул WB '+id
+   event.row.name=card?.title||event.row.sku
+   event.row.imageUrl=mainPhoto(card?.photos)
+  }
+ }
+}
+
 export async function cycle(db,keys,save,send,read=orderRequest,api=marketRequest,report=()=>{}){
  read=monitoredRead(read,db,save)
  const events=[],errors=[]
@@ -144,7 +210,9 @@ export async function cycle(db,keys,save,send,read=orderRequest,api=marketReques
   const sales=m==='wb'&&db.salesOK?' · выкупы '+new Date(db.salesOK).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}):''
   report(m,!issues[m].length,issues[m].join(' / ')+(issues[m].length?sales:'')||'Заказы и выкупы проверены')
  }
- alerts.buyouts(watch.finish())
+ const buyouts=watch.finish()
+ await resolveBuyoutProducts(buyouts,db,sales,keys,api)
+ alerts.buyouts(buyouts)
  await alerts.drain()
  let sent=0
  for(const event of events){
@@ -167,8 +235,8 @@ async function run(){
  const previews=new Map()
  const send=async event=>{
   const address=event?.lines?.[0]?.imageUrl
-  if(!address)return deliver(event)
-  if(!previews.has(address))previews.set(address,await thumbnail(address).catch(()=>undefined))
+  if(!event)return deliver(null)
+  if(address&&!previews.has(address))previews.set(address,await thumbnail(address).catch(()=>undefined))
   const prepared={...event,preview:previews.get(address)}
   const mode=await deliver(prepared)
   if(mode==='preview')embedded++
