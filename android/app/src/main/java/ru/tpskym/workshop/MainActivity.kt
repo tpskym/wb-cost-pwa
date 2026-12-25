@@ -170,14 +170,14 @@ class MainActivity: ComponentActivity() {
                 app.costRequest?.let{request->key(request){CostImport(app,request)}}
                 // Orders and Sales share the same engine, but have separate navigation items.
                 val page=app.salesDetail
-                val labels=listOf("Продажи","Заказы","Аналитика","Настройки","Детали")
-                val icons=listOf(Icons.Default.ShoppingCart,ImageVector.vectorResource(R.drawable.report_receipt),
-                    Icons.AutoMirrored.Filled.List,Icons.Default.Settings,Icons.Default.DateRange)
+                val labels=listOf("Продажи","Детали","Заказы","Аналитика","Настройки")
+                val icons=listOf(Icons.Default.ShoppingCart,Icons.Default.DateRange,
+                    ImageVector.vectorResource(R.drawable.report_receipt),Icons.AutoMirrored.Filled.List,Icons.Default.Settings)
                 val selected=when{
-                    tab==3 -> 4
-                    tab==2 -> 3
-                    tab==1 -> 2
-                    page=="orders" || page?.startsWith("order:")==true -> 1
+                    tab==3 -> 1
+                    tab==2 -> 4
+                    tab==1 -> 3
+                    page=="orders" || page?.startsWith("order:")==true -> 2
                     else -> 0
                 }
                 BackHandler(enabled=(tab!=0 || app.salesDetail!=null) && app.keys.ready){app.goBack()}
@@ -190,10 +190,10 @@ class MainActivity: ComponentActivity() {
                                 NavigationBarItem(selected=selected==index,onClick={
                                     when(index){
                                         0 -> app.navigate(0)
-                                        1 -> app.navigate(0,"orders")
-                                        2 -> app.navigate(1)
-                                        3 -> app.navigate(2)
-                                        4 -> app.navigate(3)
+                                        1 -> app.navigate(3)
+                                        2 -> app.navigate(0,"orders")
+                                        3 -> app.navigate(1)
+                                        4 -> app.navigate(2)
                                     }
                                 },
                                     colors=NavigationBarItemDefaults.colors(selectedIconColor=colors.primary,

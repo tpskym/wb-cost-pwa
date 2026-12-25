@@ -171,7 +171,7 @@ class NoticeCheck: Instrumentation() {
                 val shot=checkNotNull(uiAutomation.takeScreenshot())
                 File(app.cacheDir,"navigation.png").outputStream().use{out->shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out)}
                 shot.recycle()
-                result.putString("result","PASS fifth tab")
+                result.putString("result","PASS second tab")
                 return@runCatching
             }
             val secret=ByteArray(32).also{java.security.SecureRandom().nextBytes(it)}
@@ -302,7 +302,7 @@ class NoticeCheck: Instrumentation() {
             tapTab(0)
             check(app.tab==0 && app.salesDetail==null)
             capture("salesNav")
-            tapTab(1)
+            tapTab(2)
             check(app.tab==0 && app.salesDetail=="orders")
             capture("ordersNav")
             val button="document.querySelector('[data-open-order=\"$noNotice\"]')"
@@ -401,8 +401,8 @@ class NoticeCheck: Instrumentation() {
             Thread.sleep(800)
             val ledger="document.querySelector('.day-ledger')"
             check(js("!document.querySelector('#sales-workspace .day-ledger')")=="true")
-            tapTab(4)
-            check(app.tab==3 && js("$ledger.offsetWidth>0")=="true"){"fifth tab"}
+            tapTab(1)
+            check(app.tab==3 && js("$ledger.offsetWidth>0")=="true"){"second tab"}
             check(js("document.querySelector('#sales-workspace').hidden")=="true")
             Thread.sleep(250)
             js("$ledger.scrollIntoView()")
@@ -422,7 +422,7 @@ class NoticeCheck: Instrumentation() {
             runOnMainSync{app.navigate(0,"orders")}
             Thread.sleep(600)
             check(js("$ledger.offsetWidth===0")=="true"){"orders navigation"}
-            tapTab(4)
+            tapTab(1)
             check(app.tab==3 && js("$ledger.offsetWidth>0")=="true")
             js("$ledger.querySelector('.day-switch button:last-child').click()")
             check(js("$ledger.querySelector('.day-switch button:last-child').ariaPressed")=="\"true\"")
@@ -438,9 +438,9 @@ class NoticeCheck: Instrumentation() {
             check(js("['Тестовый товар','Ozon','2 шт.','100','200','249'].every(t=>$line.parentElement.innerText.includes(t))")=="true"){"buyout detail"}
             check(js("$line.querySelector('img')?.src.includes('test.jpg')")=="true"){"photo URL"}
             result.putString("ledger","PASS day layout, date arrows, orders, buyouts, order and sale amounts, photo URL")
-            tapTab(2)
-            check(app.tab==1)
             tapTab(3)
+            check(app.tab==1)
+            tapTab(4)
             check(app.tab==2)
             capture("settings")
             result.putString("finance","PASS preview, save, reject invalid, yesterday, month routes and finance history view")

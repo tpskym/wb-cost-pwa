@@ -2341,7 +2341,7 @@ test('Выкупы без виджетов · старт без истории, 
  }finally{a.w.close()}
 })
 
-test('Детали · пятый пункт, отдельная форма и возврат к выбранной дате',()=>{
+test('Детали · второй пункт, отдельная форма и возврат к выбранной дате',()=>{
  const a=open(base()),w=a.w,d=w.document
  try{
   const area=d.querySelector('#ledger-workspace'),sales=d.querySelector('#sales-workspace')
