@@ -121,8 +121,10 @@ function openPhotos(products,keys,document,onOpenSettings){
   const list=group('Группы товаров');
   for(const name of groups)add(name,'group:'+name,list);
  }
- const singles=group('Отдельные товары');
- items.forEach((p,i)=>add(p.sku+' · '+(p.name||''),String(i),singles));
+ // Keep original item indices, even when grouping changes the display order.
+ const sections=new Map(groups.map(name=>[name,group('Артикулы · '+name)]));
+ if(items.some(p=>!p.productGroup))sections.set('',group(groups.length?'Без группы':'Отдельные товары'));
+ items.forEach((p,i)=>add(p.sku+' · '+(p.name||''),String(i),sections.get(p.productGroup||'')));
  let rows=[],client,busy=false;
  const message=text=>$('message').textContent=text;
  $('account').textContent=session?'Яндекс Диск · токен введён':'Яндекс Диск для Ozon не подключён';

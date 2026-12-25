@@ -130,11 +130,13 @@ test('the first variant brings its source into the new group even with the origi
  assert.equal(db.products.find(p=>p.id===created.dataset.product).productGroup,'Товар 190');
 });
 test('selecting a sidebar product preserves list scroll and keyboard focus',async()=>{
+ const sidebar=document.querySelector('.sidebar');
  const search=document.querySelector('#product-search');search.value='';search.dispatchEvent(new window.Event('input'));
  const list=document.querySelector('#product-list');document.querySelector('.product-catalogue').scrollTop=360;
  const item=list.querySelectorAll('[data-product]')[3],id=item.dataset.product;item.click();await settle();
  assert.equal(document.querySelector('.product-catalogue').scrollTop,360);
  assert.equal(document.activeElement.dataset.product,id);
+ assert.equal(document.querySelector('.sidebar'),sidebar);
 });
 test('form variant number is copied while barcode is cleared and label prompt uses all identity fields',async()=>{
  const change=(id,value)=>{const input=document.querySelector('#'+id);input.value=value;input.dispatchEvent(new window.Event('change'));};

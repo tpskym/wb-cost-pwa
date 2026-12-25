@@ -121,7 +121,7 @@ for(const selectedMode of ['costs','new-skus']){
  if(selectedMode==='new-skus')assert.deepEqual((await listFiles(after.id+':'+original.id)).filter(file=>file.category==='model').map(file=>file.id),beforeFiles.filter(file=>file.category==='model').map(file=>file.id));
 }
 assert.equal(creates,1);assert.equal(updates,3);assert.equal(localDownloads,0);
-const {saveDisk,forgetDisk}=await import('../photo-batch-ui.js?v=0.2.567');
+const {saveDisk,forgetDisk}=await import('../photo-batch-ui.js?v=0.2.572');
 const googleFetch=globalThis.fetch;
 let diskZip,failed='';
 saveDisk('synthetic-disk',false);
