@@ -93,13 +93,36 @@ async function settle(){await new Promise(resolve=>setTimeout(resolve,5));const 
 async function readDatabase(){await settle();const {getFile}=await import('../attachments.js'),record=await getFile('workshop-db-v1-main-database');return JSON.parse(await record.blob.text());}
 async function readBackup(){const {readDatabaseBackup}=await import('../database-backup.js');return readDatabaseBackup();}
 test('catalogue file actions print and download the clicked variant without selecting it',async()=>{document.querySelector('[data-space="cost"]').click();await settle();const original=(await readDatabase()).products[0];const row=document.querySelector('[data-product="'+original.id+'"]');row.click();await settle();document.querySelector('#duplicate').click();await settle();const selected=document.querySelector('#mobile-product').value;assert.notEqual(selected,original.id);const print=document.querySelector('[data-catalogue-label-print="'+original.id+'"]'),model=document.querySelector('[data-catalogue-model-download="'+original.id+'"]');for(let i=0;i<100&&model.disabled;i++)await new Promise(resolve=>setTimeout(resolve,5));assert.equal(print.closest('button')===print,true);assert.equal(model.closest('[data-product]'),null);assert.equal(print.disabled,false);assert.equal(model.disabled,false);const previousOpen=window.open,previousClick=window.HTMLAnchorElement.prototype.click,previousTimeout=globalThis.setTimeout;let opened='',downloaded='';window.open=url=>{opened=url;return {};};window.HTMLAnchorElement.prototype.click=function(){downloaded=this.download;};globalThis.setTimeout=(fn,ms,...args)=>{const timer=previousTimeout(fn,ms,...args);if(ms===60000)timer.unref?.();return timer;};try{print.click();await settle();assert.match(opened,/^blob:/);assert.equal(document.querySelector('#mobile-product').value,selected);assert.equal(document.querySelector('[data-catalogue-label-download]'),null);assert.equal(document.querySelector('#label-download'),null);assert.equal(document.querySelector('#mobile-product').value,selected);downloaded='';model.click();await settle();for(let i=0;i<100&&!downloaded;i++)await new Promise(resolve=>previousTimeout(resolve,5));assert.equal(downloaded,'model.stl');for(let i=0;i<200&&!document.querySelector('.sidebar [data-working-open="model"]')?.textContent.includes('model.stl');i++)await new Promise(resolve=>previousTimeout(resolve,5));assert.match(document.querySelector('.sidebar [data-working-open="model"]').textContent,/model.stl/);assert.equal(document.querySelector('#mobile-product').value,selected);assert.equal(document.querySelector('[data-catalogue-label-print="'+selected+'"]').disabled,true);}finally{window.open=previousOpen;window.HTMLAnchorElement.prototype.click=previousClick;globalThis.setTimeout=previousTimeout;}});
-test('cloud buttons honor the selected mode in one cloud file and restore database, photos and models without local downloads',async()=>{document.querySelector('[data-space="cost"]').click();await settle();const original=(await readDatabase()).products[0],previousFetch=globalThis.fetch,previousGoogle=window.google,previousTimeout=globalThis.setTimeout,previousClick=window.HTMLAnchorElement.prototype.click;let cloud=null,binary=null,creates=0,updates=0,localDownloads=0;window.HTMLAnchorElement.prototype.click=()=>{localDownloads++;};globalThis.setTimeout=(fn,ms,...args)=>{const timer=previousTimeout(fn,ms,...args);if(ms>=3600000)timer.unref?.();return timer;};globalThis.fetch=async(url,options={})=>{if(url.includes('uploadType=resumable')){if(options.method==='POST')creates++;else updates++;return new Response(null,{status:200,headers:{Location:'https://www.googleapis.com/upload/session'}});}if(options.method==='PUT'){binary=options.body;cloud={id:'only-cloud-file',name:'Мастерская — полная база.zip',size:String(binary.size),modifiedTime:new Date().toISOString()};return Response.json(cloud);}if(url.includes('alt=media'))return new Response(binary);if(url.startsWith('https://www.googleapis.com/drive/v3/files?'))return Response.json({files:cloud?[cloud]:[]});if(url.includes('/files/only-cloud-file?fields='))return Response.json({...cloud,appProperties:{workshopBackup:'full-v1'}});throw Error('Unexpected request: '+url);};window.google={accounts:{oauth2:{initTokenClient:options=>({requestAccessToken:()=>options.callback({access_token:'test-token',expires_in:3600})})}}};const waitFor=async(text)=>{for(let i=0;i<500;i++){if(document.querySelector('#google-status')?.textContent.includes(text)&&!document.querySelector('#drive-create').disabled)return;await new Promise(resolve=>previousTimeout(resolve,5));}throw Error(document.querySelector('#google-status')?.textContent);};try{const current=await readDatabase();assert.ok(current.printQueue.length);assert.ok(current.filamentStock.length);const {putFile}=await import('../attachments.js');await putFile({id:crypto.randomUUID(),owner:current.id+':'+original.id,name:'cloud-photo.png',category:'product-image',createdAt:new Date().toISOString(),blob:new Blob([new Uint8Array([137,80,78,71,0,255])],{type:'image/png'})});document.querySelector('[data-space="backup"]').click();await settle();chooseBackupMode('full');document.querySelector('#client-id').value='123-abc.apps.googleusercontent.com';document.querySelector('#google-connect').onclick();await settle();await document.querySelector('#drive-create').onclick();await waitFor('сохранена в Google Drive');assert.ok(document.querySelector('#backup-workspace'));assert.equal(document.querySelector('#sync'),null);assert.doesNotMatch(document.querySelector('#toast').textContent,/showModal|null is not|Cannot read/);await document.querySelector('#drive-create').onclick();await waitFor('сохранена в Google Drive');assert.ok(document.querySelector('#backup-workspace'));assert.equal(document.querySelector('#sync'),null);assert.doesNotMatch(document.querySelector('#toast').textContent,/showModal|null is not|Cannot read/);assert.equal(creates,1);assert.equal(updates,1);assert.equal(localDownloads,0);const {parseFullBackup}=await import('../full-backup.js');const parsed=await parseFullBackup(binary);assert.ok(parsed.files.some(file=>file.category==='model'));assert.ok(parsed.files.some(file=>file.category==='product-image'));assert.equal(parsed.database.products[0].name,original.name);assert.equal(parsed.replaceAll,false);assert.equal(parsed.database.backupMode,'full');assert.deepEqual(parsed.database.printQueue,[]);const {validateDB}=await import('../calc.js');const expectedStock=validateDB(structuredClone(current)).filamentStock;assert.deepEqual(parsed.database.filamentStock,[]);document.querySelector('[data-space="filament"]').click();await settle();document.querySelector('#filament-color-code').value='local-spool';document.querySelector('#filament-add-quantity').value='2';document.querySelector('#filament-add-form').dispatchEvent(new window.Event('submit',{cancelable:true}));assert.ok((await readDatabase()).filamentStock.some(row=>row.colorCode==='local-spool'));const localStock=(await readDatabase()).filamentStock;document.querySelector('[data-space="backup"]').click();await settle();const loading=document.querySelector('#drive-load').onclick();for(let i=0;i<500&&!document.querySelector('.app-confirm');i++)await new Promise(resolve=>previousTimeout(resolve,5));document.querySelector('.app-confirm .confirm-accept').click();await loading;await waitFor('Загрузка из Google Drive завершена');assert.doesNotMatch(document.querySelector('#toast').textContent,/showModal|null is not|Cannot read/);const restored=await readDatabase();assert.notEqual(restored.id,parsed.database.id);assert.deepEqual(restored.printQueue,current.printQueue);assert.deepEqual(restored.filamentStock,localStock);assert.equal(JSON.parse(localStorage.getItem('workshop-config-v1')).driveFileId,'only-cloud-file');const {listFiles}=await import('../attachments.js');const files=await listFiles(restored.id+':'+original.id);assert.ok(files.some(file=>file.category==='model'));assert.ok(files.some(file=>file.category==='product-image'));assert.equal(localDownloads,0);
+test('cloud buttons honor the selected mode in separate cloud files and restore database, photos and models without local downloads',async()=>{document.querySelector('[data-space="cost"]').click();await settle();const original=(await readDatabase()).products[0],previousFetch=globalThis.fetch,previousGoogle=window.google,previousTimeout=globalThis.setTimeout,previousClick=window.HTMLAnchorElement.prototype.click;let cloud=null,binary=null,creates=0,updates=0,localDownloads=0;window.HTMLAnchorElement.prototype.click=()=>{localDownloads++;};globalThis.setTimeout=(fn,ms,...args)=>{const timer=previousTimeout(fn,ms,...args);if(ms>=3600000)timer.unref?.();return timer;};const slots=new Map();
+let pending;
+globalThis.fetch=async(url,options={})=>{
+ if(url.includes('uploadType=resumable')){
+  pending=JSON.parse(options.body);
+  if(options.method==='POST')creates++;else updates++;
+  return new Response(null,{status:200,headers:{Location:'https://www.googleapis.com/upload/session'}});
+ }
+ if(options.method==='PUT'){
+  binary=options.body;
+  cloud={...pending,id:pending.appProperties.workshopBackup,size:String(binary.size),modifiedTime:new Date().toISOString()};
+  slots.set(cloud.id,{cloud,binary});return Response.json(cloud);
+ }
+ if(url.startsWith('https://www.googleapis.com/drive/v3/files?')){
+  const q=new URL(url).searchParams.get('q');
+  return Response.json({files:[...slots.values()].map(s=>s.cloud).filter(c=>q.includes("'"+c.id+"'"))});
+ }
+ if(url.includes('/files/')){
+  const slot=slots.get(new URL(url).pathname.split('/').pop());
+  if(slot)return url.includes('alt=media')?new Response(slot.binary):Response.json(slot.cloud);
+ }
+ throw Error('Unexpected request: '+url);
+};
+window.google={accounts:{oauth2:{initTokenClient:options=>({requestAccessToken:()=>options.callback({access_token:'test-token',expires_in:3600})})}}};const waitFor=async(text)=>{for(let i=0;i<500;i++){if(document.querySelector('#google-status')?.textContent.includes(text)&&!document.querySelector('#drive-create').disabled)return;await new Promise(resolve=>previousTimeout(resolve,5));}throw Error(document.querySelector('#google-status')?.textContent);};try{const current=await readDatabase();assert.ok(current.printQueue.length);assert.ok(current.filamentStock.length);const {putFile}=await import('../attachments.js');await putFile({id:crypto.randomUUID(),owner:current.id+':'+original.id,name:'cloud-photo.png',category:'product-image',createdAt:new Date().toISOString(),blob:new Blob([new Uint8Array([137,80,78,71,0,255])],{type:'image/png'})});document.querySelector('[data-space="backup"]').click();await settle();chooseBackupMode('full');document.querySelector('#client-id').value='123-abc.apps.googleusercontent.com';document.querySelector('#google-connect').onclick();await settle();await document.querySelector('#drive-create').onclick();await waitFor('сохранена в Google Drive');document.querySelector('.backup-result-close').click();assert.ok(document.querySelector('#backup-workspace'));assert.equal(document.querySelector('#sync'),null);assert.doesNotMatch(document.querySelector('#toast').textContent,/showModal|null is not|Cannot read/);await document.querySelector('#drive-create').onclick();await waitFor('сохранена в Google Drive');document.querySelector('.backup-result-close').click();assert.ok(document.querySelector('#backup-workspace'));assert.equal(document.querySelector('#sync'),null);assert.doesNotMatch(document.querySelector('#toast').textContent,/showModal|null is not|Cannot read/);assert.equal(creates,1);assert.equal(updates,1);assert.equal(localDownloads,0);const {parseFullBackup}=await import('../full-backup.js');const parsed=await parseFullBackup(binary);assert.ok(parsed.files.some(file=>file.category==='model'));assert.ok(parsed.files.some(file=>file.category==='product-image'));assert.equal(parsed.database.products[0].name,original.name);assert.equal(parsed.replaceAll,false);assert.equal(parsed.database.backupMode,'full');assert.deepEqual(parsed.database.printQueue,[]);const {validateDB}=await import('../calc.js');const expectedStock=validateDB(structuredClone(current)).filamentStock;assert.deepEqual(parsed.database.filamentStock,[]);document.querySelector('[data-space="filament"]').click();await settle();document.querySelector('#filament-color-code').value='local-spool';document.querySelector('#filament-add-quantity').value='2';document.querySelector('#filament-add-form').dispatchEvent(new window.Event('submit',{cancelable:true}));assert.ok((await readDatabase()).filamentStock.some(row=>row.colorCode==='local-spool'));const localStock=(await readDatabase()).filamentStock;document.querySelector('[data-space="backup"]').click();await settle();const loading=document.querySelector('#drive-load').onclick();for(let i=0;i<500&&!document.querySelector('.app-confirm');i++)await new Promise(resolve=>previousTimeout(resolve,5));document.querySelector('.app-confirm .confirm-accept').click();await loading;await waitFor('Загрузка из Google Drive завершена');assert.doesNotMatch(document.querySelector('#toast').textContent,/showModal|null is not|Cannot read/);const restored=await readDatabase();assert.notEqual(restored.id,parsed.database.id);assert.deepEqual(restored.printQueue,current.printQueue);assert.deepEqual(restored.filamentStock,localStock);assert.equal(JSON.parse(localStorage.getItem('workshop-config-v1')).driveFileId,'full-v1');const {listFiles}=await import('../attachments.js');const files=await listFiles(restored.id+':'+original.id);assert.ok(files.some(file=>file.category==='model'));assert.ok(files.some(file=>file.category==='product-image'));assert.equal(localDownloads,0);
 const waitForElement=async selector=>{for(let i=0;i<500;i++){const node=document.querySelector(selector);if(node)return node;await new Promise(resolve=>previousTimeout(resolve,5));}throw Error('Missing '+selector);};
 for(const selectedMode of ['costs','new-skus']){
  chooseBackupMode(selectedMode);
  const uploading=document.querySelector('#drive-create').onclick();
  if(selectedMode==='costs'){const picker=await waitForElement('.costs-transfer-picker');picker.returnValue='apply';picker.close();}
- await uploading;await waitFor('сохранена в Google Drive');
+ await uploading;await waitFor('сохранена в Google Drive');document.querySelector('.backup-result-close').click();
  const saved=await parseFullBackup(binary);
  assert.equal(saved.database.backupMode,selectedMode);assert.equal(saved.replaceAll,false);
  assert.ok(saved.files.some(file=>file.category==='model'));
@@ -120,7 +143,9 @@ for(const selectedMode of ['costs','new-skus']){
  assert.ok(thumbnail);assert.deepEqual(new Uint8Array(await thumbnail.blob.arrayBuffer()),new Uint8Array([137,80,78,71,0,255]));
  if(selectedMode==='new-skus')assert.deepEqual((await listFiles(after.id+':'+original.id)).filter(file=>file.category==='model').map(file=>file.id),beforeFiles.filter(file=>file.category==='model').map(file=>file.id));
 }
-assert.equal(creates,1);assert.equal(updates,3);assert.equal(localDownloads,0);
+assert.equal(creates,3);assert.equal(updates,1);
+for(const [id,slot] of slots)assert.equal((await parseFullBackup(slot.binary)).database.backupMode+'-v1',id);
+assert.equal(localDownloads,0);
 const {saveDisk,forgetDisk}=await import('../photo-batch-ui.js?v=0.2.572');
 const googleFetch=globalThis.fetch;
 let diskZip,failed='';
@@ -138,7 +163,17 @@ try{
  chooseBackupMode('costs');
  assert.match(document.querySelector('#drive-create').textContent,/Google Drive/);
  chooseBackupMode('full');
- const upload=()=>document.querySelector('#drive-create').onclick();
+ const upload=async()=>{
+  assert.equal(document.querySelector('.backup-result'),null);
+  await document.querySelector('#drive-create').onclick();
+  const result=document.querySelector('.backup-result');
+  assert.ok(result?.open);
+  assert.equal(result.querySelectorAll('[data-result=error]').length,failed?1:0);
+  assert.match(result.textContent,failed?/частично/:/Копия сохранена/);
+  assert.ok(result.querySelector('time').dateTime);
+  result.querySelector('button').click();
+  assert.equal(document.querySelector('.backup-result'),null);
+ };
  const status=()=>document.querySelector('#cloud-status').textContent;
  assert.match(document.querySelector('#drive-create').textContent,/оба облака/);
  await upload();
@@ -157,10 +192,10 @@ try{
  assert.equal(document.querySelector('#drive-create').disabled,false);
  assert.equal(document.querySelector('#drive-load').disabled,true);
  assert.match(document.querySelector('#drive-create').textContent,/Яндекс Диск/);
- diskZip=null;await upload();assert.ok(diskZip);
+ failed='';diskZip=null;await upload();assert.ok(diskZip);
  assert.doesNotMatch(status(),/Google Drive/);
 }finally{forgetDisk();}
-globalThis.fetch=async()=>new Response(null,{status:503});chooseBackupMode('full');await document.querySelector('#drive-create').onclick();assert.match(document.querySelector('#toast').textContent,/503/);assert.match(document.querySelector('#google-error-help').textContent,/503/);assert.ok(document.querySelector('#google-error-help a[href*="drive.googleapis.com"]'));assert.doesNotMatch(document.querySelector('#toast').textContent,/showModal/);assert.equal(document.querySelector('#drive-create').disabled,false);assert.ok(document.querySelector('#backup-workspace'));}finally{globalThis.fetch=previousFetch;window.google=previousGoogle;globalThis.setTimeout=previousTimeout;window.HTMLAnchorElement.prototype.click=previousClick;}});
+globalThis.fetch=async()=>new Response(null,{status:503});chooseBackupMode('full');await document.querySelector('#drive-create').onclick();assert.match(document.querySelector('.backup-result [data-result=error]').textContent,/503/);document.querySelector('.backup-result-close').click();assert.match(document.querySelector('#google-error-help').textContent,/503/);assert.ok(document.querySelector('#google-error-help a[href*="drive.googleapis.com"]'));assert.doesNotMatch(document.querySelector('#toast').textContent,/showModal/);assert.equal(document.querySelector('#drive-create').disabled,false);assert.ok(document.querySelector('#backup-workspace'));}finally{globalThis.fetch=previousFetch;window.google=previousGoogle;globalThis.setTimeout=previousTimeout;window.HTMLAnchorElement.prototype.click=previousClick;}});
 
 test('expenses workspace and three export modes are available from desktop and mobile navigation',async()=>{document.querySelector('[data-space="expenses"]').click();await settle();assert.equal(document.querySelector('main').dataset.workspace,'expenses');assert.ok(document.querySelector('#expenses-workspace [data-expense-form]'));assert.ok(document.querySelector('#workspace-select option[value="expenses"]'));document.querySelector('[data-space="backup"]').click();await settle();const selector=document.querySelector('[data-backup-mode]');assert.deepEqual([...document.querySelectorAll('[data-backup-mode]')].map(option=>option.value),['full','costs','new-skus']);chooseBackupMode('new-skus');assert.ok(selector.closest('.backup-download').contains(document.querySelector('#full-export')));assert.match(document.querySelector('#backup-mode-description').textContent,/для существующих — по выбору группы или товара/);assert.equal(document.querySelector('#export').hidden,false);assert.equal(document.querySelector('#export').disabled,false);chooseBackupMode('costs');assert.equal(localStorage.getItem('workshop-backup-mode'),'costs');assert.match(document.querySelector('#backup-mode-description').textContent,/Добавляет или обновляет выбранные данные товаров по артикулу/);assert.equal(document.querySelector('#export').hidden,false);assert.equal(document.querySelector('#export').disabled,false);assert.match(document.querySelector('#drive-create').textContent,/Выгрузить ZIP в Google Drive/);assert.equal(document.querySelector('#webdav-upload'),null);chooseBackupMode('full');assert.match(document.querySelector('#backup-mode-description').textContent,/нормы WB\/Ozon/);assert.match(document.querySelector('.backup-upload').textContent,/Режим определяется по файлу/);for(const button of document.querySelectorAll('.backup-upload [data-backup-file]')){const input=document.getElementById(button.dataset.backupFile);let opened=false;input.click=()=>{opened=true};button.click();assert.ok(opened);delete input.click};document.querySelector('[data-space="cost"]').click();await settle();});
 
@@ -209,6 +244,8 @@ test('backup downloads and imports costs JSON with PDF labels and retains the ex
   URL.createObjectURL=originalCreate;
  }
  assert.match(fileName,/^workshop-costs-.*\.json$/);
+ assert.ok($('.backup-result [data-result=download]').textContent.includes(fileName));
+ $('.backup-result-close').click();
  const exported=JSON.parse(await downloaded.text());
  assert.equal(exported.format,costsDataFormat);
  assert.equal(exported.products[0].values.grams,52);
@@ -235,6 +272,8 @@ test('updating a selected JSON file uses its own mode while ZIP is set to models
   assert.match(document.querySelector('.app-confirm').textContent,/Только себестоимость/);
   document.querySelector('.app-confirm .confirm-accept').click();await writing;
   assert.equal(JSON.parse(written).backupMode,'costs');
+  assert.match(document.querySelector('.backup-result [data-result=saved]').textContent,/costs.json/);
+  document.querySelector('.backup-result-close').click();
   assert.equal(document.querySelector('[data-backup-mode]:checked').value,'new-skus');
  }finally{window.showOpenFilePicker=previousPicker;window.HTMLAnchorElement.prototype.click=previousClick;}
 });
@@ -258,7 +297,9 @@ test('Stop cancels ZIP creation and reading without downloads or database writes
   document.querySelector('[data-backup-stop]').click();
   await exporting;
   assert.equal(downloads,0);
-  assert.match(document.querySelector('#toast').textContent,/остановлена/);
+  assert.ok(document.querySelector('.backup-result [data-result=stopped]'));
+  document.querySelector('.backup-result-close').click();
+  assert.equal(document.querySelector('.backup-result'),null);
   const input=document.querySelector('#full-import');
   const loading=input.onchange({target:{files:[{size:123,slice:()=>({arrayBuffer:()=>new Promise(()=>{})})}],value:'file'}});
   await new Promise(resolve=>setTimeout(resolve,5));
@@ -270,6 +311,8 @@ test('Stop cancels ZIP creation and reading without downloads or database writes
   assert.equal(document.querySelector('#full-export').disabled,false);
   await document.querySelector('#full-export').onclick();
   assert.equal(downloads,1);
+  assert.match(document.querySelector('.backup-result [data-result=download]').textContent,/workshop-full/);
+  document.querySelector('.backup-result-close').click();
  }finally{window.HTMLAnchorElement.prototype.click=previousClick;globalThis.setTimeout=previousTimeout;}
 });
 
@@ -324,6 +367,7 @@ test('costs ZIP keeps the list photo when only a model is selected',async()=>{
   const parameters=picker.querySelector('[data-transfer-part="parameters"]');parameters.click();
   assert.equal(parameters.checked,false);
   picker.returnValue='apply';picker.close();await exporting;
+  document.querySelector('.backup-result-close').click();
   assert.ok(zip);
   const {parseFullBackup}=await import('../full-backup.js');const parsed=await parseFullBackup(zip);
   assert.equal(parsed.database.products[0].transferParts.parameters,false);

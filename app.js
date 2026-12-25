@@ -1,3 +1,4 @@
+import {showBackupResult} from './backup-result.js?v=0.2.575';
 import {installFilePaths} from './file-path.js?v=0.2.573';
 import {installChoiceMenus} from './choice-menu.js?v=0.2.572';
 import {currentDisk} from './photo-batch-ui.js?v=0.2.572';
@@ -17,7 +18,7 @@ import {backupModes,backupMode,createBackupSnapshot,applyBackupSnapshot,costsDat
 import {mountExpenses,configuredCostPrices} from './expenses.js?v=0.2.572';
 import {renderWindowsOpenerSettings} from './windows-opener.js?v=0.2.392';
 import {workingDownloads,bindWorkingFolderControls} from './working-downloads.js?v=0.2.429';
-import {findDriveBackup,uploadDriveBackup,downloadDriveBackup} from './google-drive-backup.js?v=0.2.574';
+import {findDriveBackup,uploadDriveBackup,downloadDriveBackup} from './google-drive-backup.js?v=0.2.575';
 import {createDatabaseStorage,mountStorageUsage} from './database-storage.js?v=0.2.392';
 import {renderGoogleDriveSetup,validGoogleClientId,renderAppAccessGuide,renderGoogleDriveError} from './google-drive-setup.js?v=0.2.392';
 import {ensureProductImage,productImageSources} from './product-images.js?v=0.2.392';
@@ -29,7 +30,7 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {androidCosts,openCostReport} from './cost-report.js?v=0.2.535';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.573';
-import {mountReleaseHistory} from './release-history.js?v=0.2.574';
+import {mountReleaseHistory} from './release-history.js?v=0.2.575';
 import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,roiDrrLabel,roiDrrPercent,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.543';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
@@ -46,7 +47,7 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.574';
+const APP_VERSION='0.2.575';
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.570';
 import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.572';
@@ -81,7 +82,7 @@ function save(){if(recoveryRaw){toast('Сохранение заблокиров
 async function backup(){await writeDatabaseBackup(JSON.stringify(db),{key:KEY});}
 function download(data,name){downloadJsonText(JSON.stringify(data,null,2),name);}
 function downloadJsonText(text,name){const url=URL.createObjectURL(new Blob([text],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-function exportDB({mode=jsonBackupMode}={}){if(recoveryRaw){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([recoveryRaw],{type:'application/json'}));a.download='workshop-recovery.json';a.click();return;}if(mode===newSkuBackupMode)return toast('Для переноса новых артикулов скачайте ZIP с моделями.');download(createBackupSnapshot(db,mode),'workshop-'+new Date().toISOString().slice(0,10)+'.json');}
+function exportDB({mode=jsonBackupMode}={}){if(recoveryRaw){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([recoveryRaw],{type:'application/json'}));a.download='workshop-recovery.json';a.click();return;}if(mode===newSkuBackupMode)return toast('Для переноса новых артикулов скачайте ZIP с моделями.');downloadBackupJson(()=>createBackupSnapshot(db,mode),'workshop-'+new Date().toISOString().slice(0,10)+'.json');}
 function exportAndroidCosts(){
  if(recoveryRaw)throw Error('Для выгрузки себестоимости сначала восстановите базу.');
  const {text,count,skipped,partial}=androidCosts(db);
@@ -91,9 +92,14 @@ function exportAndroidCosts(){
   skipped?`Пропущено — ${skipped}. Проверьте артикулы и себестоимость.`:'',
   'Отправьте файл себе. На телефоне нажмите «Поделиться» → «Мастерская».'].filter(Boolean).join(' '));
 }
+function downloadBackupJson(snapshot,filename){
+ try{download(snapshot(),filename);}
+ catch(error){return localResult('Копия JSON','error',error.message);}
+ localResult('Копия JSON','download',filename);
+}
 function exportCostsData(){
  if(recoveryRaw)throw Error('Для выгрузки себестоимости сначала восстановите базу.');
- download(createCostsDataSnapshot(db),'workshop-costs-'+new Date().toISOString().slice(0,10)+'.json');
+ downloadBackupJson(()=>createCostsDataSnapshot(db),'workshop-costs-'+new Date().toISOString().slice(0,10)+'.json');
 }
 async function importBackupJson(input,{costsOnly=false}={}){
  const file=input.files[0];
@@ -237,7 +243,7 @@ function renderBackupContent(){
    </div>
    <div class="backup-method">
     <h3>Копия в Google Drive</h3>
-    <p>Загрузите последний архив, сохранённый в подключённом Google Drive.</p>
+    <p id="drive-load-mode"></p>
     <p class="backup-connection-status" data-drive-action-status role="status"></p>
     <button type="button" class="backup-settings-link" data-open-backup-settings>Подключить Google Drive</button>
     <div class="sync-actions"><button type="button" id="drive-load" disabled>Загрузить ZIP из Google Drive</button></div>
@@ -338,6 +344,9 @@ function lockBackupUI(){
   el.disabled=true;
  }
 }
+function localResult(mode,state,detail,archive){
+ showBackupResult({mode,archive,items:[{name:'На компьютере',state,detail}]});
+}
 function showArchiveProgress(title,{restore=false}={}){
  const controller=new AbortController();
  let committing=false;
@@ -412,21 +421,27 @@ async function prepareBackupArchive(mode,{replaceAll=false,onProgress=()=>{},sig
 }
 async function exportFullArchive({replaceAll=false}={}){
  if(fullBackupBusy)return;
- if(recoveryRaw){exportDB();return toast('Сначала восстановите базу. Скачан исходный JSON для восстановления.');}
+ if(recoveryRaw){exportDB();return localResult('ZIP','error','Сначала восстановите базу. Вместо архива запрошено скачивание исходного JSON.');}
  fullBackupBusy=true;
  lockBackupUI();
- let progress;
+ let progress,archive,filename,problem;
+ const mode=replaceAll?'full':selectedBackupMode();
  try{
-  const mode=replaceAll?'full':selectedBackupMode();
   progress=showArchiveProgress('Создание архива');
   progress.update({stage:'Подготавливаем данные и файлы'});
-  const archive=await prepareBackupArchive(mode,{replaceAll,onProgress:progress.update,signal:progress.signal});
+  archive=await prepareBackupArchive(mode,{replaceAll,onProgress:progress.update,signal:progress.signal});
   if(!archive)return;
   progress.signal.throwIfAborted();
-  const {zip,count,unavailablePhotos}=archive;
-  downloadBlob(zip,'workshop-'+(replaceAll?'transfer':mode)+'-'+new Date().toISOString().replace(/[:.]/g,'-')+'.zip');
-  toast('Архив подготовлен: '+count+' товаров'+(unavailablePhotos?' · без сохранённого фото: '+unavailablePhotos:''));
- }catch(error){if(progress?.signal.aborted)toast('Выгрузка остановлена.');else throw error;}finally{progress?.close();fullBackupBusy=false;render();}
+  filename='workshop-'+(replaceAll?'transfer':mode)+'-'+new Date().toISOString().replace(/[:.]/g,'-')+'.zip';
+  downloadBlob(archive.zip,filename);
+ }catch(error){problem=error;}
+ finally{
+  progress?.close();fullBackupBusy=false;render();
+  const label=replaceAll?'Архив для переезда':backupModes[mode];
+  if(progress?.signal.aborted)localResult(label,'stopped','Создание архива отменено.');
+  else if(problem)localResult(label,'error',problem.message);
+  else if(archive)localResult(label,'download',filename,archive);
+ }
 }
 function selectCostsTransfer(parsed,{exporting=false}={}) {
  const products = parsed.database.products;
@@ -1133,7 +1148,7 @@ function render({preserveCatalogue=false}={}){
   return (await plateModels(db,product)).size>0;
  },
  onOpenModel:safe(openPlateModel),
- profitForRow:orderProfitLookup(),database:db,selectedProductId:p.id,save,toast,getCredentials:getMarketplaceCredentials,onOpenApi:()=>{activateMarketplaceSettings();space='api';history.replaceState(null,'','#api');render();window.scrollTo?.({top:0});}});if(['cards','api'].includes(space))mountMarketplaceUI({settingsOnly:space==='api',getGoogleClientId:()=>config.clientId||'',saveGoogleClientId:value=>{const next={...config,clientId:value};if(config.clientId!==value){delete next.googleAccount;delete next.driveFileId;}localStorage.setItem(CONFIG,JSON.stringify(next));if(config.clientId!==value){token=null;googleTokenExpires=0;driveId=null;googleStatus='Google Client ID сохранён. Подключение произойдёт при обмене.';}config=next;if($('#client-id'))$('#client-id').value=value;updateDriveControls();},onOpenSettings:()=>{space='api';history.replaceState(null,'','#api');render();},listingTemplates:()=>db.listingTemplates??=([]),onCreateFromTemplate:template=>{const target=blankProduct();const draft=draftFromListingTemplate(template,target);const body=JSON.parse(draft.body);target.name=template.market==='wb'?body[0].variants[0].title||template.name:body.items[0].name||template.name;target.listingDrafts={[template.market]:draft};db.products.push(target);selected=target.id;productQuery='';productGroupFilter='';productCategoryFilters={wb:'',ozon:''};for(const key of Object.keys(cataloguePresenceFilters))cataloguePresenceFilters[key]='';productPage=catalogueProductBatches(db.products,productPageSize).findIndex(page=>page.some(q=>q.id===target.id));productGroupOpen.set('',true);cardsMarket=template.market;space='cards';history.replaceState(null,'','#cards');save();render();},listingProducts:()=>db.products,onCardsListed:(market,cards,complete)=>{rememberCatalogueCards(db,market,cards,complete);save();$('#product-list').innerHTML=productList(product());bindProductList();},onCardLoaded:(draft,sku,market)=>{if(!sku.trim())throw Error('Площадка не вернула артикул карточки');let target=db.products.find(q=>q.sku.trim()===sku.trim());if(target?.id===p.id){restoreSharedEdits(target,market,draft);return false;}if(!target){const body=JSON.parse(draft.body),item=market==='wb'?body[0]:body.items[0];target=blankProduct();target.sku=sku;target.name=item.title||item.name||sku;db.products.push(target);}restoreSharedEdits(target,market,draft);target.listingDrafts??={};target.listingDrafts[market]=draft;selected=target.id;productQuery='';productGroupFilter='';productCategoryFilters={wb:'',ozon:''};for(const key of Object.keys(cataloguePresenceFilters))cataloguePresenceFilters[key]='';productPage=catalogueProductBatches(db.products,productPageSize).findIndex(page=>page.some(q=>q.id===target.id));productGroupOpen.set(target.productGroup||'',true);cardsMarket=market;save();render();toast('Открыт товар '+sku);return true;},listingSources:market=>db.products.filter(q=>q.listingDrafts?.[market]).map(q=>({product:q,draft:q.listingDrafts[market]})),initialMarket:cardsMarket,container:$('#marketplace-api'),product:p,owner:db.id+':'+p.id,save,toast,lookupCost:sku=>productCostsBySku(db.products.filter(row=>row.sku?.trim()===String(sku||'').trim()).map(productWithConfiguredPrices),sku),lookupListing:(sku,market)=>loadedListingForSku(db.products,sku,market),openListing:match=>{selected=match.ownerId;cardsMarket=match.market;space='cards';history.replaceState(null,'','#cards');render();window.scrollTo?.({top:0});},openCost:id=>{if(!db.products.some(p=>p.id===id))return;selected=id;space='cost';history.replaceState(null,'','#cost');render();window.scrollTo?.({top:0});}});if(['stocks','sales'].includes(space)){const heading=document.querySelector('main>.heading'),rail=document.querySelector('main .table-filter-rail');if(heading&&rail)rail.prepend(heading);}if(space==='prices')document.querySelector('main>.heading').hidden=true;disposeTopRefresh=mountTopRefresh(document,{'print-queue':'#queue-refresh-stocks',stocks:'#stock-refresh',prices:'#prices-refresh',sales:'#orders-refresh'}[space]);const sortButton=$('#queue-sort-printing');if(sortButton)sortButton.parentElement.append(sortButton);cardsMarket=null;$('.product-catalogue').scrollTop=sidebarScroll;}
+ profitForRow:orderProfitLookup(),database:db,selectedProductId:p.id,save,toast,getCredentials:getMarketplaceCredentials,onOpenApi:()=>{activateMarketplaceSettings();space='api';history.replaceState(null,'','#api');render();window.scrollTo?.({top:0});}});if(['cards','api'].includes(space))mountMarketplaceUI({settingsOnly:space==='api',getGoogleClientId:()=>config.clientId||'',saveGoogleClientId:value=>{const next={...config,clientId:value};if(config.clientId!==value){delete next.googleAccount;delete next.driveFileId;delete next.driveModeFiles;}localStorage.setItem(CONFIG,JSON.stringify(next));if(config.clientId!==value){token=null;googleTokenExpires=0;driveId=null;googleStatus='Google Client ID сохранён. Подключение произойдёт при обмене.';}config=next;if($('#client-id'))$('#client-id').value=value;updateDriveControls();},onOpenSettings:()=>{space='api';history.replaceState(null,'','#api');render();},listingTemplates:()=>db.listingTemplates??=([]),onCreateFromTemplate:template=>{const target=blankProduct();const draft=draftFromListingTemplate(template,target);const body=JSON.parse(draft.body);target.name=template.market==='wb'?body[0].variants[0].title||template.name:body.items[0].name||template.name;target.listingDrafts={[template.market]:draft};db.products.push(target);selected=target.id;productQuery='';productGroupFilter='';productCategoryFilters={wb:'',ozon:''};for(const key of Object.keys(cataloguePresenceFilters))cataloguePresenceFilters[key]='';productPage=catalogueProductBatches(db.products,productPageSize).findIndex(page=>page.some(q=>q.id===target.id));productGroupOpen.set('',true);cardsMarket=template.market;space='cards';history.replaceState(null,'','#cards');save();render();},listingProducts:()=>db.products,onCardsListed:(market,cards,complete)=>{rememberCatalogueCards(db,market,cards,complete);save();$('#product-list').innerHTML=productList(product());bindProductList();},onCardLoaded:(draft,sku,market)=>{if(!sku.trim())throw Error('Площадка не вернула артикул карточки');let target=db.products.find(q=>q.sku.trim()===sku.trim());if(target?.id===p.id){restoreSharedEdits(target,market,draft);return false;}if(!target){const body=JSON.parse(draft.body),item=market==='wb'?body[0]:body.items[0];target=blankProduct();target.sku=sku;target.name=item.title||item.name||sku;db.products.push(target);}restoreSharedEdits(target,market,draft);target.listingDrafts??={};target.listingDrafts[market]=draft;selected=target.id;productQuery='';productGroupFilter='';productCategoryFilters={wb:'',ozon:''};for(const key of Object.keys(cataloguePresenceFilters))cataloguePresenceFilters[key]='';productPage=catalogueProductBatches(db.products,productPageSize).findIndex(page=>page.some(q=>q.id===target.id));productGroupOpen.set(target.productGroup||'',true);cardsMarket=market;save();render();toast('Открыт товар '+sku);return true;},listingSources:market=>db.products.filter(q=>q.listingDrafts?.[market]).map(q=>({product:q,draft:q.listingDrafts[market]})),initialMarket:cardsMarket,container:$('#marketplace-api'),product:p,owner:db.id+':'+p.id,save,toast,lookupCost:sku=>productCostsBySku(db.products.filter(row=>row.sku?.trim()===String(sku||'').trim()).map(productWithConfiguredPrices),sku),lookupListing:(sku,market)=>loadedListingForSku(db.products,sku,market),openListing:match=>{selected=match.ownerId;cardsMarket=match.market;space='cards';history.replaceState(null,'','#cards');render();window.scrollTo?.({top:0});},openCost:id=>{if(!db.products.some(p=>p.id===id))return;selected=id;space='cost';history.replaceState(null,'','#cost');render();window.scrollTo?.({top:0});}});if(['stocks','sales'].includes(space)){const heading=document.querySelector('main>.heading'),rail=document.querySelector('main .table-filter-rail');if(heading&&rail)rail.prepend(heading);}if(space==='prices')document.querySelector('main>.heading').hidden=true;disposeTopRefresh=mountTopRefresh(document,{'print-queue':'#queue-refresh-stocks',stocks:'#stock-refresh',prices:'#prices-refresh',sales:'#orders-refresh'}[space]);const sortButton=$('#queue-sort-printing');if(sortButton)sortButton.parentElement.append(sortButton);cardsMarket=null;$('.product-catalogue').scrollTop=sidebarScroll;}
 const packagingGroups=[
  ['Коробки','Индивидуальная упаковка — на одно изделие. Общая — на отправляемую партию.',['box','outer','capacity']],
  ['Этикетки','Цена и количество относятся ко всей купленной партии этикеток. Расход наклеек укажите отдельно.',['labelPack','labelCount','labels','outerLabels']],
@@ -2113,7 +2128,7 @@ let fileHandle=null,fileOriginal=null,fileBusy=false,sharedBackupMode='costs',js
 async function fileAction(kind,selectedHandle){
  if(fileBusy||fullBackupBusy)return;
  fileBusy=true;
- let progress,writer;
+ let progress,writer,result;
  if(kind!=='pick'){fullBackupBusy=true;lockBackupUI();progress=showArchiveProgress(kind==='read'?'Загрузка JSON':'Сохранение JSON',{restore:kind==='read'});progress.update({stage:'Читаем выбранный файл'});}
  try{
   if(!window.showOpenFilePicker)throw Error('Прямая работа с файлом доступна в Chrome и Edge. Вы можете скачать копию или загрузить её с компьютера.');
@@ -2154,17 +2169,24 @@ async function fileAction(kind,selectedHandle){
     writer=null;
     fileOriginal=data;
     $('#file-status').textContent=fileHandle.name+' · сохранён '+new Date().toLocaleTimeString('ru-RU');
-    toast('Файл обновлён');
+    result=['saved',fileHandle.name];
    }
   }
- }catch(error){if(progress?.signal.aborted)toast(kind==='read'?'Загрузка остановлена. База не изменена.':'Сохранение остановлено.');else if(error.name!=='AbortError')toast(error.message);}
- finally{if(writer)await writer.abort().catch(()=>{});progress?.close();fileBusy=false;if(kind!=='pick'){fullBackupBusy=false;render();}updateBackupModeLabels();}
+ }catch(error){if(kind==='write')result=progress.signal.aborted||error.name==='AbortError'?['stopped','Запись отменена.']:['error',error.message];else if(progress?.signal.aborted)toast(kind==='read'?'Загрузка остановлена. База не изменена.':'Сохранение остановлено.');else if(error.name!=='AbortError')toast(error.message);}
+ finally{if(writer)await writer.abort().catch(()=>{});progress?.close();fileBusy=false;if(kind!=='pick'){fullBackupBusy=false;render();}updateBackupModeLabels();if(result)localResult('Запись JSON',...result);}
 }
 
-let token=null,googleTokenExpires=0,googlePending=null,googleScript=null,driveId=config.driveFileId||null,googleStatus=config.googleAccount?'Запомнен аккаунт '+config.googleAccount+'. Подключится при обмене.':'Не подключено',googleError=null;
+let token=null,googleTokenExpires=0,googlePending=null,googleScript=null,driveId=modeFileId(),googleStatus=config.googleAccount?'Запомнен аккаунт '+config.googleAccount+'. Подключится при обмене.':'Не подключено',googleError=null;
 function loadGoogleIdentity(){if(window.google?.accounts?.oauth2)return Promise.resolve();return googleScript??=(new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.onload=resolve;script.onerror=()=>{googleScript=null;reject(Error('Не удалось загрузить вход Google'));};document.head.append(script);}));}
 function ensureGoogle(){return token&&Date.now()<googleTokenExpires?Promise.resolve(token):connectGoogle(false);}
-function rememberDriveFile(id){config.driveFileId=id;driveId=id;localStorage.setItem(CONFIG,JSON.stringify(config));}
+function modeFileId(mode=selectedBackupMode()){
+ return (mode==='full'?config.driveFileId:config.driveModeFiles?.[mode])||null;
+}
+function rememberDriveFile(id,mode){
+ if(mode==='full')config.driveFileId=id;
+ else config.driveModeFiles={...config.driveModeFiles,[mode]:id};
+ driveId=modeFileId();localStorage.setItem(CONFIG,JSON.stringify(config));
+}
 async function api(path,options={}){if(!token)throw Error('Сначала войдите через Google');const res=await fetch('https://www.googleapis.com/drive/v3/'+path,{...options,headers:{Authorization:'Bearer '+token,...options.headers}});if(!res.ok)throw Error(res.status===401?'Вход истёк. Войдите снова.':'Ошибка Google Drive: '+res.status);return res.json();}
 let cloudStatus='';
 async function runDriveBackup(action,{restore=false,destination='Google Drive'}={}){
@@ -2184,16 +2206,16 @@ async function runDriveBackup(action,{restore=false,destination='Google Drive'}=
  }finally{progress.close();fullBackupBusy=false;render();}
 }
 function driveProgress(message){googleStatus=message;const status=$('#google-status');if(status)status.textContent=message;document.querySelectorAll('[data-drive-action-status]').forEach(node=>node.textContent=message);}
-async function driveLoad(){return runDriveBackup(async progress=>{
+async function driveLoad(){const mode=selectedBackupMode();return runDriveBackup(async progress=>{
  const {signal}=progress;
  progress.update({stage:'Подключаем Google Drive'});
  const accessToken=await waitForBackupTask(ensureGoogle(),signal);
  progress.update({stage:'Ищем копию в Google Drive'});
- const file=await findDriveBackup(accessToken,{fileId:config.driveFileId,signal});
- if(!file)throw Error('Копии в Google Drive пока нет. На компьютере с данными нажмите «Выгрузить ZIP в Google Drive».');
+ const file=await findDriveBackup(accessToken,{fileId:modeFileId(mode),mode,signal});
+ if(!file)throw Error('Для выбранного режима копии в Google Drive пока нет. На компьютере с данными нажмите «Выгрузить ZIP в Google Drive».');
  const blob=await downloadDriveBackup(file,accessToken,{signal,onProgress:(done,total)=>progress.update({stage:'Скачиваем архив с базой и файлами',done,total,unit:'bytes'})});
  const restored=await restoreFullArchive(blob,{cloud:true,progress});
- if(restored){rememberDriveFile(file.id);driveProgress('Загрузка из Google Drive завершена');}
+ if(restored){rememberDriveFile(file.id,mode);driveProgress('Загрузка из Google Drive завершена');}
  else driveProgress('Загрузка отменена. Текущая база сохранена.');
  },{restore:true});}
 function cloudTargets(){
@@ -2203,8 +2225,12 @@ function cloudTargets(){
 }
 async function driveCreate(){
  const mode=selectedBackupMode(),{google,disk,name}=cloudTargets();
- if(!google&&!disk)return;
- return runDriveBackup(async progress=>{
+ if(fullBackupBusy||!google&&!disk)return;
+ const items=[google&&'Google Drive',disk&&'Яндекс Диск'].filter(Boolean).map(name=>({name,state:'unknown'}));
+ let archive,cancelled=false,stopped=false;
+ try{
+ await runDriveBackup(async progress=>{
+  progress.signal.addEventListener('abort',()=>{stopped=true;},{once:true});
   const {signal}=progress;
   // Start OAuth on the click. A rejected login must not block the other upload.
   const access=google?waitForBackupTask(ensureGoogle(),signal).then(value=>({value}),error=>({error})):null;
@@ -2213,8 +2239,8 @@ async function driveCreate(){
    const login=await access;
    if(login.error)throw login.error;
   }
-  const archive=await prepareBackupArchive(mode,{signal,onProgress:progress.update});
-  if(!archive){driveProgress('Выгрузка отменена');return;}
+  archive=await prepareBackupArchive(mode,{signal,onProgress:progress.update});
+  if(!archive){cancelled=true;driveProgress('Выгрузка отменена');return;}
   signal.throwIfAborted();
   const summary=' · '+backupModes[mode]+' · Товаров в архиве — '+archive.count+'.'+(archive.unavailablePhotos?' Без сохранённого фото: '+archive.unavailablePhotos+'.':'');
   const tasks=[],states=new Map();
@@ -2224,9 +2250,11 @@ async function driveCreate(){
    refresh();
    tasks.push((async()=>{
     try{
-     await upload();
+     const detail=await upload();
+     Object.assign(items.find(i=>i.name===label),{state:'saved',detail});
      states.set(label,'сохранено');
     }catch(error){
+     if(!signal.aborted)Object.assign(items.find(i=>i.name===label),{state:'error',detail:error.message});
      states.set(label,'ошибка');
      throw error;
     }finally{if(!signal.aborted)refresh();}
@@ -2236,8 +2264,9 @@ async function driveCreate(){
    const login=await access;
    if(login.error)throw login.error;
    signal.throwIfAborted();
-   const file=await uploadDriveBackup(archive.zip,login.value,{signal,fileId:config.driveFileId,onProgress:(done,total)=>progress.update({stage:disk?'Выгружаем ZIP в Google Drive · Яндекс Диск — '+states.get('Яндекс Диск'):'Выгружаем ZIP в Google Drive',done,total,unit:'bytes'})});
-   rememberDriveFile(file.id);
+   const file=await uploadDriveBackup(archive.zip,login.value,{signal,fileId:modeFileId(mode),mode,onProgress:(done,total)=>progress.update({stage:disk?'Выгружаем ZIP в Google Drive · Яндекс Диск — '+states.get('Яндекс Диск'):'Выгружаем ZIP в Google Drive',done,total,unit:'bytes'})});
+   try{rememberDriveFile(file.id,mode);}catch{return 'Файл сохранён. Не удалось запомнить ссылку на устройстве.';}
+   return file.cleanup;
   });
   if(disk)track('Яндекс Диск',()=>uploadDiskBackup(archive.zip,disk,{signal}));
   const results=await Promise.allSettled(tasks);
@@ -2252,21 +2281,28 @@ async function driveCreate(){
    cloudStatus=results.map((r,i)=>labels[i]+' — '+(r.status==='fulfilled'?'сохранено':'ошибка. '+r.reason.message)).join(' · ');
    if(results.some(r=>r.status==='fulfilled'))cloudStatus+=summary;
   }
-  toast(cloudStatus||googleStatus);
  },{destination:name});
+ }catch(error){
+  for(const item of items)if(item.state==='unknown')Object.assign(item,{state:'error',detail:error.message});
+  throw error;
+ }finally{
+  if(stopped)for(const item of items)if(item.state==='unknown')item.detail='Выгрузка остановлена. Проверьте файл в облаке.';
+  if(!cancelled)showBackupResult({mode:backupModes[mode],items,archive});
+ }
 }
 
 function updateCloudControls(){
+ $('#drive-load-mode').textContent='Копия для режима «'+backupModes[selectedBackupMode()]+'». Чтобы открыть другую копию, выберите режим выше.';
  const {google,disk,name}=cloudTargets(),button=$('#drive-create');
  button.disabled=(!google&&!disk)||fullBackupBusy||!!googlePending;
  button.textContent=google&&disk?'Выгрузить ZIP в оба облака':'Выгрузить ZIP в '+name;
  $('#cloud-title').textContent=google&&disk?name:'Копия в '+name;
- $('#cloud-description').textContent=disk?'В корне Яндекс Диска сохранится «'+diskBackupName+'». Следующая полная выгрузка обновит файл.':'Архив ZIP сохранится в Google Drive. Следующая выгрузка обновит этот файл.';
+ $('#cloud-description').textContent=(google?'В Google Drive у каждого режима своя копия. Новая заменяет предыдущую только в этом режиме. ':'')+(disk?'На Яндекс Диске обновится «'+diskBackupName+'».':'');
  const login=googleStatus==='Не подключено'?'Вход в Google при выгрузке.':googleStatus;
  const ready=[google&&login,disk&&'Токен Яндекс Диска указан.'].filter(Boolean).join(' ');
  $('#cloud-status').textContent=(disk&&cloudStatus)||ready||'Подключите облако для выгрузки.';
 }
-function updateDriveControls(){const input=$('#client-id');if(!input)return;const valid=validGoogleClientId(input.value);document.querySelectorAll('[data-drive-action-status]').forEach(node=>node.textContent=valid?googleStatus:'Для обмена подключите Google Drive в настройках.');document.querySelectorAll('[data-open-backup-settings]').forEach(node=>node.hidden=valid);$('#google-connect').disabled=!valid||fullBackupBusy||!!googlePending;$('#google-connect').textContent=config.googleAccount?'Сменить аккаунт Google':'Подключить Google Drive';$('#drive-client-hint').textContent=valid?(config.googleAccount?'Запомнен аккаунт '+config.googleAccount+'. Нажмите «Выгрузить» или «Загрузить» — приложение подключится само.':'Client ID заполнен. Можно сразу нажать «Выгрузить» или «Загрузить».'):'Вставьте Client ID. Инструкция по подключению находится ниже.';updateCloudControls();$('#drive-load').disabled=!valid||fullBackupBusy||!!googlePending;$('#google-out').disabled=(!token&&!config.googleAccount)||fullBackupBusy;$('#google-status').textContent=googleStatus;const errorHelp=$('#google-error-help');if(errorHelp)errorHelp.innerHTML=renderGoogleDriveError(googleError);const link=$('#drive-link');if(link){link.hidden=!driveId;if(driveId)link.href='https://drive.google.com/file/d/'+encodeURIComponent(driveId)+'/view';}}
+function updateDriveControls(){driveId=modeFileId();const input=$('#client-id');if(!input)return;const valid=validGoogleClientId(input.value);document.querySelectorAll('[data-drive-action-status]').forEach(node=>node.textContent=valid?googleStatus:'Для обмена подключите Google Drive в настройках.');document.querySelectorAll('[data-open-backup-settings]').forEach(node=>node.hidden=valid);$('#google-connect').disabled=!valid||fullBackupBusy||!!googlePending;$('#google-connect').textContent=config.googleAccount?'Сменить аккаунт Google':'Подключить Google Drive';$('#drive-client-hint').textContent=valid?(config.googleAccount?'Запомнен аккаунт '+config.googleAccount+'. Нажмите «Выгрузить» или «Загрузить» — приложение подключится само.':'Client ID заполнен. Можно сразу нажать «Выгрузить» или «Загрузить».'):'Вставьте Client ID. Инструкция по подключению находится ниже.';updateCloudControls();$('#drive-load').disabled=!valid||fullBackupBusy||!!googlePending;$('#google-out').disabled=(!token&&!config.googleAccount)||fullBackupBusy;$('#google-status').textContent=googleStatus;const errorHelp=$('#google-error-help');if(errorHelp)errorHelp.innerHTML=renderGoogleDriveError(googleError);const link=$('#drive-link');if(link){link.hidden=!driveId;if(driveId)link.href='https://drive.google.com/file/d/'+encodeURIComponent(driveId)+'/view';}}
 async function connectGoogle(chooseAccount=true){
  if(googlePending)return googlePending;
  config.clientId=$('#client-id').value.trim();
@@ -2285,9 +2321,9 @@ async function connectGoogle(chooseAccount=true){
   // Remember only the account hint. Access tokens remain in memory.
   try{
    const res=await fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)',{headers:{Authorization:'Bearer '+token}});
-   if(res.ok){const account=(await res.json()).user?.emailAddress;if(account){if(config.googleAccount&&config.googleAccount!==account){delete config.driveFileId;driveId=null;}config.googleAccount=account;localStorage.setItem(CONFIG,JSON.stringify(config));}}
+   if(res.ok){const account=(await res.json()).user?.emailAddress;if(account){if(config.googleAccount&&config.googleAccount!==account){delete config.driveFileId;delete config.driveModeFiles;driveId=null;}config.googleAccount=account;localStorage.setItem(CONFIG,JSON.stringify(config));}}
   }catch{/* An account hint is optional; authorization is already complete. */}
-  googleError=null;driveId=config.driveFileId||null;
+  googleError=null;driveId=modeFileId();
   googleStatus='Google Drive подключён'+(config.googleAccount?' · '+config.googleAccount:'')+'.';updateDriveControls();return token;
  })();
  try{return await googlePending;}finally{googlePending=null;updateDriveControls();}
@@ -2490,7 +2526,7 @@ function bind(){
  }
  const spreadGroup=$('#spread-marketplace-profit');
  spreadGroup.onclick=()=>spreadMarketplaceProfitToGroup(spreadGroup,profitProduct);
- document.querySelectorAll('[data-backup-mode]').forEach(input=>input.onchange=()=>{if(!input.checked)return;try{localStorage.setItem('workshop-backup-mode',input.value);updateBackupModeLabels();}catch{toast('Не удалось запомнить режим');}});updateBackupModeLabels();bindWorkingFolderControls(document,{notify:toast});$('#app-zoom-out').onclick=()=>{appZoom=Math.max(60,appZoom-10);applyAppZoom();};$('#app-zoom-in').onclick=()=>{appZoom=Math.min(160,appZoom+10);applyAppZoom();};$('#app-zoom-reset').onclick=()=>{appZoom=100;applyAppZoom();};applyAppZoom();const p=product();
+ document.querySelectorAll('[data-backup-mode]').forEach(input=>input.onchange=()=>{if(!input.checked)return;try{localStorage.setItem('workshop-backup-mode',input.value);cloudStatus='';googleStatus=token?'Google Drive подключён.':'Не подключено';updateBackupModeLabels();}catch{toast('Не удалось запомнить режим');}});updateBackupModeLabels();bindWorkingFolderControls(document,{notify:toast});$('#app-zoom-out').onclick=()=>{appZoom=Math.max(60,appZoom-10);applyAppZoom();};$('#app-zoom-in').onclick=()=>{appZoom=Math.min(160,appZoom+10);applyAppZoom();};$('#app-zoom-reset').onclick=()=>{appZoom=100;applyAppZoom();};applyAppZoom();const p=product();
  $('[data-barcode-pull]').onclick=safe(pullBarcodeIntoProduct);$('#variant-color-pick').onclick=openVariantColorPicker;$('#label-design-prompt').onclick=()=>openLabelPrompt(true);$('#label-group-prompt').onclick=safe(async()=>{const folder=await workingDownloads.status();let outputDirectory=folder.name||'';try{outputDirectory=localStorage.getItem('workshop-label-output-folder')||outputDirectory;}catch{}openGroupLabelPicker({database:db,product:product(),outputDirectory,onGenerate:(members,options)=>{try{localStorage.setItem('workshop-label-output-folder',options.outputDirectory);}catch{}openLabelPrompt('group',members,options);},onClose:()=>$('#label-group-prompt')?.focus({preventScroll:true})});});
  bindProductList();
  $('#catalogue-refresh').onclick=()=>runCatalogueRefresh();
@@ -2515,7 +2551,7 @@ function bind(){
   updateCatalogueVariant(p);
   render({preserveCatalogue:true});
  };
- $('#duplicate').onclick=()=>createProductVariant(p);$('#delete-product').onclick=safe(async()=>{const queued=(db.printQueue||[]).filter(j=>j.productId===p.id&&!j.archivedAt).length;if(!await confirm('Удалить из приложения только вариант «'+(p.sku||p.name)+'»? Остальные варианты группы сохранятся. Карточка на площадке останется.'+(queued?' В очереди печати останутся задания этого варианта: '+queued+'.':'')))return;await backup();const before=structuredClone(db.products),previousSelected=selected,files=(await listFiles(db.id+':'+p.id)).filter(f=>f.category==='model');try{await rehomePrintModels(db,p);db.products=db.products.filter(q=>q.id!==p.id);if(!db.products.length)db.products.push(blankProduct());selected=db.products[0].id;var saveResult=save();if(saveResult===false||(saveResult?.then&&await saveResult===false))throw Error('Не удалось сохранить удаление варианта');}catch(error){await putFiles(files);db.products=before;selected=previousSelected;render();throw error;}render();toast('Вариант удалён. При необходимости используйте «Бэкап → Восстановить резервную базу».');});$('#add-custom').onclick=()=>{p.custom.push({id:crypto.randomUUID(),name:'Новый расход',mode:'unit',amount:null});save();renderCustom();renderResults();};$('#cost-report-pdf').onclick=safe(()=>openCostReport(db.products.map(productWithConfiguredPrices)));$('#snapshot').onclick=()=>{const r=calculate(p);p.history.push({date:new Date().toLocaleString('ru-RU'),platform:p.platform,price:r.price,profit:r.profit,markets:structuredClone(r.markets),partial:!!(r.missing.length||r.invalid.length),inputs:structuredClone({...p,history:[]}),results:r});save();renderHistory();toast('Снимок расчёта сохранён');};$('#full-export').onclick=safe(exportFullArchive);$('#transfer-export').onclick=safe(()=>exportFullArchive({replaceAll:true}));$('[data-json-backup-mode]').onchange=event=>{jsonBackupMode=event.target.value;updateBackupModeLabels();};$('[data-shared-backup-mode]').onchange=event=>{sharedBackupMode=event.target.value;};for(const button of document.querySelectorAll('[data-open-backup-settings]'))button.onclick=()=>{const settings=$('#backup-settings');settings.open=true;$('#client-id').scrollIntoView({block:'center'});$('#client-id').focus({preventScroll:true});};for(const button of document.querySelectorAll('[data-backup-file]'))button.onclick=()=>document.getElementById(button.dataset.backupFile).click();$('#full-import').onchange=safe(event=>{const file=event.target.files[0];event.target.value='';return restoreFullArchive(file);});$('#export').onclick=()=>exportDB();$('#import').onchange=safe(event=>importBackupJson(event.target));$('#costs-data-export').onclick=safe(exportCostsData);$('#costs-data-import').onclick=()=>$('#costs-data-file').click();$('#costs-data-file').onchange=safe(event=>importBackupJson(event.target,{costsOnly:true}));$('#restore').onclick=safe(async()=>{const x=validateDB(await readDatabaseBackup({key:KEY}));if(await confirm('Восстановить резервную базу?'))await changeDB(x);});$('#pick-file').onclick=()=>fileAction('pick');$('#read-file').onclick=()=>fileAction('read');$('#write-file').onclick=()=>fileAction('write');$('#google-connect').onclick=safe(()=>connectGoogle(true));if(space==='backup')loadGoogleIdentity().catch(()=>{});$('#client-id').oninput=()=>{cloudStatus='';updateDriveControls();};document.querySelector('[data-copy-app-address]').onclick=safe(async()=>{await navigator.clipboard.writeText('https://tpskym.github.io/wb-cost-pwa/');const button=document.querySelector('[data-copy-app-address]');if(button){button.textContent='✓ Адрес скопирован';button.setAttribute('aria-label','Адрес приложения скопирован');}toast('Адрес приложения скопирован');});updateDriveControls();$('#drive-load').onclick=safe(driveLoad);$('#drive-create').onclick=safe(driveCreate);$('#google-out').onclick=()=>{if(token&&window.google)window.google.accounts.oauth2.revoke(token);token=null;googleTokenExpires=0;delete config.googleAccount;delete config.driveFileId;localStorage.setItem(CONFIG,JSON.stringify(config));driveId=null;googleError=null;googleStatus='Не подключено';updateDriveControls();$('#drive-link').hidden=true;};$('#install').onclick=async()=>{await installPrompt?.prompt();installPrompt=null;$('#install').hidden=true;};}
+ $('#duplicate').onclick=()=>createProductVariant(p);$('#delete-product').onclick=safe(async()=>{const queued=(db.printQueue||[]).filter(j=>j.productId===p.id&&!j.archivedAt).length;if(!await confirm('Удалить из приложения только вариант «'+(p.sku||p.name)+'»? Остальные варианты группы сохранятся. Карточка на площадке останется.'+(queued?' В очереди печати останутся задания этого варианта: '+queued+'.':'')))return;await backup();const before=structuredClone(db.products),previousSelected=selected,files=(await listFiles(db.id+':'+p.id)).filter(f=>f.category==='model');try{await rehomePrintModels(db,p);db.products=db.products.filter(q=>q.id!==p.id);if(!db.products.length)db.products.push(blankProduct());selected=db.products[0].id;var saveResult=save();if(saveResult===false||(saveResult?.then&&await saveResult===false))throw Error('Не удалось сохранить удаление варианта');}catch(error){await putFiles(files);db.products=before;selected=previousSelected;render();throw error;}render();toast('Вариант удалён. При необходимости используйте «Бэкап → Восстановить резервную базу».');});$('#add-custom').onclick=()=>{p.custom.push({id:crypto.randomUUID(),name:'Новый расход',mode:'unit',amount:null});save();renderCustom();renderResults();};$('#cost-report-pdf').onclick=safe(()=>openCostReport(db.products.map(productWithConfiguredPrices)));$('#snapshot').onclick=()=>{const r=calculate(p);p.history.push({date:new Date().toLocaleString('ru-RU'),platform:p.platform,price:r.price,profit:r.profit,markets:structuredClone(r.markets),partial:!!(r.missing.length||r.invalid.length),inputs:structuredClone({...p,history:[]}),results:r});save();renderHistory();toast('Снимок расчёта сохранён');};$('#full-export').onclick=safe(exportFullArchive);$('#transfer-export').onclick=safe(()=>exportFullArchive({replaceAll:true}));$('[data-json-backup-mode]').onchange=event=>{jsonBackupMode=event.target.value;updateBackupModeLabels();};$('[data-shared-backup-mode]').onchange=event=>{sharedBackupMode=event.target.value;};for(const button of document.querySelectorAll('[data-open-backup-settings]'))button.onclick=()=>{const settings=$('#backup-settings');settings.open=true;$('#client-id').scrollIntoView({block:'center'});$('#client-id').focus({preventScroll:true});};for(const button of document.querySelectorAll('[data-backup-file]'))button.onclick=()=>document.getElementById(button.dataset.backupFile).click();$('#full-import').onchange=safe(event=>{const file=event.target.files[0];event.target.value='';return restoreFullArchive(file);});$('#export').onclick=()=>exportDB();$('#import').onchange=safe(event=>importBackupJson(event.target));$('#costs-data-export').onclick=safe(exportCostsData);$('#costs-data-import').onclick=()=>$('#costs-data-file').click();$('#costs-data-file').onchange=safe(event=>importBackupJson(event.target,{costsOnly:true}));$('#restore').onclick=safe(async()=>{const x=validateDB(await readDatabaseBackup({key:KEY}));if(await confirm('Восстановить резервную базу?'))await changeDB(x);});$('#pick-file').onclick=()=>fileAction('pick');$('#read-file').onclick=()=>fileAction('read');$('#write-file').onclick=()=>fileAction('write');$('#google-connect').onclick=safe(()=>connectGoogle(true));if(space==='backup')loadGoogleIdentity().catch(()=>{});$('#client-id').oninput=()=>{cloudStatus='';updateDriveControls();};document.querySelector('[data-copy-app-address]').onclick=safe(async()=>{await navigator.clipboard.writeText('https://tpskym.github.io/wb-cost-pwa/');const button=document.querySelector('[data-copy-app-address]');if(button){button.textContent='✓ Адрес скопирован';button.setAttribute('aria-label','Адрес приложения скопирован');}toast('Адрес приложения скопирован');});updateDriveControls();$('#drive-load').onclick=safe(driveLoad);$('#drive-create').onclick=safe(driveCreate);$('#google-out').onclick=()=>{if(token&&window.google)window.google.accounts.oauth2.revoke(token);token=null;googleTokenExpires=0;delete config.googleAccount;delete config.driveFileId;delete config.driveModeFiles;localStorage.setItem(CONFIG,JSON.stringify(config));driveId=null;googleError=null;googleStatus='Не подключено';updateDriveControls();$('#drive-link').hidden=true;};$('#install').onclick=async()=>{await installPrompt?.prompt();installPrompt=null;$('#install').hidden=true;};}
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;if($('#install'))$('#install').hidden=false;});window.addEventListener('online',()=>{$('#network').textContent='Онлайн';});window.addEventListener('offline',()=>{$('#network').textContent='Офлайн';});window.addEventListener('storage',e=>{if(e.key===KEY&&e.newValue!==JSON.stringify(db)){toast('База изменена в другой вкладке. Перезагрузите страницу перед редактированием.');document.querySelectorAll('input,select,button').forEach(x=>x.disabled=true);}});
 installFilePaths({pickJson:handle=>fileAction('pick',handle)});installChoiceMenus();installNumberControls();installPrintActionControls();modelMigration=migrateProductModels(db);render();modelMigration.then(changed=>{if(changed){save();if(['cost','cards'].includes(space))renderFiles();}}).catch(()=>toast('Не удалось проверить старые модели. Файлы сохранены, попробуйте открыть себестоимость снова.'));if(initialStorageError)toast('Не удалось создать базу в IndexedDB. Сохранение на устройстве недоступно.');if(backupMigrationError)toast('Не удалось перенести старую резервную копию. Она сохранена в прежнем хранилище.');if(databaseStorage.migrationError)toast('Не удалось перенести базу в IndexedDB. Исходная база сохранена. Скачайте полный ZIP.');if(recoveryRaw)toast('Повреждённая база сохранена. Используйте экспорт для восстановления.');if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>toast('Офлайн-режим недоступен в этом браузере'));
 
