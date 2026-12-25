@@ -2048,3 +2048,38 @@ select:disabled{cursor:not-allowed!important}
 .choice-popup .choice-option[aria-disabled=true]{cursor:not-allowed;color:#78867d}
 .choice-popup .choice-caption{padding:10px 12px 6px;font-size:13px;font-weight:700;color:#546d56}
 .choice-popup .choice-caption:not(:first-child){margin-top:5px;border-top:1px solid #e1e9dd}
+
+/* Local file paths use a separate row so the original picker remains available. */
+.path-loader{box-sizing:border-box;min-width:0;width:100%;max-width:100%;flex:1 0 100%;grid-column:1/-1;margin:8px 0;align-self:stretch}
+.path-loader[hidden],.path-folders [hidden]{display:none!important}
+.path-loader .path-entry{display:grid;grid-template-columns:minmax(0,1fr) auto 44px;align-items:start;gap:10px;width:100%;min-width:0}
+.path-loader .path-entry textarea{
+ box-sizing:border-box;display:block;min-width:0;width:100%;max-width:100%;min-height:44px;height:auto;max-height:124px;resize:none;
+ border:1px solid #c9d8c8;border-radius:10px;margin:0;padding:10px 12px;color:#213b2d;background:#fff;
+ font:400 14px/22px system-ui,sans-serif;overflow:auto;white-space:pre;scrollbar-width:thin
+}
+.path-loader .path-entry textarea::placeholder{color:#65786d;opacity:1}
+.path-loader .path-entry textarea:focus,.path-loader.path-over textarea{outline:2px solid #58834d;outline-offset:1px}
+.path-loader .path-entry button,.path-folders button{
+ display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;
+ width:auto;height:44px;min-height:44px;min-width:44px;padding:10px 14px;margin:0;border:1px solid #c6d8c0;
+ border-radius:10px;font:600 14px/22px system-ui,sans-serif;color:#32553b;background:#eff6ea;white-space:nowrap
+}
+.path-loader .path-entry .path-settings{width:44px;padding:0;background:#fff}
+.path-loader .path-entry button:hover:not(:disabled),.path-folders button:hover:not(:disabled){background:#deeed5;border-color:#95b38e}
+.path-loader [aria-live]:not(:empty),.path-folders [aria-live]:not(:empty){font:500 13px/1.45 system-ui,sans-serif;color:#48634e;overflow-wrap:anywhere;margin-top:8px}
+.path-loader [aria-live].path-error:not(:empty){color:#99452c}
+.path-folders{width:min(510px,94vw);max-height:92dvh;overflow:auto;border:1px solid #d5e2d3;border-radius:18px;padding:22px;background:white;color:#243b31;box-shadow:0 12px 45px #162b2338}
+.path-folders::backdrop{background:#19332940}
+.path-folders header,.path-roots>div{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.path-folders h2{margin:0;font-size:20px}
+.path-folders button.path-close{font-size:24px;padding:0}
+.path-folders p,.path-roots{font-size:14px;line-height:1.55}
+.path-folders .path-drop{padding:24px 12px;border:2px dashed #abc6a3;border-radius:14px;text-align:center;background:#f2f8ee;font-weight:600}
+.path-roots>div{padding:12px 0;border-bottom:1px solid #e4ecdf;overflow-wrap:anywhere}
+.path-folders .path-choose{margin-top:12px}
+.path-loader{container-type:inline-size}
+@container (max-width:320px){
+ .path-loader .path-entry{grid-template-columns:minmax(0,1fr) 44px}
+ .path-loader .path-entry textarea{grid-column:1/-1}
+}
