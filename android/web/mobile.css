@@ -698,3 +698,17 @@ html.motion-off .mobile *,html.motion-off .mobile *::before,html.motion-off .mob
 .mobile #ledger-workspace .day-load{justify-self:stretch}
 .mobile #ledger-workspace .day-list>details{border-radius:24px}
 .mobile #ledger-workspace .day-card{padding:18px 16px}
+/* Reserve a separate touch target beside the complete article, even when it wraps. */
+.mobile #ledger-workspace .day-card>span:last-child{min-width:0;grid-template-columns:minmax(0,1fr)}
+.mobile #ledger-workspace .day-card>span:last-child>span:first-of-type{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;align-items:center;
+  min-width:0;overflow-wrap:anywhere;line-height:1.35
+}
+.mobile #ledger-workspace .day-card .sku-copy-button{
+  box-sizing:border-box;width:48px;height:48px;margin:0;padding:0;border-radius:16px;font-size:19px
+}
+.mobile #ledger-workspace .day-card .sku-copy-button:not(.is-copied):not(.copy-failed){
+  color:#195e52;background:#e2f2eb;border-color:transparent
+}
+.mobile #ledger-workspace .day-card .sku-copy-button svg{width:20px;height:20px}
+.mobile #ledger-workspace .day-card .sku-copy-button span{display:none}

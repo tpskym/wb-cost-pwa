@@ -174,29 +174,32 @@ internal object OrderNotice {
         val downloaded = try {
             task.get(1800, TimeUnit.MILLISECONDS)
         } catch (timeout: java.util.concurrent.TimeoutException) {
-            if (preview == null) {
-                sent = publish()
-                runCatching { task.get(6, TimeUnit.SECONDS) }.getOrNull()
-            } else {
-                preview
-            }
+            // Keep the preview at icon size while the full image is still loading.
+            if (preview != null) builder.setLargeIcon(preview)
+            sent = publish()
+            runCatching { task.get(6, TimeUnit.SECONDS) }.getOrNull()
         } catch (failed: Exception) {
             null
         } finally {
             task.cancel(true)
         }
+        if (sent && (downloaded == null || downloaded === preview)) return true
         val bitmap = downloaded ?: preview
         if(bitmap!=null){
             if(sent&&!ours&&!test)return true
             if(sent&&manager(app).activeNotifications.none{it.id==91&&it.tag==id})return true
-            val summary=text.replace('\n',' ')
-            val picture=Notification.BigPictureStyle().bigPicture(bitmap).setSummaryText(summary)
-            if(android.os.Build.VERSION.SDK_INT>=31){
-                picture.showBigPictureWhenCollapsed(true).setContentDescription(summary)
-            }
             val scale=minOf(1f,144f/maxOf(bitmap.width,bitmap.height))
             builder.setLargeIcon(Bitmap.createScaledBitmap(bitmap,(bitmap.width*scale).toInt().coerceAtLeast(1),
-                (bitmap.height*scale).toInt().coerceAtLeast(1),true)).setStyle(picture)
+                (bitmap.height*scale).toInt().coerceAtLeast(1),true))
+            // Never stretch the tiny FCM preview into a full-width image.
+            if (bitmap !== preview && minOf(bitmap.width,bitmap.height) >= 200) {
+                val summary=text.replace('\n',' ')
+                val picture=Notification.BigPictureStyle().bigPicture(bitmap).setSummaryText(summary)
+                if(android.os.Build.VERSION.SDK_INT>=31){
+                    picture.showBigPictureWhenCollapsed(true).setContentDescription(summary)
+                }
+                builder.setStyle(picture)
+            }
             if(runCatching{publish()}.getOrDefault(false))return true
             builder.setLargeIcon(null as Bitmap?).setStyle(Notification.BigTextStyle().bigText(text))
         }

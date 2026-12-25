@@ -124,7 +124,10 @@ class NoticeCheck: Instrumentation() {
             val today=java.time.LocalDate.now(java.time.ZoneId.of("Europe/Moscow"))
             val buyoutEpoch=OrderNotice.epoch(app,OrderNotice.purchases)
             check(buyoutEpoch>0)
-            val now=Instant.now().minusSeconds(10)
+            val startOfDay=today.atStartOfDay(java.time.ZoneId.of("Europe/Moscow")).toInstant()
+            val now=maxOf(startOfDay,Instant.now().minusSeconds(10))
+            val earlier=maxOf(startOfDay,now.minusSeconds(7200))
+            val slowPhoto=java.util.concurrent.atomic.AtomicBoolean(true)
             URL.setURLStreamHandlerFactory{protocol->
                 if(protocol!="https")null else object:URLStreamHandler(){
                     override fun openConnection(url:URL):URLConnection=object:HttpURLConnection(url){
@@ -136,14 +139,17 @@ class NoticeCheck: Instrumentation() {
                         override fun getResponseCode()=200
                         override fun getInputStream():InputStream {
                             val reply=when(url.path){
-                                "/v4/posting/fbs/list"->"""{"postings":[{"posting_number":"fixture","created_at":"$now","status":"awaiting_packaging","products":[{"offer_id":"demo-1","name":"Тестовый товар","price":"249","quantity":2}]},{"posting_number":"existing","created_at":"${now.minusSeconds(7200)}","status":"awaiting_packaging","products":[{"offer_id":"demo_long_product_for_copy_check_10_20_blue","name":"Шаблон для профильной трубы 15 × 25 мм, набор","price":"300","quantity":1}]}],"has_next":false}"""
+                                "/v4/posting/fbs/list"->"""{"postings":[{"posting_number":"fixture","created_at":"$now","status":"awaiting_packaging","products":[{"offer_id":"demo-1","name":"Тестовый товар","price":"249","quantity":2}]},{"posting_number":"existing","created_at":"$earlier","status":"awaiting_packaging","products":[{"offer_id":"demo_long_product_for_copy_check_10_20_blue","name":"Шаблон для профильной трубы 15 × 25 мм, набор","price":"300","quantity":1}]}],"has_next":false}"""
                                 "/v3/posting/fbo/list"->"""{"postings":[],"has_next":false}"""
                                 "/v1/finance/accrual/types"->"""{"accrual_types":[]}"""
                                 "/v1/finance/accrual/by-day"->{
                                     if(JSONObject(payload.toString()).getString("date")!=today.toString()) """{"accruals":[],"last_id":""}"""
                                     else """{"accruals":[{"date":"$today","accrual_id":"test","total_amount":{"currency":"RUB","amount":"170"},"posting":{"posting_number":"fixture","products":[{"offer_id":"demo-1","quantity":2,"commission":{"sale_price":{"currency":"RUB","amount":"200"},"sale_amount":{"currency":"RUB","amount":"0"},"commission":{"currency":"RUB","amount":"-30"}}}]}}],"last_id":""}"""
                                 }
-                                "/test.jpg"->return photo.inputStream()
+                                "/test.jpg"->{
+                                    if(slowPhoto.getAndSet(false))Thread.sleep(2300)
+                                    return photo.inputStream()
+                                }
                                 else->error("unexpected request")
                             }
                             return reply.byteInputStream()
@@ -168,10 +174,27 @@ class NoticeCheck: Instrumentation() {
                 Thread.sleep(800)
                 waitForIdleSync()
                 check(app.tab==3)
+                val browser=Engine::class.java.getDeclaredField("web").apply{isAccessible=true}.get(app.engine) as android.webkit.WebView
+                val checkSize=java.util.concurrent.CompletableFuture<String>()
+                runOnMainSync{
+                    browser.evaluateJavascript("""(()=>{
+                        const cards=[...document.querySelectorAll('.day-card [data-copy-sku]')]
+                        cards[0].closest('summary').scrollIntoView()
+                        return cards.length>=2 && cards.every(b=>{
+                            const range=document.createRange()
+                            range.selectNodeContents(b.parentElement.firstChild)
+                            const button=b.getBoundingClientRect()
+                            return button.width>=47.9 && button.height>=47.9 && button.right<=innerWidth &&
+                              [...range.getClientRects()].every(r=>button.left-r.right>=11.5)
+                        })
+                    })()"""){checkSize.complete(it)}
+                }
+                check(checkSize.get(4,TimeUnit.SECONDS)=="true"){"SKU spacing"}
+                Thread.sleep(400)
                 val shot=checkNotNull(uiAutomation.takeScreenshot())
                 File(app.cacheDir,"navigation.png").outputStream().use{out->shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out)}
                 shot.recycle()
-                result.putString("result","PASS second tab")
+                result.putString("result","PASS second tab, SKU spacing")
                 return@runCatching
             }
             val secret=ByteArray(32).also{java.security.SecureRandom().nextBytes(it)}
@@ -207,6 +230,8 @@ class NoticeCheck: Instrumentation() {
             check(extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("demo-1")){"sku"}
             check(notice.getLargeIcon()!=null){"no thumbnail"}
             val sale=nm.activeNotifications.single{it.id==91&&it.notification.channelId==OrderNotice.purchases}
+            check(sale.notification.extras.getString(Notification.EXTRA_TEMPLATE)==Notification.BigTextStyle::class.java.name){"preview stretched"}
+            result.putString("photoSize","PASS original expanded, fallback thumbnail only")
             val caption=sale.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString()
             val details=sale.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
             check(caption=="Выкуп · Ozon · 498 ₽"&&"demo-2" in details&&"249" in details&&"Тестовый товар" in details){"$caption $details"}
@@ -417,6 +442,13 @@ class NoticeCheck: Instrumentation() {
             check(js("$ledger.offsetWidth>0 && $ledger.scrollWidth<=$ledger.clientWidth+1")=="true"){"day layout"}
             capture("day")
             val line="$ledger.querySelector('.day-card')"
+            val longCopy="$ledger.querySelector('[data-copy-sku^=demo_long]')"
+            js("$longCopy.click()")
+            Thread.sleep(300)
+            check(js("$longCopy.classList.contains('is-copied') && !$longCopy.closest('details').open && $longCopy.scrollWidth<=$longCopy.clientWidth+1")=="true"){"copy long article"}
+            check(clipboard.primaryClip?.getItemAt(0)?.text?.toString()=="demo_long_product_for_copy_check_10_20_blue")
+            // Let the Android clipboard overlay clear before tapping the bottom navigation.
+            Thread.sleep(6000)
             result.putString("sizes",js("Array.from(document.querySelectorAll('.day-ledger,.day-list,.day-list details,.day-card')).map(x=>[x.tagName,x.offsetWidth,x.offsetHeight,getComputedStyle(x).display])"))
             check(js("$line.offsetHeight>0 && $line.parentElement.parentElement.clientHeight>0")=="true"){"day card"}
             js("$line.click();$line.scrollIntoView()")
@@ -439,6 +471,12 @@ class NoticeCheck: Instrumentation() {
                 Thread.sleep(100)
             }
             check(js("$line.offsetHeight>0")=="true"){"buyout card "+js("$ledger.querySelector('[role=status]').innerText")}
+            js("$line.querySelector('[data-copy-sku]').click()")
+            Thread.sleep(350)
+            check(js("!$line.parentElement.open")=="true")
+            check(clipboard.primaryClip?.getItemAt(0)?.text?.toString()=="demo-1")
+            Thread.sleep(6000)
+            result.putString("copyDay","PASS order, buyout, clipboard, no expansion")
             js("$line.click();$line.scrollIntoView()")
             Thread.sleep(450)
             capture("daySale")
