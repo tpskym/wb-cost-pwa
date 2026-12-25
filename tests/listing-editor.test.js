@@ -8,9 +8,9 @@ import {listingItem,normalizeCategories,normalizeAttributes,getAttribute,setAttr
 import {putFile} from '../attachments.js';
 import {writeCatalog} from '../category-catalog.js';
 globalThis.indexedDB=indexedDB;
-function setup(market,draft,request,owner='test:'+crypto.randomUUID(),lookupCost=()=>[],openCost=()=>{}){
+function setup(market,draft,request,owner='test:'+crypto.randomUUID(),lookupCost=()=>[],openCost=()=>{},wbCodes={}){
  const dom=new JSDOM('<div id="editor"></div>',{url:'https://tpskym.github.io/wb-cost-pwa/'});globalThis.confirm=()=>true;const root=dom.window.document.querySelector('#editor');let saves=0;const messages=[];
- const editor=mountListingEditor({root,market,draft,owner,save:()=>saves++,request,lookupCost,openCost,upload:async()=>{},run:fn=>async()=>fn(),report:m=>messages.push(m),onResponse:()=>{},onReload:()=>{}});
+ const editor=mountListingEditor({root,market,draft,owner,wbCodes,save:()=>saves++,request,lookupCost,openCost,upload:async()=>{},run:fn=>async()=>fn(),report:m=>messages.push(m),onResponse:()=>{},onReload:()=>{}});
  const $=selector=>root.querySelector(selector),input=(selector,value)=>{$(selector).value=value;$(selector).dispatchEvent(new dom.window.Event('input'));};return {root,dom,editor,$,input,messages,owner,async downloadCategories(){const result=await request('categories',{});await writeCatalog({market,rows:normalizeCategories(market,result),complete:true,updatedAt:new Date().toISOString()});await editor.refreshCatalog();},get saves(){return saves;}};
 }
 const product={name:'Подставка',sku:'AW',marketplaces:{ozon:{price:370}}};
@@ -64,4 +64,15 @@ test('measurement attributes group item and packaging fields separately without 
 test('existing WB barcodes cannot be removed silently and can be restored without losing added codes',()=>{
  const item={nmID:10,vendorCode:'SKU',title:'Товар',characteristics:[],sizes:[{chrtID:2,techSize:'0',skus:['OLD-A','OLD-B']}]},draft={mode:'update',body:JSON.stringify([item]),subjectID:5,attributeSchema:[],attributesLoaded:true};const {root,editor,input,$}=setup('wb',draft,async()=>({}));
  input('[data-size="0"]','OLD-A\nNEW');assert.ok(editor.validate().some(message=>message.includes('OLD-B')&&message.includes('WB не позволяет')));$('#restore-wb-barcodes').click();assert.deepEqual(JSON.parse(draft.body)[0].sizes[0].skus,['OLD-A','OLD-B','NEW']);assert.ok(!editor.validate().some(message=>message.includes('WB не позволяет')));disposeListingEditor();
+});
+test('WB transfers selected codes by category schema, keeps other attributes and rejects malformed codes',()=>{
+ for(const mode of ['create','update']){
+  const item={...blankListing('wb',product)[0].variants[0],characteristics:[{id:15,value:['red']},{id:4,value:['0011223344']}]};
+  const draft={mode,body:JSON.stringify(mode==='create'?[{subjectID:42,variants:[item]}]:[{...item,nmID:9}]),attributesLoaded:true,attributeSchema:normalizeAttributes('wb',{data:[{charcID:4,name:'ТН ВЭД',charcType:1,maxCount:1},{charcID:5,name:'Код ОКПД-2',charcType:1,maxCount:1}]})};
+  const ui=setup('wb',draft,async()=>{},'test',()=>[],()=>{},{tnved:'0123456789',okpd2:'11.22.33.444'});
+  for(const key of ['tnved','okpd2'])ui.$('[data-wb-code="'+key+'"]').click();
+  assert.deepEqual(listingItem('wb',draft).item.characteristics,[{id:15,value:['red']},{id:4,value:['0123456789']},{id:5,value:['11.22.33.444']}]);
+  ui.input('#attr-0','123');assert.ok(ui.editor.validate().some(e=>e.includes('ТН ВЭД')));
+  disposeListingEditor();
+ }
 });
