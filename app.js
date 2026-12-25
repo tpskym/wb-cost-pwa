@@ -1,3 +1,5 @@
+import {currentDisk} from './photo-batch-ui.js?v=0.2.567';
+import {uploadDiskBackup,diskBackupName} from './yandex-backup.js?v=0.2.571';
 import {mountDailyProfit} from './profit-report.js?v=0.2.546';
 import {mountAnalyticsWorkspace} from './ozon-analytics-ui.js?v=0.2.542';
 import {wbAccrualDays} from './wb-analytics.js?v=0.2.535';
@@ -25,7 +27,7 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {androidCosts,openCostReport} from './cost-report.js?v=0.2.535';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.392';
-import {mountReleaseHistory} from './release-history.js?v=0.2.570';
+import {mountReleaseHistory} from './release-history.js?v=0.2.571';
 import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,roiDrrLabel,roiDrrPercent,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.543';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
@@ -42,7 +44,7 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.570';
+const APP_VERSION='0.2.571';
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.570';
 import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.570';
@@ -196,7 +198,7 @@ function renderBackupContent(){
     </label>`).join('')}
    </div>
    <p id="backup-mode-description" class="backup-mode-status" aria-live="polite"></p>
-   <small id="backup-mode-destinations">Выбранный режим применяется к ZIP на компьютере и в Google Drive.</small>
+   <small id="backup-mode-destinations">Полный ZIP сохраняется во все подключённые облака. Токен Яндекс Диска можно указать в «API и доступах».</small>
   </fieldset>
   <div class="backup-methods">
    <div class="backup-method">
@@ -205,11 +207,11 @@ function renderBackupContent(){
     <div class="sync-actions"><button type="button" id="full-export" class="backup-primary">Скачать ZIP на компьютер</button></div>
    </div>
    <div class="backup-method">
-    <h3>Копия в Google Drive</h3>
-    <p>Архив ZIP сохранится в облаке. Следующая выгрузка обновит этот файл.</p>
-    <p class="backup-connection-status" data-drive-action-status role="status"></p>
+    <h3 id="cloud-title">Копия в Google Drive</h3>
+    <p id="cloud-description"></p>
+    <p class="backup-connection-status" id="cloud-status" role="status"></p>
     <button type="button" class="backup-settings-link" data-open-backup-settings>Подключить Google Drive</button>
-    <a id="drive-link" ${driveId?`href="https://drive.google.com/file/d/${encodeURIComponent(driveId)}/view"`:'hidden'} target="_blank" rel="noreferrer">Открыть сохранённый файл ↗</a>
+    <a id="drive-link" ${driveId?`href="https://drive.google.com/file/d/${encodeURIComponent(driveId)}/view"`:'hidden'} target="_blank" rel="noreferrer">Открыть файл в Google Drive ↗</a>
     <div class="sync-actions"><button type="button" id="drive-create" class="backup-primary" disabled>Выгрузить ZIP в Google Drive</button></div>
    </div>
   </div>
@@ -304,6 +306,7 @@ function renderBackupContent(){
  </section>`;
 }
 function updateBackupModeLabels(){
+ updateDriveControls();
  const mode=selectedBackupMode();
  $('#backup-mode-description').textContent=backupModes[mode]+'. '+backupModeDescriptions[mode]+' '+backupModeRestoreDescriptions[mode];document.querySelectorAll('[data-backup-mode]').forEach(input=>input.checked=input.value===mode);
  $('[data-json-backup-mode]').value=jsonBackupMode;
@@ -2154,18 +2157,21 @@ function loadGoogleIdentity(){if(window.google?.accounts?.oauth2)return Promise.
 function ensureGoogle(){return token&&Date.now()<googleTokenExpires?Promise.resolve(token):connectGoogle(false);}
 function rememberDriveFile(id){config.driveFileId=id;driveId=id;localStorage.setItem(CONFIG,JSON.stringify(config));}
 async function api(path,options={}){if(!token)throw Error('Сначала войдите через Google');const res=await fetch('https://www.googleapis.com/drive/v3/'+path,{...options,headers:{Authorization:'Bearer '+token,...options.headers}});if(!res.ok)throw Error(res.status===401?'Вход истёк. Войдите снова.':'Ошибка Google Drive: '+res.status);return res.json();}
-async function runDriveBackup(action,{restore=false}={}){
+let cloudStatus='';
+async function runDriveBackup(action,{restore=false,destination='Google Drive'}={}){
  if(fullBackupBusy)return;
  if(recoveryRaw&&!restore)throw Error('Сначала восстановите исправную базу');
- googleError=null;const help=$('#google-error-help');if(help)help.innerHTML='';
+ cloudStatus='';googleError=null;const help=$('#google-error-help');if(help)help.innerHTML='';
  fullBackupBusy=true;lockBackupUI();
- const progress=showArchiveProgress(restore?'Загрузка из Google Drive':'Выгрузка в Google Drive',{restore});
+ const progress=showArchiveProgress(restore?'Загрузка из Google Drive':'Выгрузка в '+destination,{restore});
  try{await action(progress);}catch(error){
   if(progress.signal.aborted){
    googleError=null;
-   googleStatus=restore?'Загрузка остановлена. База не изменена.':'Выгрузка остановлена. Если передача уже завершалась, проверьте файл в Google Drive.';
+   googleStatus=restore?'Загрузка остановлена. База не изменена.':'Выгрузка остановлена. Если передача уже завершалась, проверьте файл в выбранных облаках.';
+   if(!restore)cloudStatus=googleStatus;
    toast(googleStatus);
-  }else{googleError=error;googleStatus='Обмен с Google Drive не завершён. Подробности ниже.';throw error;}
+  }else if(!restore&&destination!=='Google Drive'){cloudStatus=error.message;throw error;}
+  else{googleError=error;googleStatus='Обмен с Google Drive не завершён. Подробности ниже.';throw error;}
  }finally{progress.close();fullBackupBusy=false;render();}
 }
 function driveProgress(message){googleStatus=message;const status=$('#google-status');if(status)status.textContent=message;document.querySelectorAll('[data-drive-action-status]').forEach(node=>node.textContent=message);}
@@ -2181,23 +2187,77 @@ async function driveLoad(){return runDriveBackup(async progress=>{
  if(restored){rememberDriveFile(file.id);driveProgress('Загрузка из Google Drive завершена');}
  else driveProgress('Загрузка отменена. Текущая база сохранена.');
  },{restore:true});}
+function cloudTargets(){
+ const google=validGoogleClientId($('#client-id').value);
+ const disk=selectedBackupMode()==='full'?currentDisk():'';
+ return {google,disk,name:google&&disk?'Google Drive и Яндекс Диск':disk?'Яндекс Диск':'Google Drive'};
+}
 async function driveCreate(){
- const mode=selectedBackupMode();
+ const mode=selectedBackupMode(),{google,disk,name}=cloudTargets();
+ if(!google&&!disk)return;
  return runDriveBackup(async progress=>{
   const {signal}=progress;
-  progress.update({stage:'Подключаем Google Drive'});
-  const accessToken=await waitForBackupTask(ensureGoogle(),signal);
+  // Start OAuth on the click. A rejected login must not block the other upload.
+  const access=google?waitForBackupTask(ensureGoogle(),signal).then(value=>({value}),error=>({error})):null;
+  if(!disk){
+   progress.update({stage:'Подключаем Google Drive'});
+   const login=await access;
+   if(login.error)throw login.error;
+  }
   const archive=await prepareBackupArchive(mode,{signal,onProgress:progress.update});
   if(!archive){driveProgress('Выгрузка отменена');return;}
   signal.throwIfAborted();
-  const file=await uploadDriveBackup(archive.zip,accessToken,{signal,fileId:config.driveFileId,onProgress:(done,total)=>progress.update({stage:'Выгружаем ZIP в Google Drive',done,total,unit:'bytes'})});
-  rememberDriveFile(file.id);
-  driveProgress('Копия сохранена в Google Drive · '+backupModes[mode]+' · '+archive.count+' товаров.'+(archive.unavailablePhotos?' Без сохранённого фото: '+archive.unavailablePhotos+'.':''));
-  toast(googleStatus);
- });
+  const summary=' · '+backupModes[mode]+' · Товаров в архиве — '+archive.count+'.'+(archive.unavailablePhotos?' Без сохранённого фото: '+archive.unavailablePhotos+'.':'');
+  const tasks=[],states=new Map();
+  function track(label,upload){
+   states.set(label,'отправка');
+   const refresh=()=>progress.update({stage:Array.from(states,([k,v])=>k+' — '+v).join(' · ')});
+   refresh();
+   tasks.push((async()=>{
+    try{
+     await upload();
+     states.set(label,'сохранено');
+    }catch(error){
+     states.set(label,'ошибка');
+     throw error;
+    }finally{if(!signal.aborted)refresh();}
+   })());
+  }
+  if(google)track('Google Drive',async()=>{
+   const login=await access;
+   if(login.error)throw login.error;
+   signal.throwIfAborted();
+   const file=await uploadDriveBackup(archive.zip,login.value,{signal,fileId:config.driveFileId,onProgress:(done,total)=>progress.update({stage:disk?'Выгружаем ZIP в Google Drive · Яндекс Диск — '+states.get('Яндекс Диск'):'Выгружаем ZIP в Google Drive',done,total,unit:'bytes'})});
+   rememberDriveFile(file.id);
+  });
+  if(disk)track('Яндекс Диск',()=>uploadDiskBackup(archive.zip,disk,{signal}));
+  const results=await Promise.allSettled(tasks);
+  signal.throwIfAborted();
+  if(google){
+   if(results[0].status==='fulfilled')driveProgress('Копия сохранена в Google Drive'+summary);
+   else if(!disk)throw results[0].reason;
+   else{googleError=results[0].reason;driveProgress('Не удалось сохранить копию в Google Drive.');}
+  }
+  if(disk){
+   const labels=[...states.keys()];
+   cloudStatus=results.map((r,i)=>labels[i]+' — '+(r.status==='fulfilled'?'сохранено':'ошибка. '+r.reason.message)).join(' · ');
+   if(results.some(r=>r.status==='fulfilled'))cloudStatus+=summary;
+  }
+  toast(cloudStatus||googleStatus);
+ },{destination:name});
 }
 
-function updateDriveControls(){const input=$('#client-id');if(!input)return;const valid=validGoogleClientId(input.value);document.querySelectorAll('[data-drive-action-status]').forEach(node=>node.textContent=valid?googleStatus:'Для обмена подключите Google Drive в настройках.');document.querySelectorAll('[data-open-backup-settings]').forEach(node=>node.hidden=valid);$('#google-connect').disabled=!valid||fullBackupBusy||!!googlePending;$('#google-connect').textContent=config.googleAccount?'Сменить аккаунт Google':'Подключить Google Drive';$('#drive-client-hint').textContent=valid?(config.googleAccount?'Запомнен аккаунт '+config.googleAccount+'. Нажмите «Выгрузить» или «Загрузить» — приложение подключится само.':'Client ID заполнен. Можно сразу нажать «Выгрузить» или «Загрузить».'):'Вставьте Client ID. Инструкция по подключению находится ниже.';for(const id of ['drive-load','drive-create'])$('#'+id).disabled=!valid||fullBackupBusy||!!googlePending;$('#google-out').disabled=(!token&&!config.googleAccount)||fullBackupBusy;$('#google-status').textContent=googleStatus;const errorHelp=$('#google-error-help');if(errorHelp)errorHelp.innerHTML=renderGoogleDriveError(googleError);const link=$('#drive-link');if(link){link.hidden=!driveId;if(driveId)link.href='https://drive.google.com/file/d/'+encodeURIComponent(driveId)+'/view';}}
+function updateCloudControls(){
+ const {google,disk,name}=cloudTargets(),button=$('#drive-create');
+ button.disabled=(!google&&!disk)||fullBackupBusy||!!googlePending;
+ button.textContent=google&&disk?'Выгрузить ZIP в оба облака':'Выгрузить ZIP в '+name;
+ $('#cloud-title').textContent=google&&disk?name:'Копия в '+name;
+ $('#cloud-description').textContent=disk?'В корне Яндекс Диска сохранится «'+diskBackupName+'». Следующая полная выгрузка обновит файл.':'Архив ZIP сохранится в Google Drive. Следующая выгрузка обновит этот файл.';
+ const login=googleStatus==='Не подключено'?'Вход в Google при выгрузке.':googleStatus;
+ const ready=[google&&login,disk&&'Токен Яндекс Диска указан.'].filter(Boolean).join(' ');
+ $('#cloud-status').textContent=(disk&&cloudStatus)||ready||'Подключите облако для выгрузки.';
+}
+function updateDriveControls(){const input=$('#client-id');if(!input)return;const valid=validGoogleClientId(input.value);document.querySelectorAll('[data-drive-action-status]').forEach(node=>node.textContent=valid?googleStatus:'Для обмена подключите Google Drive в настройках.');document.querySelectorAll('[data-open-backup-settings]').forEach(node=>node.hidden=valid);$('#google-connect').disabled=!valid||fullBackupBusy||!!googlePending;$('#google-connect').textContent=config.googleAccount?'Сменить аккаунт Google':'Подключить Google Drive';$('#drive-client-hint').textContent=valid?(config.googleAccount?'Запомнен аккаунт '+config.googleAccount+'. Нажмите «Выгрузить» или «Загрузить» — приложение подключится само.':'Client ID заполнен. Можно сразу нажать «Выгрузить» или «Загрузить».'):'Вставьте Client ID. Инструкция по подключению находится ниже.';updateCloudControls();$('#drive-load').disabled=!valid||fullBackupBusy||!!googlePending;$('#google-out').disabled=(!token&&!config.googleAccount)||fullBackupBusy;$('#google-status').textContent=googleStatus;const errorHelp=$('#google-error-help');if(errorHelp)errorHelp.innerHTML=renderGoogleDriveError(googleError);const link=$('#drive-link');if(link){link.hidden=!driveId;if(driveId)link.href='https://drive.google.com/file/d/'+encodeURIComponent(driveId)+'/view';}}
 async function connectGoogle(chooseAccount=true){
  if(googlePending)return googlePending;
  config.clientId=$('#client-id').value.trim();
@@ -2446,7 +2506,7 @@ function bind(){
   updateCatalogueVariant(p);
   render({preserveCatalogue:true});
  };
- $('#duplicate').onclick=()=>createProductVariant(p);$('#delete-product').onclick=safe(async()=>{const queued=(db.printQueue||[]).filter(j=>j.productId===p.id&&!j.archivedAt).length;if(!await confirm('Удалить из приложения только вариант «'+(p.sku||p.name)+'»? Остальные варианты группы сохранятся. Карточка на площадке останется.'+(queued?' В очереди печати останутся задания этого варианта: '+queued+'.':'')))return;await backup();const before=structuredClone(db.products),previousSelected=selected,files=(await listFiles(db.id+':'+p.id)).filter(f=>f.category==='model');try{await rehomePrintModels(db,p);db.products=db.products.filter(q=>q.id!==p.id);if(!db.products.length)db.products.push(blankProduct());selected=db.products[0].id;var saveResult=save();if(saveResult===false||(saveResult?.then&&await saveResult===false))throw Error('Не удалось сохранить удаление варианта');}catch(error){await putFiles(files);db.products=before;selected=previousSelected;render();throw error;}render();toast('Вариант удалён. При необходимости используйте «Бэкап → Восстановить резервную базу».');});$('#add-custom').onclick=()=>{p.custom.push({id:crypto.randomUUID(),name:'Новый расход',mode:'unit',amount:null});save();renderCustom();renderResults();};$('#cost-report-pdf').onclick=safe(()=>openCostReport(db.products.map(productWithConfiguredPrices)));$('#snapshot').onclick=()=>{const r=calculate(p);p.history.push({date:new Date().toLocaleString('ru-RU'),platform:p.platform,price:r.price,profit:r.profit,markets:structuredClone(r.markets),partial:!!(r.missing.length||r.invalid.length),inputs:structuredClone({...p,history:[]}),results:r});save();renderHistory();toast('Снимок расчёта сохранён');};$('#full-export').onclick=safe(exportFullArchive);$('#transfer-export').onclick=safe(()=>exportFullArchive({replaceAll:true}));$('[data-json-backup-mode]').onchange=event=>{jsonBackupMode=event.target.value;updateBackupModeLabels();};$('[data-shared-backup-mode]').onchange=event=>{sharedBackupMode=event.target.value;};for(const button of document.querySelectorAll('[data-open-backup-settings]'))button.onclick=()=>{const settings=$('#backup-settings');settings.open=true;$('#client-id').scrollIntoView({block:'center'});$('#client-id').focus({preventScroll:true});};for(const button of document.querySelectorAll('[data-backup-file]'))button.onclick=()=>document.getElementById(button.dataset.backupFile).click();$('#full-import').onchange=safe(event=>{const file=event.target.files[0];event.target.value='';return restoreFullArchive(file);});$('#export').onclick=()=>exportDB();$('#import').onchange=safe(event=>importBackupJson(event.target));$('#costs-data-export').onclick=safe(exportCostsData);$('#costs-data-import').onclick=()=>$('#costs-data-file').click();$('#costs-data-file').onchange=safe(event=>importBackupJson(event.target,{costsOnly:true}));$('#restore').onclick=safe(async()=>{const x=validateDB(await readDatabaseBackup({key:KEY}));if(await confirm('Восстановить резервную базу?'))await changeDB(x);});$('#pick-file').onclick=()=>fileAction('pick');$('#read-file').onclick=()=>fileAction('read');$('#write-file').onclick=()=>fileAction('write');$('#google-connect').onclick=safe(()=>connectGoogle(true));if(space==='backup')loadGoogleIdentity().catch(()=>{});$('#client-id').oninput=updateDriveControls;document.querySelector('[data-copy-app-address]').onclick=safe(async()=>{await navigator.clipboard.writeText('https://tpskym.github.io/wb-cost-pwa/');const button=document.querySelector('[data-copy-app-address]');if(button){button.textContent='✓ Адрес скопирован';button.setAttribute('aria-label','Адрес приложения скопирован');}toast('Адрес приложения скопирован');});updateDriveControls();$('#drive-load').onclick=safe(driveLoad);$('#drive-create').onclick=safe(driveCreate);$('#google-out').onclick=()=>{if(token&&window.google)window.google.accounts.oauth2.revoke(token);token=null;googleTokenExpires=0;delete config.googleAccount;delete config.driveFileId;localStorage.setItem(CONFIG,JSON.stringify(config));driveId=null;googleError=null;googleStatus='Не подключено';updateDriveControls();$('#drive-link').hidden=true;};$('#install').onclick=async()=>{await installPrompt?.prompt();installPrompt=null;$('#install').hidden=true;};}
+ $('#duplicate').onclick=()=>createProductVariant(p);$('#delete-product').onclick=safe(async()=>{const queued=(db.printQueue||[]).filter(j=>j.productId===p.id&&!j.archivedAt).length;if(!await confirm('Удалить из приложения только вариант «'+(p.sku||p.name)+'»? Остальные варианты группы сохранятся. Карточка на площадке останется.'+(queued?' В очереди печати останутся задания этого варианта: '+queued+'.':'')))return;await backup();const before=structuredClone(db.products),previousSelected=selected,files=(await listFiles(db.id+':'+p.id)).filter(f=>f.category==='model');try{await rehomePrintModels(db,p);db.products=db.products.filter(q=>q.id!==p.id);if(!db.products.length)db.products.push(blankProduct());selected=db.products[0].id;var saveResult=save();if(saveResult===false||(saveResult?.then&&await saveResult===false))throw Error('Не удалось сохранить удаление варианта');}catch(error){await putFiles(files);db.products=before;selected=previousSelected;render();throw error;}render();toast('Вариант удалён. При необходимости используйте «Бэкап → Восстановить резервную базу».');});$('#add-custom').onclick=()=>{p.custom.push({id:crypto.randomUUID(),name:'Новый расход',mode:'unit',amount:null});save();renderCustom();renderResults();};$('#cost-report-pdf').onclick=safe(()=>openCostReport(db.products.map(productWithConfiguredPrices)));$('#snapshot').onclick=()=>{const r=calculate(p);p.history.push({date:new Date().toLocaleString('ru-RU'),platform:p.platform,price:r.price,profit:r.profit,markets:structuredClone(r.markets),partial:!!(r.missing.length||r.invalid.length),inputs:structuredClone({...p,history:[]}),results:r});save();renderHistory();toast('Снимок расчёта сохранён');};$('#full-export').onclick=safe(exportFullArchive);$('#transfer-export').onclick=safe(()=>exportFullArchive({replaceAll:true}));$('[data-json-backup-mode]').onchange=event=>{jsonBackupMode=event.target.value;updateBackupModeLabels();};$('[data-shared-backup-mode]').onchange=event=>{sharedBackupMode=event.target.value;};for(const button of document.querySelectorAll('[data-open-backup-settings]'))button.onclick=()=>{const settings=$('#backup-settings');settings.open=true;$('#client-id').scrollIntoView({block:'center'});$('#client-id').focus({preventScroll:true});};for(const button of document.querySelectorAll('[data-backup-file]'))button.onclick=()=>document.getElementById(button.dataset.backupFile).click();$('#full-import').onchange=safe(event=>{const file=event.target.files[0];event.target.value='';return restoreFullArchive(file);});$('#export').onclick=()=>exportDB();$('#import').onchange=safe(event=>importBackupJson(event.target));$('#costs-data-export').onclick=safe(exportCostsData);$('#costs-data-import').onclick=()=>$('#costs-data-file').click();$('#costs-data-file').onchange=safe(event=>importBackupJson(event.target,{costsOnly:true}));$('#restore').onclick=safe(async()=>{const x=validateDB(await readDatabaseBackup({key:KEY}));if(await confirm('Восстановить резервную базу?'))await changeDB(x);});$('#pick-file').onclick=()=>fileAction('pick');$('#read-file').onclick=()=>fileAction('read');$('#write-file').onclick=()=>fileAction('write');$('#google-connect').onclick=safe(()=>connectGoogle(true));if(space==='backup')loadGoogleIdentity().catch(()=>{});$('#client-id').oninput=()=>{cloudStatus='';updateDriveControls();};document.querySelector('[data-copy-app-address]').onclick=safe(async()=>{await navigator.clipboard.writeText('https://tpskym.github.io/wb-cost-pwa/');const button=document.querySelector('[data-copy-app-address]');if(button){button.textContent='✓ Адрес скопирован';button.setAttribute('aria-label','Адрес приложения скопирован');}toast('Адрес приложения скопирован');});updateDriveControls();$('#drive-load').onclick=safe(driveLoad);$('#drive-create').onclick=safe(driveCreate);$('#google-out').onclick=()=>{if(token&&window.google)window.google.accounts.oauth2.revoke(token);token=null;googleTokenExpires=0;delete config.googleAccount;delete config.driveFileId;localStorage.setItem(CONFIG,JSON.stringify(config));driveId=null;googleError=null;googleStatus='Не подключено';updateDriveControls();$('#drive-link').hidden=true;};$('#install').onclick=async()=>{await installPrompt?.prompt();installPrompt=null;$('#install').hidden=true;};}
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;if($('#install'))$('#install').hidden=false;});window.addEventListener('online',()=>{$('#network').textContent='Онлайн';});window.addEventListener('offline',()=>{$('#network').textContent='Офлайн';});window.addEventListener('storage',e=>{if(e.key===KEY&&e.newValue!==JSON.stringify(db)){toast('База изменена в другой вкладке. Перезагрузите страницу перед редактированием.');document.querySelectorAll('input,select,button').forEach(x=>x.disabled=true);}});
 installNumberControls();installPrintActionControls();modelMigration=migrateProductModels(db);render();modelMigration.then(changed=>{if(changed){save();if(['cost','cards'].includes(space))renderFiles();}}).catch(()=>toast('Не удалось проверить старые модели. Файлы сохранены, попробуйте открыть себестоимость снова.'));if(initialStorageError)toast('Не удалось создать базу в IndexedDB. Сохранение на устройстве недоступно.');if(backupMigrationError)toast('Не удалось перенести старую резервную копию. Она сохранена в прежнем хранилище.');if(databaseStorage.migrationError)toast('Не удалось перенести базу в IndexedDB. Исходная база сохранена. Скачайте полный ZIP.');if(recoveryRaw)toast('Повреждённая база сохранена. Используйте экспорт для восстановления.');if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>toast('Офлайн-режим недоступен в этом браузере'));
 
