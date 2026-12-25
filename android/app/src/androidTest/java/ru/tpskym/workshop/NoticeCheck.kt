@@ -164,6 +164,19 @@ class NoticeCheck: Instrumentation() {
                 val cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(javax.crypto.Cipher.ENCRYPT_MODE,javax.crypto.spec.SecretKeySpec(secret,"AES"))
                 val event=JSONObject("""{"source":"$source","id":"fixture","total":"498 ₽","orderedAt":"$now","lines":[{"sku":"demo-1","name":"Тестовый товар","quantity":2,"price":249,"currency":"RUB","imageUrl":"https://cdn1.ozone.ru/test.jpg"}]}""").put("sent",System.currentTimeMillis())
+                // Orders have no link in the packet. Buyouts have neither a usable URL
+                // nor a local product, only the encrypted thumbnail.
+                val line=event.getJSONArray("lines").getJSONObject(0)
+                line.remove("imageUrl")
+                if(source.endsWith("buyout")){
+                    line.put("sku","demo-2")
+                    line.put("imageUrl","https://cdn1.ozone.ru/missing.jpg")
+                    val small=android.graphics.Bitmap.createBitmap(60,80,android.graphics.Bitmap.Config.ARGB_8888)
+                    small.eraseColor(android.graphics.Color.BLUE)
+                    val output=ByteArrayOutputStream()
+                    small.compress(android.graphics.Bitmap.CompressFormat.JPEG,60,output)
+                    event.put("preview",android.util.Base64.encodeToString(output.toByteArray(),2))
+                }
                 return android.util.Base64.encodeToString(cipher.iv+cipher.doFinal(event.toString().toByteArray()),2)
             }
             val packet=event("ozon-fbs")
@@ -180,9 +193,9 @@ class NoticeCheck: Instrumentation() {
             val sale=nm.activeNotifications.single{it.id==91&&it.notification.channelId==OrderNotice.purchases}
             val caption=sale.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString()
             val details=sale.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
-            check("Выкуп · Ozon" in caption&&"498" in caption&&"demo-1" in details&&"249" in details&&"Тестовый товар" in details){"$caption $details"}
+            check("Выкуп · Ozon" in caption&&"498" in caption&&"demo-2" in details&&"249" in details&&"Тестовый товар" in details){"$caption $details"}
             check(sale.notification.getLargeIcon()!=null&&sale.notification.contentIntent!=notice.contentIntent)
-            result.putString("buyout","PASS background Ozon, exact order price, SKU, product and photo")
+            result.putString("buyout","PASS cold catalogue order photo and encrypted buyout thumbnail without CDN, price and SKU")
             for(i in 1..40){
                 if(JSONObject(file.readText()).getJSONArray("orderOutbox").length()==0)break
                 Thread.sleep(100)

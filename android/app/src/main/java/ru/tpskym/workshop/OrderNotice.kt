@@ -119,15 +119,39 @@ internal object OrderNotice {
             .setContentText(text.replace('\n',' ')).setStyle(Notification.BigTextStyle().bigText(text))
             .setCategory(Notification.CATEGORY_EVENT).setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentIntent(pending).setAutoCancel(true).setOnlyAlertOnce(true)
-        val urls=items.flatMap{item->
-            val extra=item.optJSONArray("photos")
-            listOf(item.optString("imageUrl"))+List(extra?.length()?:0){extra!!.optString(it)}
-        }.filter{it.startsWith("https://")}.distinct().take(5)
-        val task=if(urls.isEmpty())null else photos.submit<Bitmap?>{
-            urls.firstNotNullOfOrNull{address->
-                if(Thread.currentThread().isInterrupted)null
-                else runCatching{picture(orderImageUrl(address))}.getOrNull()
+        // FCM may arrive before the first WebView exists. Read just the matching
+        // catalogue entry in this account and keep all marketplace keys out of the CDN request.
+        val preview=runCatching{
+            val encoded=order.optString("preview")
+            if(encoded.length !in 4..2400)null else{
+                val data=android.util.Base64.decode(encoded,android.util.Base64.DEFAULT)
+                val options=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+                BitmapFactory.decodeByteArray(data,0,data.size,options)
+                if(options.outWidth in 1..160 && options.outHeight in 1..160)
+                    BitmapFactory.decodeByteArray(data,0,data.size) else null
             }
+        }.getOrNull()
+        order.remove("preview")
+        val task=photos.submit<Bitmap?>{
+            val attempted=mutableSetOf<String>()
+            fun load(address:String):Bitmap?{
+                if(Thread.currentThread().isInterrupted || attempted.size>=5)return null
+                val url=runCatching{orderImageUrl(address)}.getOrNull()?:return null
+                if(!attempted.add(url.toString()))return null
+                return runCatching{picture(url)}.getOrNull()
+            }
+            val first=items.first()
+            fun links(item:JSONObject):List<String>{
+                val extra=item.optJSONArray("photos")
+                return listOf(item.optString("imageUrl"))+List(minOf(extra?.length()?:0,5)){extra!!.optString(it)}
+            }
+            // The current marketplace image takes priority over an older catalogue entry.
+            links(first).firstNotNullOfOrNull(::load)
+                ?: (if(test)emptyList() else cataloguePhotos(
+                    java.io.File(app.noBackupFilesDir,space),first.optString("sku"),market.lowercase()))
+                    .firstNotNullOfOrNull(::load)
+                ?: preview
+                ?: items.drop(1).flatMap(::links).firstNotNullOfOrNull(::load)
         }
         var ours=false
         fun publish():Boolean = synchronized(seen){
@@ -144,15 +168,24 @@ internal object OrderNotice {
             }
             true
         }
-        if(task==null)return publish()
+
         // Deliver text on a slow connection and update the same card silently.
         var sent=false
-        val bitmap=try{
-            task.get(1800,TimeUnit.MILLISECONDS)
-        }catch(e:java.util.concurrent.TimeoutException){
-            sent=publish()
-            runCatching{task.get(7,TimeUnit.SECONDS)}.getOrNull()
-        }catch(e:Exception){null}finally{task.cancel(true)}
+        val downloaded = try {
+            task.get(1800, TimeUnit.MILLISECONDS)
+        } catch (timeout: java.util.concurrent.TimeoutException) {
+            if (preview == null) {
+                sent = publish()
+                runCatching { task.get(6, TimeUnit.SECONDS) }.getOrNull()
+            } else {
+                preview
+            }
+        } catch (failed: Exception) {
+            null
+        } finally {
+            task.cancel(true)
+        }
+        val bitmap = downloaded ?: preview
         if(bitmap!=null){
             if(sent&&!ours&&!test)return true
             if(sent&&manager(app).activeNotifications.none{it.id==91&&it.tag==id})return true
