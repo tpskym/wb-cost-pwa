@@ -23,6 +23,7 @@ import {nativeFetch,adsRequest} from './network.js'
 import {buyoutChart,weeklyReport,reportFeedback,promotionCards,refreshCard,accrualCards,horizontalOrders,todayList,watchReports} from './cards.js'
 Object.assign(window,{reportFeedback,promotionCards,refreshCard,accrualCards,horizontalOrders})
 const byId=id=>document.getElementById(id)
+const ledger=byId('ledger-workspace')
 const sales=byId('sales-workspace'), analytics=byId('analytics-workspace'),notice=byId('notice')
 function message(text,loading=false){notice.dataset.state=loading?'loading':'error';notice.hidden=!text;notice.textContent=text}
 window.addEventListener('error',()=>message('Не удалось показать отчёт. Перезапустите приложение или обновите Android System WebView.'))
@@ -130,6 +131,9 @@ const commitWbDays=(seller,dates,loaded)=>{
 }
 let lastRoute,routeFade
 function show(tab,report,openDaily=false,month=0){
+  const details=tab===3
+  if(details)report='ledger'
+  ledger.hidden=!details
   const route=tab+'/'+(report??'')
   if(lastRoute!==route){
     routeFade?.cancel()
@@ -149,20 +153,30 @@ function show(tab,report,openDaily=false,month=0){
   weekOnly=!reports&&report==='week'
   showWeek(weekOnly?snapshot(db,keys).combined:null)
   const detail=report?.startsWith('order:')||['today','orders','inbox','week'].includes(report)
-  const page=reports?'analytics':detail?report:'sales'
+  const page=details?'ledger':reports?'analytics':detail?report:'sales'
   // Background notices remain accessible below sales, without displacing the chart.
   const job=document.querySelector('.history-job')
   if(page==='sales')sales.querySelector('.orders-analytics').after(notice,job)
   else if(page==='inbox'||page.startsWith('order:'))document.querySelector('.order-pages').after(notice,job)
   else document.body.prepend(notice,job)
   showCreated(todayOnly)
-  sales.hidden=reports||todayOnly||weekOnly||page==='inbox'||page.startsWith('order:')
+  sales.hidden=details||reports||todayOnly||weekOnly||page==='inbox'||page.startsWith('order:')
   const finance=reports&&report==='finance'
   const daily=reports&&report==='profit'
   profit.page.hidden=!daily
   analytics.hidden=!reports||finance||daily
   finances.page.hidden=!finance
   if(orderScreens.show(page)||todayOnly||weekOnly)return
+  if(details){
+    if(!ledger.firstElementChild){
+      mountDailyOrders({root:ledger,database:db,getCredentials:()=>keys,mobile:true,standalone:true})
+    }else{
+      ledger.querySelector('[type=date]').max=dayKey(new Date())
+      ledger.querySelector('[type=search]').dispatchEvent(new Event('input'))
+    }
+    window.scrollTo(0,0)
+    return
+  }
   if(daily){profit.draw();window.scrollTo(0,0);return}
   if(finance){finances.draw(snapshot(db,keys));window.scrollTo(0,0);return}
   if(!reports){
@@ -514,7 +528,6 @@ purchases=buyoutChart(charts,()=>buyoutHistory(db,keys,dayKey(new Date()),90),(d
   historyQueue.enqueue(financePlan(db,keys,range,replace,sources))
 })
 sales.querySelector('.table-browser').prepend(sales.querySelector('.orders-analytics'))
-mountDailyOrders({root:sales.querySelector('.table-browser'),database:db,getCredentials:()=>keys,mobile:true})
 const rail=sales.querySelector('.table-filter-rail')
 const options=document.createElement('details')
 options.className='order-options'

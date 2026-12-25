@@ -32,6 +32,9 @@ import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.viewinterop.AndroidView
 
 class Workshop: Application() {
@@ -167,10 +170,11 @@ class MainActivity: ComponentActivity() {
                 app.costRequest?.let{request->key(request){CostImport(app,request)}}
                 // Orders and Sales share the same engine, but have separate navigation items.
                 val page=app.salesDetail
-                val labels=listOf("Продажи","Заказы","Аналитика","Настройки")
+                val labels=listOf("Продажи","Заказы","Аналитика","Настройки","Детали")
                 val icons=listOf(Icons.Default.ShoppingCart,ImageVector.vectorResource(R.drawable.report_receipt),
-                    Icons.AutoMirrored.Filled.List,Icons.Default.Settings)
+                    Icons.AutoMirrored.Filled.List,Icons.Default.Settings,Icons.Default.DateRange)
                 val selected=when{
+                    tab==3 -> 4
                     tab==2 -> 3
                     tab==1 -> 2
                     page=="orders" || page?.startsWith("order:")==true -> 1
@@ -178,19 +182,30 @@ class MainActivity: ComponentActivity() {
                 }
                 BackHandler(enabled=(tab!=0 || app.salesDetail!=null) && app.keys.ready){app.goBack()}
                 Scaffold(bottomBar={
-                    if(app.keys.ready) NavigationBar(containerColor=colors.surface,tonalElevation=0.dp){
-                        labels.forEachIndexed { index,title ->
-                            NavigationBarItem(selected=selected==index,onClick={
-                                when(index){
-                                    0 -> app.navigate(0)
-                                    1 -> app.navigate(0,"orders")
-                                    2 -> app.navigate(1)
-                                    3 -> app.navigate(2)
-                                }
-                            },
-                                colors=NavigationBarItemDefaults.colors(selectedIconColor=colors.primary,
-                                     unselectedIconColor=colors.onSurfaceVariant,unselectedTextColor=colors.onSurfaceVariant,selectedTextColor=colors.primary,indicatorColor=colors.secondaryContainer),
-                                label={Text(title,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=if(selected==index)FontWeight.SemiBold else FontWeight.Normal)},icon={ Icon(icons[index],null) })
+                    if(app.keys.ready) BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val itemWidth=maxWidth/labels.size
+                        val maxLabelSize=with(LocalDensity.current){ (itemWidth/5.8f).toSp() }
+                        NavigationBar(containerColor=colors.surface,tonalElevation=0.dp){
+                            labels.forEachIndexed { index,title ->
+                                NavigationBarItem(selected=selected==index,onClick={
+                                    when(index){
+                                        0 -> app.navigate(0)
+                                        1 -> app.navigate(0,"orders")
+                                        2 -> app.navigate(1)
+                                        3 -> app.navigate(2)
+                                        4 -> app.navigate(3)
+                                    }
+                                },
+                                    colors=NavigationBarItemDefaults.colors(selectedIconColor=colors.primary,
+                                         unselectedIconColor=colors.onSurfaceVariant,unselectedTextColor=colors.onSurfaceVariant,selectedTextColor=colors.primary,indicatorColor=colors.secondaryContainer),
+                                    label={
+                                        Text(title,modifier=Modifier.requiredWidth(itemWidth-4.dp),
+                                            textAlign=TextAlign.Center,maxLines=1,overflow=TextOverflow.Ellipsis,
+                                            fontSize=minOf(12f,maxLabelSize.value).sp,
+                                            letterSpacing=0.sp,
+                                            fontWeight=if(selected==index)FontWeight.SemiBold else FontWeight.Normal)
+                                    },icon={ Icon(icons[index],null) })
+                            }
                         }
                     }
                 }) { padding ->
@@ -203,6 +218,7 @@ class MainActivity: ComponentActivity() {
                             if(tab==1) ReportPicker(app.report,Modifier.weight(1f)){ app.navigate(1,it) }
                             else Text(when{
                                 !app.keys.ready -> "Мастерская"
+                                tab==3 -> "Заказы и выкупы"
                                 page=="inbox" -> "Уведомления"
                                 page=="orders" -> "Заказы"
                                 page?.startsWith("order:")==true -> "Заказ"

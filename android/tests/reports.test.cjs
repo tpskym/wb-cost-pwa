@@ -2340,3 +2340,26 @@ test('Выкупы без виджетов · старт без истории, 
    assert.deepEqual(a.errors,[])
  }finally{a.w.close()}
 })
+
+test('Детали · пятый пункт, отдельная форма и возврат к выбранной дате',()=>{
+ const a=open(base()),w=a.w,d=w.document
+ try{
+  const area=d.querySelector('#ledger-workspace'),sales=d.querySelector('#sales-workspace')
+  for(const name of [undefined,'orders']){
+   w.mobile.show(0,name)
+   assert.ok(area.hidden&&!sales.hidden&&!sales.querySelector('.day-ledger'))
+  }
+  w.mobile.show(3,'profit')
+  assert.ok(!area.hidden&&sales.hidden&&d.querySelector('#analytics-workspace').hidden)
+  assert.equal(area.querySelector('.day-ledger').tagName,'SECTION')
+  area.querySelector('.day-switch button:last-child').click()
+  area.querySelector('.day-step button').click()
+  w.mobile.show(0,'orders')
+  assert.ok(area.hidden&&!sales.hidden)
+  w.mobile.show(3)
+  assert.equal(area.querySelector('[type=date]').value,day(-1))
+  assert.equal(area.querySelector('.day-switch [aria-pressed=true]').textContent,'Выкупы')
+  assert.equal(d.querySelectorAll('.day-ledger').length,1)
+  assert.deepEqual(a.errors,[])
+ }finally{w.close()}
+})

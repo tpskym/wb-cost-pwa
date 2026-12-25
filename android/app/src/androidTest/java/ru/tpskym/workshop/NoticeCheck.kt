@@ -12,12 +12,14 @@ import org.json.JSONObject
 
 /** Isolated emulator-only smoke test. Never import or write production credentials. */
 class NoticeCheck: Instrumentation() {
+    private var navigationOnly=false
     private var iconsOnly=false
     private var workerOnly=false
     private var financeOnly=false
     private var filesOnly=false
     private var updatesOnly=false
     override fun onCreate(arguments:Bundle?){
+        navigationOnly=arguments?.getString("mode")=="navigation"
         iconsOnly=arguments?.getString("mode")=="icons"
         workerOnly=arguments?.getString("mode")=="worker"
         financeOnly=arguments?.getString("mode")=="finance"
@@ -158,6 +160,20 @@ class NoticeCheck: Instrumentation() {
             runOnMainSync{app.keys=keys; app.reports().sync(run)}
             check(run.done.await(35,TimeUnit.SECONDS)){"sync timeout"}
             check(nm.activeNotifications.none{it.id==91}){"local push"}
+            if(navigationOnly){
+                check(app.packageName.endsWith(".debug"))
+                startActivitySync(Intent(app,MainActivity::class.java).setAction("workshop.sales").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                Thread.sleep(800)
+                runOnMainSync{app.navigate(3)}
+                Thread.sleep(800)
+                waitForIdleSync()
+                check(app.tab==3)
+                val shot=checkNotNull(uiAutomation.takeScreenshot())
+                File(app.cacheDir,"navigation.png").outputStream().use{out->shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out)}
+                shot.recycle()
+                result.putString("result","PASS fifth tab")
+                return@runCatching
+            }
             val secret=ByteArray(32).also{java.security.SecureRandom().nextBytes(it)}
             val config=JSONObject().put("space",keys.space).put("key",android.util.Base64.encodeToString(secret,2))
             fun event(source:String):String {
@@ -270,7 +286,7 @@ class NoticeCheck: Instrumentation() {
                 runOnMainSync{
                     val root=checkNotNull(MainActivity.visible).window.decorView
                     root.getWindowVisibleDisplayFrame(rect)
-                    val x=root.width*(2*index+1)/8
+                    val x=root.width*(2*index+1)/10
                     val y=rect.bottom-(40*root.resources.displayMetrics.density).toInt()
                     rect.set(x,y,x,y)
                 }
@@ -384,7 +400,10 @@ class NoticeCheck: Instrumentation() {
             runOnMainSync{app.navigate(0)}
             Thread.sleep(800)
             val ledger="document.querySelector('.day-ledger')"
-            js("$ledger.open=true")
+            check(js("!document.querySelector('#sales-workspace .day-ledger')")=="true")
+            tapTab(4)
+            check(app.tab==3 && js("$ledger.offsetWidth>0")=="true"){"fifth tab"}
+            check(js("document.querySelector('#sales-workspace').hidden")=="true")
             Thread.sleep(250)
             js("$ledger.scrollIntoView()")
             Thread.sleep(400)
@@ -402,7 +421,9 @@ class NoticeCheck: Instrumentation() {
             js("$ledger.querySelector('.day-step button:last-child').click()")
             runOnMainSync{app.navigate(0,"orders")}
             Thread.sleep(600)
-            check(js("$ledger.offsetWidth>0")=="true"){"orders navigation"}
+            check(js("$ledger.offsetWidth===0")=="true"){"orders navigation"}
+            tapTab(4)
+            check(app.tab==3 && js("$ledger.offsetWidth>0")=="true")
             js("$ledger.querySelector('.day-switch button:last-child').click()")
             check(js("$ledger.querySelector('.day-switch button:last-child').ariaPressed")=="\"true\"")
             js("$ledger.querySelector('.day-load').click()")
@@ -417,8 +438,10 @@ class NoticeCheck: Instrumentation() {
             check(js("['Тестовый товар','Ozon','2 шт.','100','200','249'].every(t=>$line.parentElement.innerText.includes(t))")=="true"){"buyout detail"}
             check(js("$line.querySelector('img')?.src.includes('test.jpg')")=="true"){"photo URL"}
             result.putString("ledger","PASS day layout, date arrows, orders, buyouts, order and sale amounts, photo URL")
-            runOnMainSync{app.navigate(2)}
-            Thread.sleep(600)
+            tapTab(2)
+            check(app.tab==1)
+            tapTab(3)
+            check(app.tab==2)
             capture("settings")
             result.putString("finance","PASS preview, save, reject invalid, yesterday, month routes and finance history view")
             result.putString("result","PASS no local alerts, AES-GCM, cold Ozon photo, two distinct intents, dismissal, filters, status, account, detail routes")
