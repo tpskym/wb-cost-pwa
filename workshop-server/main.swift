@@ -1,4 +1,27 @@
 import AppKit
+import ImageIO
+
+// A short-lived child process decodes untrusted CDN images without reading Keychain.
+if CommandLine.arguments.dropFirst().first=="--preview" {
+    let source=FileHandle.standardInput.readDataToEndOfFile()
+    guard source.count<=4*1024*1024,
+          let input=CGImageSourceCreateWithData(source as CFData,nil) else {exit(1)}
+    for size in [96,72,56,40] {
+        let options:[CFString:Any]=[kCGImageSourceCreateThumbnailFromImageAlways:true,
+            kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:size]
+        guard let image=CGImageSourceCreateThumbnailAtIndex(input,0,options as CFDictionary) else {exit(1)}
+        for quality in [0.55,0.32,0.18] {
+            let buffer=NSMutableData()
+            guard let target=CGImageDestinationCreateWithData(buffer,"public.jpeg" as CFString,1,nil) else {exit(1)}
+            CGImageDestinationAddImage(target,image,[kCGImageDestinationLossyCompressionQuality:quality] as CFDictionary)
+            if CGImageDestinationFinalize(target),buffer.length<=1340 {
+                FileHandle.standardOutput.write(buffer as Data)
+                exit(0)
+            }
+        }
+    }
+    exit(1)
+}
 import Security
 import ServiceManagement
 
@@ -170,7 +193,7 @@ final class Server:NSObject,NSApplicationDelegate {
         let p=Process(),input=Pipe(),output=Pipe()
         p.executableURL=URL(fileURLWithPath:"/opt/homebrew/bin/node")
         p.arguments=[Bundle.main.path(forResource:"server",ofType:"mjs")!,sample ? "test":"check"]
-        p.environment=["HOME":NSHomeDirectory(),"PATH":"/usr/bin:/bin"]
+        p.environment=["WORKSHOP_PREVIEW":Bundle.main.executablePath!,"HOME":NSHomeDirectory(),"PATH":"/usr/bin:/bin"]
         p.currentDirectoryURL=folder
         p.standardInput=input;p.standardOutput=output;p.standardError=FileHandle.nullDevice
         p.terminationHandler={task in

@@ -77,3 +77,39 @@ let dry
 await sender({phone,service},async(url,o)=>{if(url.includes('oauth2'))return Response.json({access_token:'dummy'});dry=JSON.parse(o.body);return Response.json({name:'ok'})})(null)
 assert.equal(dry.validate_only,true);assert.equal(dry.message.token,phone.token)
 console.log('PASS · redaction, 429 backoff across restart, WB/Ozon isolation, FCM validation')
+const {thumbnail}=await import('./build/server.mjs')
+const offline=async()=>{throw Error('offline')}
+for(const address of ['http://cdn.ozone.ru/a','https://cdn.ozone.ru.invalid/a','https://a@cdn.wb.ru/p']){
+ await assert.rejects(thumbnail(address,offline,'unused'),/photo/)
+}
+await assert.rejects(thumbnail('https://cdn.ozone.ru/product',async()=>Response.redirect('https://other.invalid/a'),'unused'),/photo/)
+assert.equal(await thumbnail('https://a.wb.ru/1',async()=>new Response(new Uint8Array(4194305)),'unused'),undefined)
+function restore(event){
+ const bytes=Buffer.from(packet(phone,event).message.data.box,'base64')
+ const cipher=createDecipheriv('aes-256-gcm',Buffer.from(phone.key,'base64'),bytes.subarray(0,12))
+ cipher.setAuthTag(bytes.subarray(-16))
+ return JSON.parse(Buffer.concat([cipher.update(bytes.subarray(12,-16)),cipher.final()]))
+}
+for(const event of events){
+ const preview=Buffer.alloc(1340,42).toString('base64')
+ const received=restore({...event,preview})
+ assert.equal(received.preview,preview)
+ assert.equal(received.lines[0].imageUrl,event.lines[0].imageUrl)
+ assert.equal(received.source,event.source)
+ assert.equal(restore({...event,preview:preview.repeat(3)}).preview,undefined)
+}
+if(process.env.WORKSHOP_PREVIEW){
+ const fs=await import('node:fs')
+ const sample=fs.readFileSync(process.env.TEST_PNG)
+ const result=await thumbnail('https://cdn.ozone.ru/sample',async()=>new Response(sample))
+ const jpg=Buffer.from(result,'base64')
+ assert.ok(jpg.length<=1340 && jpg[0]===255 && jpg[1]===216)
+ assert.equal(await thumbnail('https://a.wb.ru/1',async()=>new Response('invalid')),undefined)
+ console.log('PASS · Swift JPEG',jpg.length)
+}
+console.log('PASS · encrypted WB/Ozon order and buyout previews, payload budget, CDN checks')
+
+const longUrl='https://cdn.ozone.ru/'+('x'.repeat(980))
+const big={...events[0],lines:[{...events[0].lines[0],imageUrl:longUrl}],preview:Buffer.alloc(1340,7).toString('base64')}
+assert.equal(restore(big).preview,big.preview)
+assert.equal(restore({...big,preview:undefined}).lines[0].imageUrl,longUrl)

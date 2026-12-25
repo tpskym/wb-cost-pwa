@@ -7,6 +7,7 @@ import {shiftDay} from 'pwa/ozon-promotion.js'
 import {marketRequest} from 'pwa/marketplace-api.js'
 import {dayKey,fetchAccrualDay,parseAccrualTypes} from 'pwa/ozon-analytics.js'
 import fs from 'node:fs'
+import {spawnSync} from 'node:child_process'
 import {randomBytes,createHash,sign,createCipheriv,createPrivateKey} from 'node:crypto'
 import {pathToFileURL} from 'node:url'
 const hash=s=>createHash('sha256').update(s).digest('hex')
@@ -21,15 +22,58 @@ export function validate({keys:k,service:s,phone:p}){
  if(p.type!=='workshop-phone-v1'||!p.token||Buffer.from(p.key,'base64').length!==32||p.account!==hash(seller+'\0'+k.ozonClient))throw Error('phone')
  if(s.type!=='service_account'||!s.client_email||s.project_id!==p.project||!/^[a-z][a-z0-9-]{4,29}$/.test(s.project_id)||createPrivateKey(s.private_key).asymmetricKeyType!=='rsa')throw Error('project')
 }
-export function packet(phone,event){
+function cdn(address){
+ const url=new URL(address)
+ if(url.protocol!=='https:'||url.port||url.username||url.password||
+   !/\.(?:ozone\.ru|wbbasket\.ru|wbstatic\.net|wb\.ru|wildberries\.ru)$/i.test(url.hostname))throw Error('photo')
+ return url
+}
+export async function thumbnail(address,request=transport,helper=process.env.WORKSHOP_PREVIEW){
+ if(!address||!helper)return
+ const signal=AbortSignal.timeout(3500)
+ let url=cdn(address)
+ for(let redirects=0;redirects<=2;redirects++){
+  const response=await request(url,{redirect:'manual',signal,credentials:'omit'})
+  if([301,302,303,307,308].includes(response.status)){
+   await response.body?.cancel()
+   const next=response.headers.get('location')
+   if(!next)return
+   url=cdn(new URL(next,url));continue
+  }
+  if(!response.ok||!response.body){await response.body?.cancel();return}
+  const chunks=[]
+  let size=0
+  for await(const part of response.body){
+   size+=part.length
+   if(size>4*1024*1024)return
+   chunks.push(part)
+  }
+  const result=spawnSync(helper,['--preview'],{input:Buffer.concat(chunks),timeout:2000,maxBuffer:16384})
+  if(result.status===0&&result.stdout.length>0&&result.stdout.length<=1340)return result.stdout.toString('base64')
+  return
+ }
+}
+export function packet(phone,event,observe=()=>{}){
  const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',Buffer.from(phone.key,'base64'),iv)
  const data={...event,sent:Date.now(),positions:event.lines.length,units:event.lines.reduce((n,r)=>n+Number(r.quantity),0)}
- delete data.epoch
+ delete data.epoch;delete data.preview
  for(const n of [12,4,1]){
-  data.lines=event.lines.slice(0,n).map(({sku,name,price,currency,quantity,imageUrl})=>({sku,name:String(name||sku).slice(0,100),price,currency,quantity,imageUrl:imageUrl?.length<450?imageUrl:undefined}))
+  data.lines=event.lines.slice(0,n).map(({sku,name,price,currency,quantity,imageUrl})=>({sku,name:String(name||sku).slice(0,100),price,currency,quantity,imageUrl:imageUrl?.length<=1024?imageUrl:undefined}))
   if(Buffer.byteLength(json(data))<2700)break
  }
+ if(Buffer.byteLength(json(data))>2800)delete data.lines[0]?.imageUrl
  if(Buffer.byteLength(json(data))>2800)throw Error('size')
+ // Prefer the image over redundant URLs, without dropping any order lines.
+ if(event.preview){
+  const copy=data.lines.map(line=>({...line}))
+  for(let i=copy.length;i>=0;i--){
+   if(i<copy.length)delete copy[i].imageUrl
+   if(Buffer.byteLength(json({...data,lines:copy,preview:event.preview}))<=2800){
+    data.lines=copy;data.preview=event.preview;break
+   }
+  }
+ }
+ observe(data.preview?'preview':data.lines.some(line=>line.imageUrl)?'link':'none')
  const box=Buffer.concat([iv,cipher.update(json(data)),cipher.final(),cipher.getAuthTag()]).toString('base64')
  return {message:{token:phone.token,android:{priority:'high',ttl:'3600s'},data:{box}}}
 }
@@ -46,10 +90,12 @@ export function sender({phone,service:s},request=fetch){
    if(!(token=(await res.json()).access_token))throw Error('oauth')
    expire=now+3300
   }
+  let mode
   const res=await request('https://fcm.googleapis.com/v1/projects/'+s.project_id+'/messages:send',{method:'POST',
-    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:json(event?packet(phone,event):{validate_only:true,message:{token:phone.token,data:{check:"validation"}}})})
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:json(event?packet(phone,event,value=>{mode=value}):{validate_only:true,message:{token:phone.token,data:{check:"validation"}}})})
   if(!res.ok){expire=0;throw Error('FCM '+res.status)}
   if(!(await res.json()).name)throw Error('FCM')
+  return mode
  }
 }
 export async function cycle(db,keys,save,send,read=orderRequest,api=marketRequest,report=()=>{}){
@@ -116,7 +162,18 @@ async function run(){
  for await(const part of process.stdin)input+=part
  const config=JSON.parse(input)
  try{validate(config)}catch{report('server',false,'Проверьте ключи, проект и кабинет телефона');return}
- const send=sender(config)
+ const deliver=sender(config)
+ let embedded=0,linked=0
+ const previews=new Map()
+ const send=async event=>{
+  const address=event?.lines?.[0]?.imageUrl
+  if(!address)return deliver(event)
+  if(!previews.has(address))previews.set(address,await thumbnail(address).catch(()=>undefined))
+  const prepared={...event,preview:previews.get(address)}
+  const mode=await deliver(prepared)
+  if(mode==='preview')embedded++
+  else if(mode==='link')linked++
+ }
  if(process.argv[2]==='test'){
   try{
    await send({source:'test',id:randomBytes(8).toString('hex'),lines:[{sku:'TEST',name:'Связь с Mac',quantity:1,price:0,currency:'RUB'}],total:'Тест'})
@@ -133,6 +190,7 @@ async function run(){
  save(json(db))
  const {sent}=await cycle(db,config.keys,save,send,orderRequest,marketRequest,report)
  const delivery=results.find(r=>r.service==='firebase')
+ if(delivery&&sent)delivery.message+=' · миниатюр '+embedded+' · только ссылок '+linked+' · без фото '+(sent-embedded-linked)
  if(!delivery&&config.verify){
   try{await send(null);report('firebase',true,'Проверка API без отправки')}
   catch(e){report('firebase',false,'Проверка API · '+reason(e))}
