@@ -17,7 +17,7 @@ import {backupModes,backupMode,createBackupSnapshot,applyBackupSnapshot,costsDat
 import {mountExpenses,configuredCostPrices} from './expenses.js?v=0.2.572';
 import {renderWindowsOpenerSettings} from './windows-opener.js?v=0.2.392';
 import {workingDownloads,bindWorkingFolderControls} from './working-downloads.js?v=0.2.429';
-import {findDriveBackup,uploadDriveBackup,downloadDriveBackup} from './google-drive-backup.js?v=0.2.392';
+import {findDriveBackup,uploadDriveBackup,downloadDriveBackup} from './google-drive-backup.js?v=0.2.574';
 import {createDatabaseStorage,mountStorageUsage} from './database-storage.js?v=0.2.392';
 import {renderGoogleDriveSetup,validGoogleClientId,renderAppAccessGuide,renderGoogleDriveError} from './google-drive-setup.js?v=0.2.392';
 import {ensureProductImage,productImageSources} from './product-images.js?v=0.2.392';
@@ -29,7 +29,7 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {androidCosts,openCostReport} from './cost-report.js?v=0.2.535';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.573';
-import {mountReleaseHistory} from './release-history.js?v=0.2.573';
+import {mountReleaseHistory} from './release-history.js?v=0.2.574';
 import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,roiDrrLabel,roiDrrPercent,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.543';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
@@ -46,11 +46,11 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.573';
+const APP_VERSION='0.2.574';
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.570';
 import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.572';
-import {createFullBackup,parseFullBackup,commitFullRestore,existingModelChoices} from './full-backup.js?v=0.2.558';
+import {createFullBackup,parseFullBackup,commitFullRestore,existingModelChoices} from './full-backup.js?v=0.2.574';
 import {migrateProductModels,normalizeZipNames,replacePrintModel,assignPrintModel,selectedPrintModel,groupPrintModels,rehomePrintModels,listFiles,getFile,putFile,putFiles,deleteFile,makeZip,safeFilename,createCardDesignArchive} from './attachments.js?v=0.2.392';
 import {catalogueProductBatches,productLabelPrompt,variantColors,variantSkuPrefix,variantSkuForColor,loadedListingForSku,savedListingDescription,normalizeDescriptionBreaks,productCostsBySku,groups,fields,blankProduct,calculateManual,ensureMarketplaces,validateDB,createTemplate,applyTemplate} from './calc.js?v=0.2.544';
 const KEY='workshop-db-v1',CONFIG='workshop-config-v1', $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),rub=n=>n===null?'—':new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',maximumFractionDigits:2}).format(n),pct=n=>n===null?'—':n.toFixed(2).replace('.',',')+'%';
@@ -649,7 +649,11 @@ async function restoreFullArchive(file,{cloud=false,progress:existingProgress}={
  db=restored;recoveryRaw=null;
  if(!costImport)selected=db.products[0].id;
  toast(costImport?'Себестоимость загружена · товаров: '+costImport.length:mode==='costs'?'Выбранные товары и файлы перенесены':'База и все файлы восстановлены из архива');return true;
- }catch(error){if(!cloud&&progress.signal.aborted)toast('Загрузка остановлена. База не изменена.');else throw error;}finally{if(!cloud){progress.close();fullBackupBusy=false;render();}}
+ }catch(error){
+  if(!cloud&&progress.signal.aborted)toast('Загрузка остановлена. База не изменена.');
+  else if(error?.name==='QuotaExceededError')throw Error('Для восстановления не хватило места в хранилище браузера. Откройте обычное окно вместо приватного или освободите место на диске. Не очищайте данные «Мастерской».');
+  else throw error;
+ }finally{if(!cloud){progress.close();fullBackupBusy=false;render();}}
 }
 async function changeDB(x){x=applyBackupSnapshot(x,db);validateDB(x);await backup();const previous=db,oldSelected=selected;recoveryRaw=null;db=x;selected=db.products[0].id;const result=save();if((result?.then?await result:result)===false){db=previous;selected=oldSelected;throw Error('Не удалось сохранить загруженную базу');}render();}
 function downloadBlob(blob,name){if(/\.(3mf|stl|step|stp|obj|gcode)$/i.test(name))return workingDownloads.save(blob,name,'model',{notify:toast});return downloadBrowserFile(blob,name);}

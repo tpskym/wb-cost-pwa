@@ -53,18 +53,20 @@ export async function downloadDriveBackup(file,token,{fetcher=fetch,onProgress=(
   const reader=response.body?.getReader?.();
   let blob;
   if(reader){
-   const chunks=[];
+   const chunks=[];let pending=[],pendingSize=0;
    let received=0;
    try{
     while(true){
      const {done,value}=await waitForBackupTask(reader.read(),controller.signal);
      if(done)break;
      resetTimeout();
-     chunks.push(value);
+     pending.push(value);pendingSize+=value.byteLength;
+     if(pendingSize>=8388608){chunks.push(new Blob(pending));pending=[];pendingSize=0;}
      received+=value.byteLength;
      onProgress(received,total);
     }
    }finally{if(controller.signal.aborted)await reader.cancel().catch(()=>{});reader.releaseLock();}
+   if(pending.length)chunks.push(new Blob(pending));
    blob=new Blob(chunks,{type:'application/zip'});
   }else blob=await waitForBackupTask(response.blob(),controller.signal);
   if(file.size!==undefined&&blob.size!==Number(file.size))throw Error('Файл из Google Drive загружен не полностью. Повторите загрузку.');

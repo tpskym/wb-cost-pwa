@@ -260,7 +260,7 @@ test('Stop cancels ZIP creation and reading without downloads or database writes
   assert.equal(downloads,0);
   assert.match(document.querySelector('#toast').textContent,/остановлена/);
   const input=document.querySelector('#full-import');
-  const loading=input.onchange({target:{files:[{size:123,arrayBuffer:()=>new Promise(()=>{})}],value:'file'}});
+  const loading=input.onchange({target:{files:[{size:123,slice:()=>({arrayBuffer:()=>new Promise(()=>{})})}],value:'file'}});
   await new Promise(resolve=>setTimeout(resolve,5));
   assert.equal(document.querySelector('[data-backup-stop]').disabled,false);
   document.querySelector('[data-backup-stop]').click();
