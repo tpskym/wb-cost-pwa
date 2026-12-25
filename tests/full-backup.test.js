@@ -251,3 +251,13 @@ test('cost ZIP accepts missing metadata and numeric dates while preserving label
  manifest.files[1].size++;
  await assert.rejects(parse,/№2.*размер/);
 });
+
+test('full archives accept a valid database larger than 20 MiB without changing its contents',async()=>{
+ const {database,records}=fixture();
+ const zip=await createFullBackup(database,records);
+ const entries=await readZip(zip);
+ entries.set('database.json',new Blob([entries.get('database.json'),' '.repeat(21*1024**2)]));
+ const restored=await parseFullBackup(await makeZip([...entries].map(([name,blob])=>({name,blob}))));
+ assert.equal(restored.database.id,database.id);
+ assert.equal(restored.files.length,records.length);
+});

@@ -1,9 +1,9 @@
-const labels={saved:'Сохранено',error:'Ошибка',stopped:'Остановлено',download:'Скачивание запрошено',unknown:'Нет подтверждения'};
-export function showBackupResult({mode,items,archive}){
+const labels={verified:'Проверено',saved:'Сохранено',error:'Ошибка',stopped:'Остановлено',download:'Скачивание запрошено',unknown:'Нет подтверждения'};
+export function showBackupResult({mode,items,archive,verification=false}){
  const saved=items.filter(item=>item.state==='saved').length;
  const failed=items.some(item=>item.state==='error');
  const download=items.some(item=>item.state==='download');
- const title=saved===items.length?'Копия сохранена':saved?'Копия сохранена частично':
+ const title=verification?(failed?'Архив не прошёл проверку':items[0].state==='verified'?'Архив проверен':'Проверка остановлена'):saved===items.length?'Копия сохранена':saved?'Копия сохранена частично':
   failed?'Не удалось создать копию':download?'Файл подготовлен':'Выгрузка остановлена';
  const dialog=document.createElement('dialog');
  dialog.className='product-category-dialog backup-result';

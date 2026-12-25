@@ -3,6 +3,11 @@ import {databaseForCloud,stripBackupSecrets} from './google-drive-backup.js?v=0.
 import {makeZip,readZip} from './zip-store.js?v=0.2.574';
 import {safeFilename} from './attachments.js?v=0.2.392';
 import {validateDB} from './calc.js?v=0.2.544';
+export const maxBackupDatabaseSize=128*1024**2;
+function validateSizes(manifest,database){
+ if(database.size>maxBackupDatabaseSize)throw Error('Размер базы превышает 128 МиБ.');
+ if(manifest.size>20*1024**2)throw Error('Размер манифеста превышает 20 МиБ.');
+}
 const categories=['card-design','product-image','model','source-wb','source-ozon','source','ready','marketplace-image'];
 const accessFilename='workshop-access.json';
 const modelKey=(ownerId,fileId)=>JSON.stringify([ownerId,fileId]);
@@ -29,11 +34,12 @@ export async function createFullBackup(database,records,{mode=database.backupMod
  if(access)entries.push({name:access,blob:new Blob([JSON.stringify(validateBackupAccess(accessEnvelope))])});
  const manifest={access,format:'workshop-full-backup',version:1,...(replaceAll?{replaceAll:true}:{}),createdAt:new Date().toISOString(),database:'database.json',files};
  entries.unshift({name:'manifest.json',blob:new Blob([JSON.stringify(manifest,null,2)])},{name:'database.json',blob:new Blob([JSON.stringify(db,null,2)])});
+ validateSizes(entries[0].blob,entries[1].blob);
  return makeZip(entries,{signal,onProgress:(done,total)=>onProgress({stage:'Создание ZIP',done,total,unit:'bytes'})});
 }
 export async function parseFullBackup(blob,{onProgress=()=>{},signal}={}){
  const entries=await readZip(blob,{signal,onProgress:(done,total)=>onProgress({stage:'Проверка ZIP',done,total,unit:'bytes'})});if(!entries.has('manifest.json')||!entries.has('database.json'))throw Error('Это не полный архив приложения');
- if(entries.get('manifest.json').size>20*1024*1024||entries.get('database.json').size>20*1024*1024)throw Error('Слишком большой файл базы или манифеста');
+ validateSizes(entries.get('manifest.json'),entries.get('database.json'));
  const manifest=JSON.parse(await entries.get('manifest.json').text());
  if(manifest.format!=='workshop-full-backup'||manifest.version!==1||manifest.database!=='database.json'||!Array.isArray(manifest.files))throw Error('Неподдерживаемая версия полного архива');
  const replaceAll=manifest.replaceAll===true;
