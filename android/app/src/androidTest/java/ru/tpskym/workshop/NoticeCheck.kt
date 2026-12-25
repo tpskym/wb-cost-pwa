@@ -203,13 +203,13 @@ class NoticeCheck: Instrumentation() {
             val notice=nm.activeNotifications.single{it.tag=="ozon-fbs:fixture"}.notification
             val extras=notice.extras
             check(extras.getString(Notification.EXTRA_TEMPLATE)==Notification.BigPictureStyle::class.java.name){"style"}
-            check(extras.getCharSequence(Notification.EXTRA_TITLE).toString().contains("498")){"total"}
+            check(extras.getCharSequence(Notification.EXTRA_TITLE).toString()=="Заказ · Ozon · 498 ₽ · 2 шт."){"total"}
             check(extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("demo-1")){"sku"}
             check(notice.getLargeIcon()!=null){"no thumbnail"}
             val sale=nm.activeNotifications.single{it.id==91&&it.notification.channelId==OrderNotice.purchases}
             val caption=sale.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString()
             val details=sale.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
-            check("Выкуп · Ozon" in caption&&"498" in caption&&"demo-2" in details&&"249" in details&&"Тестовый товар" in details){"$caption $details"}
+            check(caption=="Выкуп · Ozon · 498 ₽"&&"demo-2" in details&&"249" in details&&"Тестовый товар" in details){"$caption $details"}
             check(sale.notification.getLargeIcon()!=null&&sale.notification.contentIntent!=notice.contentIntent)
             result.putString("buyout","PASS cold catalogue order photo and encrypted buyout thumbnail without CDN, price and SKU")
             for(i in 1..40){
@@ -227,6 +227,13 @@ class NoticeCheck: Instrumentation() {
             val second=JSONObject(inbox.find(space,token)!!).put("source","wb-fbs").put("id","fixture")
             check(OrderNotice.show(app,space,second))
             val wb=nm.activeNotifications.single{it.tag=="wb-fbs:fixture"}.notification
+            check(wb.extras.getCharSequence(Notification.EXTRA_TITLE).toString()=="Заказ · WB · 498 ₽ · 2 шт.")
+            check(MacLink.receive(app,config,event("wb-buyout")))
+            Thread.sleep(400)
+            val wbSale=nm.activeNotifications.single{it.tag=="wb-buyout:fixture"}.notification
+            check(wbSale.extras.getCharSequence(Notification.EXTRA_TITLE).toString()=="Выкуп · WB · 498 ₽")
+            nm.cancel("wb-buyout:fixture",91)
+            result.putString("titles","PASS WB and Ozon order and buyout titles")
             check(wb.contentIntent!=notice.contentIntent)
             check(OrderNotice.belongsTo(app,space,"wb-fbs:fixture",wb))
             check(!OrderNotice.belongsTo(app,"other-space","wb-fbs:fixture",wb))

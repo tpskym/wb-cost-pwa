@@ -94,7 +94,7 @@ internal object OrderNotice {
         val probe=test && order.optString("source")=="probe"
         val title=if(probe)"Проверка работы в фоне" else if(test)"Проверка уведомлений · не заказ" else if(buyout)
             "Выкуп · $market · "+order.getString("total")
-        else "$market · $count шт. · "+order.getString("total")
+        else "Заказ · $market · "+order.getString("total")+" · $count шт."
         val text=if(probe)items.first().getString("name") else items.joinToString("\n"){
             val sku=it.getString("sku").ifBlank{"без артикула"}
             val name=it.optString("name")
