@@ -2102,3 +2102,10 @@ dialog.backup-result{width:min(510px,calc(100vw - 28px));background:#fff;color:#
 .backup-result p{white-space:pre-line}
 .backup-result .backup-result-close{min-height:46px;padding:10px 18px;font-size:16px;background:#365c40;color:white;border:0;border-radius:10px}
 .backup-result .backup-result-close:hover{background:#294b32}
+.phone-setup{max-width:min(550px,94vw);max-height:90dvh;overflow:auto;padding:22px}
+.phone-setup button{min-height:44px;font-size:15px;margin-top:10px;width:100%}
+.phone-setup output{display:block;border:1px solid currentColor;border-radius:12px;padding:12px;margin:12px 0;font:600 clamp(15px,3.8vw,22px) monospace;text-align:center}
+.phone-setup p{line-height:1.45;overflow-wrap:anywhere}
+.phone-setup [hidden]{display:none}
+.phone-link-buttons{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}
+.phone-link-buttons button{min-height:44px;font-size:15px}

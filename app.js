@@ -1,3 +1,5 @@
+import {phoneSetupDialog} from './phone-setup.js?v=0.2.577';
+import {performanceCredentials as phoneAds} from './ozon-performance.js?v=0.2.430';
 import {showBackupResult} from './backup-result.js?v=0.2.576';
 import {installFilePaths} from './file-path.js?v=0.2.573';
 import {installChoiceMenus} from './choice-menu.js?v=0.2.572';
@@ -30,7 +32,7 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {androidCosts,openCostReport} from './cost-report.js?v=0.2.535';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.573';
-import {mountReleaseHistory} from './release-history.js?v=0.2.576';
+import {mountReleaseHistory} from './release-history.js?v=0.2.577';
 import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,roiDrrLabel,roiDrrPercent,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.543';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
@@ -47,7 +49,7 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.576';
+const APP_VERSION='0.2.577';
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.570';
 import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.572';
@@ -159,6 +161,8 @@ const backupModeRestoreDescriptions={
  [newSkuBackupMode]:'Обновляет расчёты и фото для списка. Для новых артикулов модели загружаются автоматически, для существующих — по выбору группы или товара.'
 };
 document.addEventListener('click',event=>{
+ if(event.target.closest?.('[data-setup-android]'))phoneSetupDialog(getMarketplaceCredentials(),phoneAds(window));
+ if(event.target.closest?.('[data-pair-android]'))location.href='workshop-server://pair';
  if(event.target.closest?.('[data-open-server]'))location.href='workshop-server://open';
 });
 function renderBackupContent(){
@@ -168,7 +172,8 @@ function renderBackupContent(){
   <details class="backup-mode-guide">
    <summary>Сервер уведомлений на Mac</summary>
    <p>Оповещения о заказах и выкупах WB и Ozon на Android. Требуется установленное приложение «Мастерская · Сервер». После запуска браузер можно закрыть.</p>
-   <button type="button" data-open-server>Открыть сервер на Mac</button>
+   <div class="phone-link-buttons"><button type="button" data-setup-android>Подключить телефон</button><button type="button" data-pair-android>Принять ответ телефона</button><button type="button" data-open-server>Открыть сервер на Mac</button></div>
+   <p>Для единого файла нужны Android 1.4.23 и сервер 1.6. Каждый телефон подключается отдельно.</p>
   </details>
   ${renderGoogleDriveSetup({clientId:config.clientId,status:googleStatus,driveId,origin:location.origin})}
   <details class="backup-mode-guide">
