@@ -46,6 +46,7 @@ class Workshop: Application() {
     internal var costRevision by mutableIntStateOf(0)
     internal var tab by mutableIntStateOf(0)
     internal var engine by mutableStateOf<Engine?>(null)
+    internal var photoVisible by mutableStateOf(false)
     internal var salesDetail by mutableStateOf<String?>(null)
     internal var report by mutableStateOf(reportOptions.first().id)
     override fun onCreate() {
@@ -63,12 +64,17 @@ class Workshop: Application() {
         navigate(0,"order:"+key)
     }
     internal fun goBack(){
-        if(tab==1){
-            val current=report
-            reports().dismissProductPicker { if(tab==1 && report==current)navigate(0) }
+        if(tab!=1 && !photoVisible){
+            navigate(0,if(salesDetail?.startsWith("order:")==true)orderOrigin else null)
             return
         }
-        navigate(0,if(salesDetail?.startsWith("order:")==true)orderOrigin else null)
+        val currentTab=tab
+        val current=report
+        val page=salesDetail
+        reports().dismissReportDialog {
+            if(tab==currentTab && report==current && salesDetail==page)
+                navigate(0,if(page?.startsWith("order:")==true)orderOrigin else null)
+        }
     }
     internal fun navigate(target:Int, name:String?=null,openDaily:Boolean=false,month:Int=0) {
         salesDetail=name?.takeIf{target==0 && (it in listOf("today","week","orders","inbox","buyouts") || it.startsWith("order:"))}
@@ -180,7 +186,7 @@ class MainActivity: ComponentActivity() {
                     page=="orders" || page?.startsWith("order:")==true -> 2
                     else -> 0
                 }
-                BackHandler(enabled=(tab!=0 || app.salesDetail!=null) && app.keys.ready){app.goBack()}
+                BackHandler(enabled=(tab!=0 || app.salesDetail!=null || app.photoVisible) && app.keys.ready){app.goBack()}
                 Scaffold(bottomBar={
                     if(app.keys.ready) BoxWithConstraints(Modifier.fillMaxWidth()) {
                         val itemWidth=maxWidth/labels.size

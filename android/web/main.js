@@ -31,6 +31,8 @@ const keys=JSON.parse(Android.config())
 window.fetch=nativeFetch
 window.mobileAds={id:keys.adsId,secret:keys.adsId?'native':''}
 window.adsRequest=adsRequest
+import {installOrderPhoto} from './order-photo.js'
+installOrderPhoto()
 const db={products:[],ozonPromotion:{products:[]},orderSnapshots:[],...JSON.parse(Android.read())}
 const firstWatch=!db.alertsSince
 const alerts=orderAlerts(db,keys)
@@ -131,6 +133,7 @@ const commitWbDays=(seller,dates,loaded)=>{
 }
 let lastRoute,routeFade
 function show(tab,report,openDaily=false,month=0){
+  document.querySelector('dialog.order-photo[open]')?.close()
   const details=tab===3
   if(details)report='ledger'
   ledger.hidden=!details

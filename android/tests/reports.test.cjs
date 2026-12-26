@@ -2363,3 +2363,48 @@ test('Детали · второй пункт, отдельная форма и 
   assert.deepEqual(a.errors,[])
  }finally{w.close()}
 })
+
+test('Детали и список заказов · схема из каждого из четырёх источников',()=>{
+ const db=base()
+ db.orderSnapshots.forEach((s,i)=>s.rows.push(row(s.source,i+1)))
+ const a=open(db),w=a.w,d=w.document
+ try{
+  for(const [tab,selector] of [[3,'.day-card'],[0,'#orders-table']]){
+   w.mobile.show(tab,'orders')
+   const badges=[...d.querySelectorAll(selector+' .order-scheme')].map(e=>e.textContent).sort()
+   assert.deepEqual(badges,['Ozon · FBO','Ozon · FBS','WB · FBS','WB · FBW'])
+  }
+ }finally{w.close()}
+})
+
+test('Фото заказа · масштаб, перемещение, двойное касание и закрытие при переходе',()=>{
+ const db=base()
+ db.products[0].imageUrl='https://cdn1.ozone.ru/test.jpg'
+ db.orderSnapshots[0].rows.push(row('wb-fbs',1))
+ const a=open(db),w=a.w,d=w.document
+ try{
+  w.mobile.show(3)
+  const photo=d.querySelector('.day-card img'),dialog=d.querySelector('.order-photo')
+  const stage=dialog.firstChild,img=stage.firstChild
+  dialog.showModal=()=>dialog.open=true
+  dialog.close=()=>dialog.open=false
+  stage.setPointerCapture=()=>{}
+  Object.defineProperties(photo,{naturalWidth:{value:300},naturalHeight:{value:400}})
+  for(const node of [img,stage])Object.defineProperties(node,{clientWidth:{value:300},clientHeight:{value:400},offsetWidth:{value:300},offsetHeight:{value:400}})
+  stage.getBoundingClientRect=()=>({left:0,top:0,width:300,height:400})
+  photo.click()
+  assert.ok(dialog.open&&!photo.closest('details').open)
+  const touch=(action,id,x,t)=>stage['onpointer'+action]({pointerId:id,clientX:x,clientY:200,timeStamp:t})
+  touch('down',1,100,0);touch('down',2,200,1)
+  touch('move',2,300,30)
+  assert.match(img.style.transform,/scale\(2\)/)
+  touch('up',2,300,40);touch('move',1,400,50)
+  assert.match(img.style.transform,/translate\(150px/)
+  touch('up',1,400,60)
+  for(const t of [100,250]){touch('down',1,150,t);touch('up',1,150,t+20)}
+  assert.match(img.style.transform,/scale\(1\)/)
+  w.mobile.show(0,'orders')
+  assert.ok(!dialog.open)
+  assert.deepEqual(a.errors,[])
+ }finally{w.close()}
+})

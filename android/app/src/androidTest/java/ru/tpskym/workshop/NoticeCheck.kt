@@ -226,7 +226,7 @@ class NoticeCheck: Instrumentation() {
             val notice=nm.activeNotifications.single{it.tag=="ozon-fbs:fixture"}.notification
             val extras=notice.extras
             check(extras.getString(Notification.EXTRA_TEMPLATE)==Notification.BigPictureStyle::class.java.name){"style"}
-            check(extras.getCharSequence(Notification.EXTRA_TITLE).toString()=="Заказ · Ozon · 498 ₽ · 2 шт."){"total"}
+            check(extras.getCharSequence(Notification.EXTRA_TITLE).toString()=="Заказ · Ozon FBS · 498 ₽ · 2 шт."){"total"}
             check(extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("demo-1")){"sku"}
             check(notice.getLargeIcon()!=null){"no thumbnail"}
             val sale=nm.activeNotifications.single{it.id==91&&it.notification.channelId==OrderNotice.purchases}
@@ -252,7 +252,7 @@ class NoticeCheck: Instrumentation() {
             val second=JSONObject(inbox.find(space,token)!!).put("source","wb-fbs").put("id","fixture")
             check(OrderNotice.show(app,space,second))
             val wb=nm.activeNotifications.single{it.tag=="wb-fbs:fixture"}.notification
-            check(wb.extras.getCharSequence(Notification.EXTRA_TITLE).toString()=="Заказ · WB · 498 ₽ · 2 шт.")
+            check(wb.extras.getCharSequence(Notification.EXTRA_TITLE).toString()=="Заказ · WB FBS · 498 ₽ · 2 шт.")
             check(MacLink.receive(app,config,event("wb-buyout")))
             Thread.sleep(400)
             val wbSale=nm.activeNotifications.single{it.tag=="wb-buyout:fixture"}.notification
@@ -442,6 +442,33 @@ class NoticeCheck: Instrumentation() {
             check(js("$ledger.offsetWidth>0 && $ledger.scrollWidth<=$ledger.clientWidth+1")=="true"){"day layout"}
             capture("day")
             val line="$ledger.querySelector('.day-card')"
+            fun photoTest(){
+                js("""(()=>{const photo=$line.querySelector('img')
+                  const c=Object.assign(document.createElement('canvas'),{width:160,height:180})
+                  const ctx=c.getContext('2d')
+                  ctx.fillStyle='#ff9800';ctx.fillRect(0,0,160,180)
+                  ctx.fillStyle='#1565c0';ctx.fillRect(50,60,60,60)
+                  photo.src=c.toDataURL()
+                  photo.hidden=false;photo.loading='eager'
+                })()""")
+                Thread.sleep(350)
+                js("$line.querySelector('img').click()")
+                val viewer="document.querySelector('dialog.order-photo')"
+                check(js("$viewer.open && !$line.parentElement.open")=="true"){"photo open"}
+                js("$viewer.querySelectorAll('button')[2].click()")
+                check(js("$viewer.querySelector('img').style.transform.includes('scale(1.5)')")=="true"){"zoom"}
+                check(js("$viewer.querySelector('img').offsetWidth>160")=="true"){"fit small photo"}
+                Thread.sleep(250)
+                capture("zoom")
+                check(app.photoVisible)
+                sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                Thread.sleep(400)
+                check(!app.photoVisible)
+                check(js("!$viewer.open && $line.offsetHeight>0 && !$line.parentElement.open")=="true"){"photo back"}
+                js("$ledger.querySelector('[type=search]').dispatchEvent(new Event('input'))")
+            }
+            check(js("$line.querySelector('.order-scheme').innerText.includes('FBS')")=="true"){"scheme"}
+            photoTest()
             val longCopy="$ledger.querySelector('[data-copy-sku^=demo_long]')"
             js("$longCopy.click()")
             Thread.sleep(300)
@@ -471,6 +498,8 @@ class NoticeCheck: Instrumentation() {
                 Thread.sleep(100)
             }
             check(js("$line.offsetHeight>0")=="true"){"buyout card "+js("$ledger.querySelector('[role=status]').innerText")}
+            photoTest()
+            result.putString("photoZoom","PASS order, buyout, zoom, Back")
             js("$line.querySelector('[data-copy-sku]').click()")
             Thread.sleep(350)
             check(js("!$line.parentElement.open")=="true")

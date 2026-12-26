@@ -102,6 +102,7 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
     }
     fun detach(ctx:Context){if(wrapper.baseContext===ctx) wrapper.baseContext=app}
     fun close(){
+        if(app.engine===this)app.photoVisible=false
         running?.finish(0)
         running=null
         closed=true
@@ -122,9 +123,9 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
         if(ready)eval("document.documentElement.classList.toggle('dark',$value)")
         motion()
     }
-    fun dismissProductPicker(onAbsent:()->Unit){
+    fun dismissReportDialog(onAbsent:()->Unit){
         if(!ready || closed){onAbsent();return}
-        web.evaluateJavascript("""(()=>{const picker=document.querySelector('dialog.product-sheet[open]');
+        web.evaluateJavascript("""(()=>{const picker=document.querySelector('dialog.product-sheet[open],dialog.order-photo[open]');
             if(!picker)return false;picker.close();return true})()"""){ result ->
             if(!closed && result!="true")onAbsent()
         }
@@ -261,6 +262,7 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
             }.getOrDefault(false)
         }
         @JavascriptInterface fun savedOrder(token:String):String?=if(closed)null else runCatching{app.inbox.find(keys.space,token)}.getOrNull()
+        @JavascriptInterface fun photoVisible(visible:Boolean){post{app.photoVisible=visible}}
         @JavascriptInterface fun openOrder(token:String){post{app.openOrder(token)}}
         @JavascriptInterface fun orders(){post{app.navigate(0,"orders")}}
         @JavascriptInterface fun allSales(){post{app.navigate(0)}}

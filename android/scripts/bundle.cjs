@@ -12,6 +12,15 @@ function change(input,match,value) {
 // On mobile the operation block only survives completion when a request failed.
 // Preserve diagnostics per source, including failures within a successful order import.
 function compactStatus(name,s){
+  if(name==='daily-orders.js'){
+    s=change(s,'rows.push({...r,m,time:r.orderedAt','rows.push({...r,source,m,time:r.orderedAt')
+    s=change(s,"add(body,'small',[labels[r.source],when(r.time)].filter(Boolean).join(' · '))",
+      "const meta=add(body,'small','');add(meta,'b',labels[r.source]).className='order-scheme';meta.append(' '+when(r.time))")
+  }
+  if(name==='marketplace-orders.js'){
+    s=change(s,'<small class="stock-scheme">${orderSources[row.source]}</small>','')
+    s=change(s,'<span class="table-product-copy"><span class="sku-with-copy">','<span class="table-product-copy"><span class="order-scheme">${orderSources[row.source]}</span><span class="sku-with-copy">')
+  }
   if(name==='marketplace-orders.js'){
     // The Android transport shares one deadline for local and server rate limits.
     s=change(s,"const lastRequest=new Map();","")
