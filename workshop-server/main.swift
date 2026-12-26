@@ -146,9 +146,22 @@ final class Server:NSObject,NSApplicationDelegate {
         guard panel.runModal() == .OK,let url=panel.url else{return}
         let fields=["type","project","account","token","key"]
         guard let data=try? Data(contentsOf:url),data.count<128000,
-              let obj=(try? JSONSerialization.jsonObject(with:data)) as? Dict,
-              fields.allSatisfy({!(obj[$0] as? String ?? "").isEmpty}),obj["type"] as? String=="workshop-phone-v1"
-        else{status.stringValue="Нужен файл workshop-phone.json из настроек Android";return}
+              var obj=(try? JSONSerialization.jsonObject(with:data)) as? Dict else{status.stringValue="Не удалось прочитать файл";return}
+        if obj["type"] as? String=="workshop-reply-v1" {
+            let alert=NSAlert()
+            alert.messageText="Открыть ответ телефона"
+            alert.informativeText="Введите тот же код из 20 цифр, что и на телефоне."
+            let code=NSSecureTextField(frame:NSRect(x:0,y:0,width:300,height:26))
+            alert.accessoryView=code;alert.window.initialFirstResponder=code
+            alert.addButton(withTitle:"Проверить");alert.addButton(withTitle:"Отмена")
+            guard alert.runModal() == .alertFirstButtonReturn else{return}
+            guard let opened=PhoneReply.decode(obj,code:code.stringValue) else{
+                status.stringValue="Неверный код или повреждённый ответ. Подключения не изменены.";return
+            }
+            obj=opened
+        }
+        guard fields.allSatisfy({!(obj[$0] as? String ?? "").isEmpty}),obj["type"] as? String=="workshop-phone-v1"
+        else{status.stringValue="Нужен ответ workshop-phone.json с телефона";return}
         var phone=obj.filter{fields.contains($0.key)}
         var list=phones
         let replacing=i<list.count
@@ -259,7 +272,16 @@ final class Server:NSObject,NSApplicationDelegate {
     }
     @objc func show(){NSApp.activate(ignoringOtherApps:true);win.makeKeyAndOrderFront(nil)}
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{show();return true}
-    func application(_ app:NSApplication,open urls:[URL]){if urls.contains(where:{$0.absoluteString=="workshop-server://open"}){show()}}
+    func application(_ app:NSApplication,open urls:[URL]){
+        guard urls.contains(where:{["workshop-server://open","workshop-server://pair"].contains($0.absoluteString)}) else{return}
+        show()
+        if urls.contains(where:{$0.absoluteString=="workshop-server://pair"}){
+            ui.selector.selectedSegment=1;ui.change()
+            if phones.count>=2{status.stringValue="Уже подключены два телефона. Для обновления выберите «Заменить».";return}
+            guard worker==nil else{status.stringValue="После завершения проверки нажмите «Добавить» в свободной строке.";return}
+            if phoneButtons.indices.contains(phones.count) && NSApp.modalWindow==nil{importPhone(phoneButtons[phones.count][0])}
+        }
+    }
     @objc func auto(_ button:NSButton){
         do{
             if button.state == .on{try SMAppService.mainApp.register()}else{try SMAppService.mainApp.unregister()}

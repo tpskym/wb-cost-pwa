@@ -3,7 +3,7 @@ cd "$(dirname "$0")"
 node bundle.cjs
 app="${APP_PATH:-$HOME/Applications/Мастерская · Сервер.app}"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-swiftc -O main.swift Dashboard.swift -o build/WorkshopServer
+swiftc -O main.swift Dashboard.swift PhoneReply.swift -o build/WorkshopServer
 cp Info.plist "$app/Contents/"
 cp build/WorkshopServer "$app/Contents/MacOS/"
 cp build/server.mjs "$app/Contents/Resources/"
