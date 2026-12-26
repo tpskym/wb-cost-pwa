@@ -26,11 +26,11 @@ const link=document.createElement('link');
 link.rel='stylesheet';link.href='style.css?v=0.2.578';
 document.head.append(link);
 try{
- await import('./app.js?v=0.2.578');
+ await import('./app.js?v=0.2.579');
  document.getElementById('boot').remove();
 }catch(error){
  console.error(error);
- document.getElementById('boot-status').textContent='Не удалось открыть приложение.';
+ document.getElementById('boot-status').textContent=error?.name==='CatalogReadError'?'Не удалось прочитать каталог. Запись заблокирована. Проверьте свободное место и повторите загрузку. Не очищайте данные сайта.':'Не удалось открыть приложение.';
  document.getElementById('boot-retry').hidden=false;
 }
 </script>

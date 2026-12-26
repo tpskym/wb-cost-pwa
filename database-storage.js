@@ -1,13 +1,52 @@
-import {getFile,putFile} from './attachments.js?v=0.2.392';
+import {getFile,openFilesDB} from './attachments.js?v=0.2.392';
+// Compare and replace inside one transaction, including the first write from an empty tab.
+function stamp(record){
+ return record ? record.writeId || record.createdAt || 'legacy' : null;
+}
+async function commitSnapshot(record,expected){
+ const db=await openFilesDB();
+ try{
+  await new Promise((resolve,reject)=>{
+   const tx=db.transaction('files','readwrite'),files=tx.objectStore('files');
+   let failure;
+   tx.oncomplete=()=>resolve();
+   tx.onabort=()=>reject(failure||tx.error||Error('Запись отменена'));
+   const current=files.get(record.id);
+   current.onsuccess=()=>{
+    if(stamp(current.result)!==expected){
+     failure=Error('Каталог изменился в другой вкладке. Откройте Мастерскую заново.');
+     tx.abort();
+     return;
+    }
+    try{files.put(record);}catch(error){failure=error;tx.abort();}
+   };
+  });
+ }finally{db.close();}
+}
 // IndexedDB is the only write target. localStorage is read solely for migration.
-export function createDatabaseStorage({storage=globalThis.localStorage,key='workshop-db-v1',read=getFile,write=putFile,validate=raw=>JSON.parse(raw)}={}){
- let tail=Promise.resolve(),persisted=null,migrationError=null;
+export function createDatabaseStorage({storage=globalThis.localStorage,key='workshop-db-v1',read=getFile,write=commitSnapshot,validate=raw=>JSON.parse(raw)}={}){
+ let tail=Promise.resolve(),persisted=null,migrationError=null,expected=null,readError=null;
  const clearLegacy=()=>{try{storage.removeItem(key);}catch{}};
- const saveRaw=raw=>{const record={id:key+'-main-database',owner:'__main-database',category:'main-database',name:'database.json',createdAt:new Date().toISOString(),blob:new Blob([raw],{type:'application/json'})};const next=tail.catch(()=>{}).then(()=>write(record)).then(()=>{persisted=raw;clearLegacy();return true;});tail=next;return next;};
- return {async loadRaw(){let local=null,record=null,stored=null,corrupt=null;try{local=storage.getItem(key);}catch{}try{record=await read(key+'-main-database');if(record){const raw=await record.blob.text();corrupt=raw;validate(raw);stored=raw;}}catch{}
+ const saveRaw=raw=>{if(readError)return Promise.reject(readError);const record={writeId:crypto.randomUUID(),id:key+'-main-database',owner:'__main-database',category:'main-database',name:'database.json',createdAt:new Date().toISOString(),blob:new Blob([raw],{type:'application/json'})};const next=tail.catch(()=>{}).then(()=>write(record,expected)).then(()=>{expected=stamp(record);persisted=raw;clearLegacy();return true;});tail=next;return next;};
+ return {async loadRaw(){
+ let local=null,record=null,stored=null,corrupt=null,localError;
+ try{local=storage?.getItem(key);}catch(error){localError=error;}
+ try{
+  record=await read(key+'-main-database');
+  expected=stamp(record);
+  if(record!=null){
+   corrupt=await record.blob.text();
+   if(!corrupt?.trim())throw Error('Пустая запись каталога');
+   try{validate(corrupt);stored=corrupt;}catch{/* Keep the original for recovery. */}
+  }else if(localError)throw localError;
+ }catch(cause){
+  readError=Error('Не удалось прочитать каталог. Запись заблокирована.',{cause});
+  readError.name='CatalogReadError';
+  throw readError;
+ }
  let validLocal=false;try{if(local){validate(local);validLocal=true;}}catch{}
  if(stored){let useStored=true;try{const previous=validLocal?JSON.parse(local):null,current=JSON.parse(stored);useStored=!previous||(current.id===previous.id&&Number.isSafeInteger(current.revision)&&Number.isSafeInteger(previous.revision)?current.revision>=previous.revision:Date.parse(record.createdAt)>=Date.parse(previous.updatedAt||0));}catch{}if(useStored){persisted=stored;clearLegacy();return stored;}}
- if(validLocal){persisted=local;try{await saveRaw(local);}catch(error){migrationError=error;}return local;}
+ if(validLocal){persisted=local;if(corrupt!==null)return local;try{await saveRaw(local);}catch(error){migrationError=error;}return local;}
  persisted=local||corrupt;return persisted;},saveRaw,
  get persistedRaw(){return persisted;},get usesIndexedDB(){return true;},get migrationError(){return migrationError;},flush:()=>tail};
 }
