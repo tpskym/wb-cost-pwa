@@ -62,6 +62,131 @@ final class Server:NSObject,NSApplicationDelegate {
         b.title=title;b.bezelStyle = .rounded;b.target=self;b.action=action
         win.contentView?.addSubview(b)
     }
+    var phones:[Dict] {
+        guard let item=entries["phone"] else{return []}
+        return item["devices"] as? [Dict] ?? [item]
+    }
+    var ready:Bool {entries.count==3 && !phones.isEmpty}
+    var phoneLabels=[NSTextField](),phoneStates=[NSTextField]()
+    var phoneButtons=[[NSButton]]()
+    func installPhones(){
+        caption(ui.setup,"Телефоны",30,218,360,16,.semibold,24)
+        for i in 0..<2 {
+            let y=172-49*i
+            phoneLabels.append(caption(ui.setup,"",30,y+7,155,14,.medium))
+            phoneStates.append(caption(ui.setup,"",188,y+7,196,12))
+            let buttons=[NSButton(),NSButton(),NSButton()]
+            for (j,b) in buttons.enumerated(){
+                b.tag=i
+                button(b,["Добавить…","Тест","Удалить"][j],[383,509,593][j],y,[124,82,108][j],[#selector(importPhone(_:)),#selector(testPhone(_:)),#selector(removePhone(_:))][j])
+                ui.setup.addSubview(b)
+            }
+            phoneButtons.append(buttons)
+        }
+    }
+    func paintPhones(){
+        for i in 0..<2 {
+            let present=i<phones.count,buttons=phoneButtons[i]
+            let name=present ? phones[i]["label"] as? String:nil
+            phoneLabels[i].stringValue="№\(i+1)  "+(name ?? "Телефон \(i+1)")
+            let label=phoneStates[i]
+            label.textColor = .secondaryLabelColor
+            label.stringValue=present ? "Ожидает проверки":"Не подключён"
+            label.toolTip=nil
+            if present,let row=ui.history.latest("phone"+String(i)),row.time.timeIntervalSince1970 >= (phones[i]["since"] as? Double ?? 0){
+                label.stringValue=(row.ok ? "✓ ":"! ")+row.message
+                label.toolTip=row.stamp+" · "+row.message
+                if PollSchedule.fresh(row,at:Date()){label.textColor=row.ok ? .systemGreen:.systemOrange}
+            }
+            buttons[0].title=present ? "Заменить…":"Добавить…"
+            buttons[0].isHidden=i>phones.count
+            buttons[1].isHidden = !present
+            buttons[2].isHidden = !present
+            for b in buttons{b.isEnabled=worker==nil}
+            buttons[1].isEnabled=ready && worker==nil
+        }
+        test.title=phones.count>1 ? "Тест на оба":"Тест на телефон"
+    }
+    func savePhones(_ list:[Dict]){
+        let record:Dict=["devices":list]
+        guard store("phone",record) else{status.stringValue="Не удалось сохранить телефоны в Связке ключей";return}
+        entries["phone"]=record
+        if list.isEmpty && timer != nil{toggle()}
+        refresh()
+        status.stringValue="Телефонов подключено: "+String(list.count)
+        if ready && timer != nil {run(false)}
+    }
+    @objc func testPhone(_ button:NSButton){run(true,selected:button.tag)}
+    @objc func removePhone(_ button:NSButton){
+        let i=button.tag
+        guard worker==nil,phones.indices.contains(i) else{return}
+        let alert=NSAlert()
+        alert.messageText="Отключить "+phoneLabels[i].stringValue+"?"
+        alert.informativeText=phones.count==1 ? "Проверки остановятся до подключения телефона.":"Другой телефон продолжит получать уведомления."
+        alert.addButton(withTitle:"Отмена");alert.addButton(withTitle:"Отключить")
+        guard alert.runModal() == .alertSecondButtonReturn,worker==nil else{return}
+        var list=phones
+        list.remove(at:i)
+        if i<list.count{list[i]["since"]=Date().timeIntervalSince1970}
+        savePhones(list)
+    }
+    @objc func importPhone(_ button:NSButton){
+        let i=button.tag
+        guard worker==nil,i<=phones.count else{return}
+        guard entries["keys"] != nil,entries["service"] != nil else{status.stringValue="Сначала добавьте доступы и ключ Firebase";return}
+        // Never overwrite an unreadable Keychain item after a denied permission.
+        if entries["phone"]==nil {
+            var q=query("phone")
+            q[kSecReturnAttributes as String]=true
+            guard SecItemCopyMatching(q as CFDictionary,nil)==errSecItemNotFound else{status.stringValue="Перезапустите сервер и разрешите доступ к Связке ключей";return}
+        }
+        let panel=NSOpenPanel()
+        panel.title="Выберите workshop-phone.json с телефона №\(i+1)"
+        panel.allowedContentTypes=[.json];panel.canChooseDirectories=false
+        guard panel.runModal() == .OK,let url=panel.url else{return}
+        let fields=["type","project","account","token","key"]
+        guard let data=try? Data(contentsOf:url),data.count<128000,
+              let obj=(try? JSONSerialization.jsonObject(with:data)) as? Dict,
+              fields.allSatisfy({!(obj[$0] as? String ?? "").isEmpty}),obj["type"] as? String=="workshop-phone-v1"
+        else{status.stringValue="Нужен файл workshop-phone.json из настроек Android";return}
+        var phone=obj.filter{fields.contains($0.key)}
+        var list=phones
+        let replacing=i<list.count
+        if list.indices.contains(where:{$0 != i && list[$0]["token"] as? String == phone["token"] as? String}){
+            status.stringValue="Этот телефон уже подключён. Для обновления выберите «Заменить» в его строке.";return
+        }
+        let prompt=NSAlert()
+        prompt.messageText=replacing ? "Заменить "+phoneLabels[i].stringValue+"?":"Добавить телефон №\(i+1)?"
+        prompt.informativeText="Название телефона на этом Mac"
+        let field=NSTextField(frame:NSRect(x:0,y:0,width:270,height:26))
+        field.stringValue=(replacing ? list[i]["label"] as? String:nil) ?? "Телефон \(i+1)"
+        prompt.accessoryView=field;prompt.window.initialFirstResponder=field
+        prompt.addButton(withTitle:replacing ? "Заменить":"Добавить");prompt.addButton(withTitle:"Отмена")
+        guard prompt.runModal() == .alertFirstButtonReturn else{return}
+        guard worker==nil else{status.stringValue="Дождитесь окончания проверки и повторите";return}
+        let title=field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
+        phone["label"]=title.isEmpty ? "Телефон \(i+1)":String(title.prefix(18))
+        phone["since"]=Date().timeIntervalSince1970
+        if replacing{list[i]=phone}else{list.append(phone)}
+        var config:Dict=entries
+        config["phone"]=["devices":list]
+        guard validRegistration(config) else{status.stringValue="Проверьте проект Firebase и кабинеты WB и Ozon. Телефоны не изменены.";return}
+        savePhones(list)
+    }
+    func validRegistration(_ config:Dict)->Bool {
+        let p=Process(),input=Pipe()
+        p.executableURL=URL(fileURLWithPath:"/opt/homebrew/bin/node")
+        p.arguments=[Bundle.main.path(forResource:"server",ofType:"mjs")!,"validate"]
+        p.environment=["PATH":"/usr/bin:/bin"]
+        p.standardInput=input;p.standardOutput=FileHandle.nullDevice;p.standardError=FileHandle.nullDevice
+        do{
+            let data=try JSONSerialization.data(withJSONObject:config)
+            try p.run()
+            try input.fileHandleForWriting.write(contentsOf:data);try input.fileHandleForWriting.close()
+            p.waitUntilExit()
+            return p.terminationStatus==0
+        }catch{if p.isRunning{p.terminate()};return false}
+    }
     func applicationDidFinishLaunching(_ note:Notification){
         win.title="Мастерская · Сервер";win.center();win.isReleasedWhenClosed=false
         icon.button?.target=self;icon.button?.action=#selector(show)
@@ -70,31 +195,34 @@ final class Server:NSObject,NSApplicationDelegate {
         caption(root,"07:00–23:59 МСК · каждые 2 мин, ночью · каждые 20 мин",25,526,414,13).textColor = .secondaryLabelColor
         ui.install(root)
         for (i,key) in names.enumerated(){
-            let y=285-i*54
+            let y=300-i*48
             entries[key]=read(key)
-            caption(ui.setup,["Доступы WB и Ozon","Ключ сервера Firebase","Файл телефона"][i],30,y+7,230,14,.medium)
+            if key=="phone"{continue}
+            caption(ui.setup,["Доступы WB и Ozon","Ключ сервера Firebase"][i],30,y+7,230,14,.medium)
             labels[key]=caption(ui.setup,"",282,y+7,160)
             let b=NSButton();b.tag=i
             button(b,i==0 ? "Вставить":"Выбрать файл…",488,y,213,#selector(load(_:)))
             ui.setup.addSubview(b)
         }
+        installPhones()
         let login=NSButton(checkboxWithTitle:"Открывать при входе в macOS",target:self,action:#selector(auto(_:)))
         login.state=SMAppService.mainApp.status == .enabled ? .on:.off
-        login.frame=NSRect(x:30,y:129,width:460,height:28);ui.setup.addSubview(login)
+        login.frame=NSRect(x:30,y:86,width:460,height:28);ui.setup.addSubview(login)
         status.frame=NSRect(x:26,y:53,width:684,height:25)
         status.font=NSFont.systemFont(ofSize:13);root.addSubview(status)
         button(power,"Запустить",18,11,166,#selector(toggle))
         button(test,"Тест на телефон",187,11,176,#selector(probe))
         button(NSButton(),"Завершить",568,11,149,#selector(quit))
-        if entries.count<3{ui.selector.selectedSegment=1;ui.change()}
+        if !ready{ui.selector.selectedSegment=1;ui.change()}
         refresh()
         Timer.scheduledTimer(withTimeInterval:30,repeats:true){[weak self] _ in self?.paint()}
-        if entries.count==3 && UserDefaults.standard.bool(forKey:"running"){toggle()}else{show()}
+        if ready && UserDefaults.standard.bool(forKey:"running"){toggle()}else{show()}
     }
     func paint(){
+        paintPhones()
         for (key,tile) in ui.tiles{
             let field=key=="wb" ? "wbToken":"ozonClient"
-            let configured=key=="firebase" ? entries["service"] != nil && entries["phone"] != nil : !(entries["keys"]?[field] as? String ?? "").isEmpty
+            let configured=key=="firebase" ? entries["service"] != nil && !phones.isEmpty : !(entries["keys"]?[field] as? String ?? "").isEmpty
             tile.paint(ui.history.latest(key),configured:configured)
         }
     }
@@ -125,8 +253,8 @@ final class Server:NSObject,NSApplicationDelegate {
         }
         icon.button?.image=NSImage(systemSymbolName:timer==nil ? "bell.slash":"bell.badge",accessibilityDescription:"Сервер Мастерской")
         power.title=timer==nil ? "Запустить":"Остановить"
-        power.isEnabled=entries.count==3;test.isEnabled=entries.count==3 && worker==nil
-        if entries.count<3{status.stringValue="Добавьте недостающие доступы в настройках."}
+        power.isEnabled=ready;test.isEnabled=ready && worker==nil
+        if !ready{status.stringValue="Добавьте недостающие доступы в настройках."}
         else if timer==nil && worker==nil{status.stringValue="Готов к запуску"}
     }
     @objc func show(){NSApp.activate(ignoringOtherApps:true);win.makeKeyAndOrderFront(nil)}
@@ -141,6 +269,7 @@ final class Server:NSObject,NSApplicationDelegate {
     }
     @objc func load(_ button:NSButton){
         guard timer==nil && worker==nil else{status.stringValue="Сначала остановите проверку";return}
+        guard button.tag==0 || button.tag==1 else{return}
         let key=names[button.tag]
         let data:Data?
         if key=="keys"{data=NSPasteboard.general.string(forType:.string)?.data(using:.utf8)}
@@ -150,9 +279,9 @@ final class Server:NSObject,NSApplicationDelegate {
             data=try? Data(contentsOf:url)
         }
         guard let d=data,d.count<128000,let obj=(try? JSONSerialization.jsonObject(with:d)) as? Dict,
-              obj["type"] as? String == ["workshop-api-credentials","service_account","workshop-phone-v1"][button.tag]
+              obj["type"] as? String == ["workshop-api-credentials","service_account"][button.tag]
         else{status.stringValue="Неверный формат. Проверьте выбранный источник.";return}
-        let fields=[["type","version","wbToken","ozonClient","ozonKey"],["type","project_id","client_email","private_key"],["type","project","account","token","key"]][button.tag]
+        let fields=[["type","version","wbToken","ozonClient","ozonKey"],["type","project_id","client_email","private_key"]][button.tag]
         let filtered=obj.filter{fields.contains($0.key)}
         guard filtered.count==fields.count,store(key,filtered) else{status.stringValue="Не удалось сохранить. Проверьте данные и Связку ключей.";return}
         entries[key]=filtered;refresh()
@@ -187,9 +316,9 @@ final class Server:NSObject,NSApplicationDelegate {
         UserDefaults.standard.set(timer != nil,forKey:"running")
     }
     @objc func probe(){run(true)}
-    func run(_ sample:Bool){
+    func run(_ sample:Bool,selected:Int?=nil){
         guard worker==nil else{if !sample{pending=true};return}
-        guard entries.count==3 else{return}
+        guard ready else{return}
         let p=Process(),input=Pipe(),output=Pipe()
         p.executableURL=URL(fileURLWithPath:"/opt/homebrew/bin/node")
         p.arguments=[Bundle.main.path(forResource:"server",ofType:"mjs")!,sample ? "test":"check"]
@@ -207,8 +336,9 @@ final class Server:NSObject,NSApplicationDelegate {
         do{
             try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
             var config:Dict=entries
+            if let selected=selected{config["selected"]=selected}
             let last=ui.history.latest("firebase")
-            config["verify"]=last?.ok != true || Date().timeIntervalSince(last?.time ?? .distantPast)>900
+            config["verify"]=phones.indices.contains{(ui.history.latest("phone"+String($0))?.time.timeIntervalSince1970 ?? 0) <= (phones[$0]["since"] as? Double ?? 0)} || last?.ok != true || Date().timeIntervalSince(last?.time ?? .distantPast)>900
             let data=try JSONSerialization.data(withJSONObject:config)
             try p.run();worker=p;refresh()
             status.stringValue=sample ? "Отправляю тест…":"Проверяю площадки…"

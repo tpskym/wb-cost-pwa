@@ -25,7 +25,7 @@ struct Record:Codable {
     let service:String
     let ok:Bool
     let message:String
-    var name:String {["wb":"WB","ozon":"Ozon","firebase":"Firebase","server":"Сервер"][service] ?? "Сервер"}
+    var name:String {["wb":"WB","ozon":"Ozon","firebase":"Firebase","server":"Сервер","phone0":"Телефон 1","phone1":"Телефон 2"][service] ?? "Сервер"}
     var stamp:String {Self.format.string(from:time)}
     static let format:DateFormatter={let f=DateFormatter();f.dateFormat="dd.MM   HH:mm:ss";return f}()
 }
@@ -98,9 +98,9 @@ final class Dashboard {
         scroll.hasVerticalScroller=true;scroll.autohidesScrollers=true;scroll.drawsBackground=false
         home.addSubview(scroll)
         caption(setup,"Подключения",30,382,540,20,.semibold,30)
-        caption(setup,"Для замены доступов остановите сервер. Ключи хранятся в Связке ключей macOS.",30,350,662).textColor = .secondaryLabelColor
-        caption(setup,"Пока Mac подключён к питанию, работающий сервер предотвращает сон.",30,85,665).textColor = .secondaryLabelColor
-        caption(setup,"Закрытие окна оставит сервер в строке меню. Вернуться можно через колокольчик.",30,58,665).textColor = .secondaryLabelColor
+        caption(setup,"Телефон можно добавить без остановки сервера. Ключи хранятся в Связке ключей macOS.",30,350,662).textColor = .secondaryLabelColor
+        caption(setup,"Пока Mac подключён к питанию, работающий сервер предотвращает сон.",30,51,665).textColor = .secondaryLabelColor
+        caption(setup,"Закрытие окна оставит сервер в строке меню. Вернуться можно через колокольчик.",30,26,665).textColor = .secondaryLabelColor
         change();draw()
     }
     @objc func change(){setup.isHidden=selector.selectedSegment==0;home.isHidden = !setup.isHidden}

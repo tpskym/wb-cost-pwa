@@ -164,6 +164,52 @@ export async function resolveBuyoutProducts(events,db,sales,keys,api=marketReque
  }
 }
 
+// The old single phone record is still valid. Only opaque recipient ids go to disk.
+export function recipients(config){
+ const list=config.phone?.devices??[config.phone]
+ if(!Array.isArray(list)||!list.length||list.length>2)throw Error('phone')
+ const seen=new Set()
+ for(const phone of list){
+  validate({...config,phone})
+  if(typeof phone.token!=='string'||!phone.token.trim()||seen.has(phone.token))throw Error('phone')
+  seen.add(phone.token)
+ }
+ return list
+}
+export function fanout(phones,db,save,deliver){
+ const targets=phones.map((p,index)=>({id:hash(p.token),index,send:deliver(p),ok:true,count:0}))
+ const pending=db.phonePending??={}
+ const persist=()=>{if(save(json(db))===false)throw Error('storage')}
+ const send=async(event,selected=null)=>{
+  const key=event&&event.source!=='test'?hash(event.source+':'+event.id):null
+  const active=targets.filter(t=>selected===null||selected===t.index)
+  if(!active.length)throw Error('phone')
+  if(key&&!pending[key]){pending[key]=active.map(t=>t.id);persist()}
+  const wanted=active.filter(t=>!key||pending[key].includes(t.id))
+  const jobs=wanted.map(async t=>{
+   if(!t.ok)return
+   try{
+    t.mode=await t.send(event)
+    t.count++
+   }catch(e){t.ok=false;t.error=reason(e);return}
+   if(key){
+    pending[key]=pending[key].filter(id=>id!==t.id)
+    persist()
+   }
+  })
+  const results=await Promise.allSettled(jobs)
+  if(results.some(r=>r.status==='rejected'))throw Error('storage')
+  return wanted.every(t=>t.ok)
+ }
+ // Retain a completed marker until the source queue has committed the removal.
+ function prune(){
+  const live=new Set([...(db.orderOutbox??[]),...(db.buyoutWatch?.queue??[])].map(o=>hash(o.key)))
+  for(const key of Object.keys(pending))if(!live.has(key))delete pending[key]
+  persist()
+ }
+ return {send,targets,prune}
+}
+
 export async function cycle(db,keys,save,send,read=orderRequest,api=marketRequest,report=()=>{}){
  read=monitoredRead(read,db,save)
  const events=[],errors=[]
@@ -214,12 +260,19 @@ export async function cycle(db,keys,save,send,read=orderRequest,api=marketReques
  await resolveBuyoutProducts(buyouts,db,sales,keys,api)
  alerts.buyouts(buyouts)
  await alerts.drain()
- let sent=0
+ let sent=0,partial=false
  for(const event of events){
-  try{await send(event)}catch(e){report('firebase',false,reason(e)+' · принято '+sent+' из '+events.length);errors.push('Firebase');break}
+  try{
+   if(await send(event)===false){
+    partial=true
+    if(!errors.includes('Firebase'))errors.push('Firebase')
+    continue
+   }
+  }catch(e){report('firebase',false,reason(e)+' · принято '+sent+' из '+events.length);errors.push('Firebase');break}
   alerts.delivered(event.source+':'+event.id,true);sent++
  }
  if(sent&&sent===events.length)report('firebase',true,'Принято уведомлений · '+sent)
+ if(sent<events.length&&partial)report('firebase',false,'Принято всеми · '+sent+' из '+events.length)
  return {sent,errors}
 }
 const results=[]
@@ -229,41 +282,49 @@ async function run(){
  let input=''
  for await(const part of process.stdin)input+=part
  const config=JSON.parse(input)
- try{validate(config)}catch{report('server',false,'Проверьте ключи, проект и кабинет телефона');return}
- const deliver=sender(config)
- let embedded=0,linked=0
- const previews=new Map()
- const send=async event=>{
-  const address=event?.lines?.[0]?.imageUrl
-  if(!event)return deliver(null)
-  if(address&&!previews.has(address))previews.set(address,await thumbnail(address).catch(()=>undefined))
-  const prepared={...event,preview:previews.get(address)}
-  const mode=await deliver(prepared)
-  if(mode==='preview')embedded++
-  else if(mode==='link')linked++
- }
- if(process.argv[2]==='test'){
-  try{
-   await send({source:'test',id:randomBytes(8).toString('hex'),lines:[{sku:'TEST',name:'Связь с Mac',quantity:1,price:0,currency:'RUB'}],total:'Тест'})
-   report('firebase',true,'Тест принят Firebase')
-  }catch(e){report('firebase',false,'Тест · '+reason(e))}
-  return
- }
- const file=config.phone.account+'.json'
+ if(process.argv[2]==='validate'){process.exitCode=1;recipients(config);process.exitCode=0;return}
+ let phones
+ try{phones=recipients(config)}catch{report('server',false,'Проверьте ключи, проект и кабинет телефонов');return}
+ const sample=process.argv[2]==='test'
+ const file=phones[0].account+'.json'
  const save=s=>{
   try{fs.writeFileSync(file+'.tmp',s,{mode:0o600});fs.renameSync(file+'.tmp',file);return true}
   catch{throw Error('storage')}
  }
- const db=fs.existsSync(file)?JSON.parse(fs.readFileSync(file)):{alertsSince:Date.now(),orderSnapshots:[],products:[]}
- save(json(db))
- const {sent}=await cycle(db,config.keys,save,send,orderRequest,marketRequest,report)
- const delivery=results.find(r=>r.service==='firebase')
- if(delivery&&sent)delivery.message+=' · миниатюр '+embedded+' · только ссылок '+linked+' · без фото '+(sent-embedded-linked)
- if(!delivery&&config.verify){
-  try{await send(null);report('firebase',true,'Проверка API без отправки')}
-  catch(e){report('firebase',false,'Проверка API · '+reason(e))}
+ const db=sample?{}:fs.existsSync(file)?JSON.parse(fs.readFileSync(file)):{alertsSince:Date.now(),orderSnapshots:[],products:[]}
+ const group=fanout(phones,db,save,phone=>sender({phone,service:config.service}))
+ const previews=new Map()
+ let embedded=0,linked=0
+ const send=async event=>{
+  const address=event.lines?.[0]?.imageUrl
+  if(address&&!previews.has(address))previews.set(address,await thumbnail(address).catch(()=>undefined))
+  const preview=previews.get(address)
+  const ok=await group.send({...event,preview})
+  if(ok){if(preview)embedded++;else if(address)linked++}
+  return ok
+ }
+ let sent=0
+ if(sample){
+  await group.send({source:'test',id:randomBytes(8).toString('hex'),lines:[{sku:'TEST',name:'Связь с Mac',quantity:1,price:0,currency:'RUB'}],total:'Тест'},config.selected??null)
+ }else{
+  save(json(db))
+  ;({sent}=await cycle(db,config.keys,save,send,orderRequest,marketRequest,report))
+  group.prune()
+  if(!results.some(r=>r.service==='firebase')&&config.verify)await group.send(null)
+ }
+ const checked=group.targets.filter(t=>t.count||!t.ok)
+ if(checked.length){
+  const summary=checked.map(t=>'№'+(t.index+1)+' '+(t.ok?'ОК':t.error)).join(' · ')
+  const ok=checked.every(t=>t.ok)
+  const delivery=results.find(r=>r.service==='firebase')
+  if(delivery){
+   if(ok)delivery.message+=' · миниатюр '+embedded+' · только ссылок '+linked+' · без фото '+(sent-embedded-linked)
+   delivery.message+=' · '+summary
+  }else report('firebase',ok,(sample?'Тест Firebase':'Проверка API без отправки')+' · '+summary)
+  for(const t of checked)report('phone'+t.index,t.ok,t.ok?(sample?'Тест принят':sent||!ok?'Принято · '+t.count:'API доступен'):t.error)
  }
  return sent
+
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)
  run().catch(e=>{report('server',false,reason(e))}).then(sent=>console.log(json({results,sent:sent??0})))

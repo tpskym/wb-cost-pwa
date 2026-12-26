@@ -169,3 +169,68 @@ await resolveBuyoutProducts([wbMissing],{},[{saleID:'S1',nmId:42}],keys,async()=
 assert.equal(wbMissing.row.sku,'TEST-WB')
 assert.equal(wbMissing.row.imageUrl,'https://basket-01.wbbasket.ru/test.jpg')
 console.log('PASS · SKU only, matching by source, exact product, original amount, dedup, offline fallback, ambiguous history, WB nmId')
+
+// Two phones, including upgrade from a single legacy registration.
+{
+ const {fanout,recipients}=await import('./build/server.mjs')
+ const other={...phone,token:'second',key:randomBytes(32).toString('base64')}
+ const devices=[phone,other]
+ const cfg=list=>({keys,service,phone:{devices:list}})
+ assert.deepEqual(recipients({keys,service,phone}),[phone])
+ assert.deepEqual(recipients(cfg(devices)),devices)
+ for(const bad of [phone,{...other,project:'wrong'},{...other,account:'wrong'},{...other,key:'bad'}]){
+  assert.throws(()=>recipients(cfg([phone,bad])))
+ }
+ for(const [list,code] of [[devices,0],[[phone,phone],1],[[phone,{...other,account:'wrong'}],1]]){
+  const res=spawnSync(process.execPath,['build/server.mjs','validate'],{input:JSON.stringify(cfg(list)),encoding:'utf8'})
+  assert.equal(res.status,code)
+  assert.ok(!res.stdout.includes(phone.token))
+ }
+ const counts=[[],[]]
+ let snapshot
+ const write=s=>{snapshot=s;return true}
+ const checkBoth=async bad=>{
+  const data=snapshot?JSON.parse(snapshot):{orderSnapshots:[],products:db.products,alertsSince:Date.now()-40000}
+  const group=fanout(devices,data,write,p=>async e=>{
+   const i=devices.indexOf(p)
+   if(bad===i)throw Error('FCM 404')
+   const m=packet(p,e).message
+   assert.equal(m.token,p.token)
+   const buf=Buffer.from(m.data.box,'base64')
+   const dec=createDecipheriv('aes-256-gcm',Buffer.from(p.key,'base64'),buf.subarray(0,12))
+   dec.setAuthTag(buf.subarray(-16))
+   const restored=JSON.parse(Buffer.concat([dec.update(buf.subarray(12,-16)),dec.final()]))
+   assert.equal(restored.id,e.id)
+   counts[i].push(e.source)
+  })
+  const result=await cycle(data,keys,write,group.send,read,api)
+  group.prune()
+  assert.ok(!snapshot.includes(other.key))
+  return result
+ }
+ for(const bad of [0,1]){
+  counts.forEach(a=>a.length=0);snapshot=null;live=false
+  await checkBoth();live=true
+  assert.equal((await checkBoth(bad)).sent,0)
+  assert.equal(counts[bad].length,0)
+  assert.equal(counts[1-bad].length,4)
+  assert.equal(Object.keys(JSON.parse(snapshot).phonePending).length,4)
+  assert.equal((await checkBoth()).sent,4)
+  assert.equal((await checkBoth()).sent,0)
+  for(const a of counts)assert.deepEqual(a.sort(),['ozon-buyout','ozon-fbs','wb-buyout','wb-fbw'])
+  assert.deepEqual(JSON.parse(snapshot).phonePending,{})
+ }
+ let active=0,peak=0
+ const probes=[]
+ const mock=fanout(devices,{},()=>{throw Error('probe must not persist')},p=>async()=>{
+  probes.push(p.token);active++;peak=Math.max(peak,active)
+  await new Promise(resolve=>setTimeout(resolve,5));active--
+ })
+ await mock.send({source:'test'},1)
+ assert.deepEqual(probes,[other.token])
+ await mock.send({source:'test'})
+ assert.equal(peak,2)
+ await mock.send(null)
+ assert.equal(probes.length,5)
+ console.log('PASS · two phones, concurrent send, per-phone encryption, isolated failures and retries on restart, single/all tests, legacy and duplicate validation')
+}
