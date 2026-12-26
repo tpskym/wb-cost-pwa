@@ -89,7 +89,16 @@ internal class Vault(context:Context) {
                 .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build())
         }.generateKey()
     }
-    fun read():Keys = readData("keys.enc")?.let{ Keys.parse(it,saved=true) } ?: Keys()
+    fun read():Keys = readData("keys.enc")?.let{
+        val value=JSONObject(it)
+        value.remove("phone")
+        Keys.parse(value.toString(),saved=true)
+    } ?: Keys()
+    fun readPhone():JSONObject?{
+        val value=readData("keys.enc")?.let{JSONObject(it)}
+        if(value?.has("phone")==true)return value.optJSONObject("phone")
+        return readData("mac.enc")?.let{JSONObject(it)}
+    }
     fun readData(name:String):String? {
         val file=AtomicFile(File(directory,name))
         if(!file.baseFile.exists()) return null
@@ -98,7 +107,11 @@ internal class Vault(context:Context) {
         c.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,data.copyOfRange(0,12)))
         return String(c.doFinal(data,12,data.size-12))
     }
-    fun write(keys:Keys) = writeData("keys.enc",keys.encode().toString())
+    // Commit accounts and registration in one encrypted AtomicFile, including explicit disconnects.
+    fun write(keys:Keys,phone:JSONObject?){
+        writeData("keys.enc",keys.encode().put("phone",phone?:JSONObject.NULL).toString())
+        runCatching{AtomicFile(File(directory,"mac.enc")).delete()}
+    }
     fun writeData(name:String,value:String) {
         val file=AtomicFile(File(directory,name))
         val c=Cipher.getInstance("AES/GCM/NoPadding")

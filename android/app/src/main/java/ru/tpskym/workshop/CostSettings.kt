@@ -48,14 +48,11 @@ internal fun readCostText(input:InputStream):String {
 internal fun CostImport(app:Workshop,request:CostRequest){
     var error by remember { mutableStateOf("") }
     var candidate by remember { mutableStateOf<Pair<String,Int>?>(null) }
+    var combined by remember{mutableStateOf<org.json.JSONObject?>(null)}
     var firebase by remember { mutableStateOf<Pair<String,String>?>(null) }
     var saving by remember { mutableStateOf(false) }
     fun close(){if(app.costRequest===request && !saving)app.costRequest=null}
     LaunchedEffect(request){
-        if(app.keys.wb.isEmpty()&&app.keys.client.isEmpty()){
-            error="Сначала подключите WB или Ozon в настройках, затем повторите импорт."
-            return@LaunchedEffect
-        }
         val text=withContext(Dispatchers.IO){
             runCatching {
                 request.uri?.let{uri->
@@ -69,6 +66,18 @@ internal fun CostImport(app:Workshop,request:CostRequest){
             return@LaunchedEffect
         }
         val obj=runCatching{org.json.JSONObject(text)}.getOrNull()
+        if(obj?.optString("type")=="workshop-setup-v1"){
+            combined=obj
+            return@LaunchedEffect
+        }
+        if(obj?.optString("type")=="workshop-reply-v1"){
+            error="Откройте этот ответ на Mac через «Принять ответ телефона»."
+            return@LaunchedEffect
+        }
+        if(app.keys.wb.isEmpty()&&app.keys.client.isEmpty()){
+            error="Сначала подключите WB или Ozon в настройках, затем повторите импорт."
+            return@LaunchedEffect
+        }
         if(obj?.has("project_info")==true || obj?.has("private_key")==true || obj?.optString("type")=="workshop-phone-v1"){
             when {
                 obj.has("private_key")->error="Это закрытый ключ сервера. Не передавайте его на телефон."
@@ -86,6 +95,7 @@ internal fun CostImport(app:Workshop,request:CostRequest){
                 else "Нужен файл из «Себестоимость → Скачать себестоимость для Android». Данные не изменены."
         }
     }
+    combined?.let{PhoneSetupDialog(app,request,it);return}
     firebase?.let{(raw,project)->
         var connected by remember { mutableStateOf(false) }
         AlertDialog(onDismissRequest=::close,

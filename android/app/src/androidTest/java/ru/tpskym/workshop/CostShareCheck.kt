@@ -98,5 +98,42 @@ internal fun Instrumentation.checkCostShare(app:Workshop) {
         app.startActivity(share("application/json"))
         click("Закрыть")
         check(MacLink.config==null && JSONObject(file.readText()).getJSONObject("unitCosts").getJSONArray("items").toString()==items.toString())
+        // An optional synthetic fixture from the real web exporter, never a live account.
+        val vector=File(app.cacheDir,"setup-fixture.json")
+        if(vector.exists()){
+            val fixture=JSONObject(vector.readText())
+            vector.delete()
+            val json=fixture.getJSONObject("file")
+            val code=fixture.getString("code")
+            val fresh=JSONObject(json.toString().replace("workshop-setup-v1","workshop-reply-v1"))
+            check(runCatching{PhoneSetup.open(app,fresh,code)}.isFailure)
+            check(runCatching{PhoneSetup.open(app,json,code.map{if(it=='0')'1' else '0'}.joinToString(""))}.isFailure)
+            val parsed=PhoneSetup.open(app,json,code)
+            check(parsed.valid() && parsed.project=="demo-test" && parsed.keys==Keys("demo-WB","42","demo-Ozon","demo-ads","demo-secret"))
+            val answer=parsed.reply(fake)
+            val store=app.vault
+            val old=store.readData("keys.enc")
+            val legacy=store.readData("mac.enc")
+            try{
+                store.writeData("keys.enc",keys.encode().toString())
+                store.writeData("mac.enc",fake.toString())
+                check(store.readPhone()?.getString("token")=="test-address")
+                store.write(parsed.keys,fake)
+                check(store.read()==parsed.keys && store.readPhone()?.getString("token")=="test-address")
+                store.write(parsed.keys,null)
+                check(store.readPhone()==null && store.read()==parsed.keys)
+            }finally{
+                if(old!=null)store.writeData("keys.enc",old) else android.util.AtomicFile(File(app.noBackupFilesDir,"keys.enc")).delete()
+                if(legacy!=null)store.writeData("mac.enc",legacy) else android.util.AtomicFile(File(app.noBackupFilesDir,"mac.enc")).delete()
+            }
+            check(!answer.contains("test-address")&&!answer.contains("test-secret"))
+            File(app.cacheDir,"reply-fixture.json").writeText(answer)
+            runOnMainSync{app.keys=Keys()}
+            write(json.toString())
+            app.startActivity(share("application/json"))
+            click("Отмена")
+            Thread.sleep(400)
+            check(!app.keys.ready && MacLink.config==null)
+        }
     }finally{resolver.delete(uri,null,null)}
 }

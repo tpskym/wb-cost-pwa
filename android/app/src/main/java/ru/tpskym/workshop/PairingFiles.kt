@@ -29,7 +29,7 @@ class PairingFiles:ContentProvider(){
             val name=if(setup)"google-services.json" else "workshop-phone.json"
             val uri=Uri.Builder().scheme("content").authority(app.packageName+".pairing")
                 .appendPath(UUID.randomUUID().toString()).appendPath(name).build()
-            val bytes=(if(setup)PairingFiles.setup(app.packageName,o) else MacLink.export(o)).toByteArray()
+            val bytes=(if(setup)PairingFiles.setup(app.packageName,o) else MacLink.response(o)).toByteArray()
             val ttl=600000L
             current=Ticket(uri,bytes,SystemClock.elapsedRealtime()+ttl)
             Handler(Looper.getMainLooper()).postDelayed({

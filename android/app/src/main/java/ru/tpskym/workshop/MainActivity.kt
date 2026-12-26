@@ -82,10 +82,12 @@ class Workshop: Application() {
         tab=target
         if(keys.ready && tab!=2) reports().show(tab,salesDetail?:report,openDaily,month)
     }
-    internal fun importKeys(k:Keys) {
-        if(k.space!=keys.space)MacLink.disconnect(this)
-        vault.write(k)
-        costRequest=null
+    internal fun importKeys(k:Keys,registration:org.json.JSONObject?=null) {
+        val keepSetup=registration!=null
+        val changed=k.space!=keys.space
+        vault.write(k,registration?:MacLink.config?.takeUnless{changed})
+        if(changed)MacLink.forget()
+        if(!keepSetup)costRequest=null
         HistoryNotice.clear(this)
         OrderNotice.clear(this)
         WidgetFeedback.reset()
@@ -94,7 +96,7 @@ class Workshop: Application() {
         keys=k
         vaultError=false
         refreshWidgets()
-        navigate(0)
+        navigate(if(keepSetup)2 else 0)
     }
 }
 
@@ -112,7 +114,7 @@ class MainActivity: ComponentActivity() {
     internal fun allowInstall(){
         sourcePermission.launch(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,android.net.Uri.parse("package:"+packageName)))
     }
-    private fun offerOrderPermission(){
+    internal fun offerOrderPermission(){
         if(android.os.Build.VERSION.SDK_INT<33 || (app.keys.wb.isBlank() && app.keys.client.isBlank()))return
         val prefs=getSharedPreferences("alerts",MODE_PRIVATE)
         if(!prefs.getBoolean("asked",false)){

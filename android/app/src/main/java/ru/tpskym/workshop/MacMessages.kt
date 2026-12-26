@@ -21,7 +21,6 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 internal object MacLink {
-    private const val file="mac.enc"
     var config by mutableStateOf<JSONObject?>(null)
         private set
     var stale by mutableStateOf(false)
@@ -35,20 +34,21 @@ internal object MacLink {
     }
     fun restore(app:Workshop){
         runCatching{
-            val o=JSONObject(app.vault.readData(file)?:return)
+            val o=app.vault.readPhone()?:return
             if(o.optString("space")!=app.keys.space)return
             init(app,o)
             config=o
             stale=app.getSharedPreferences("mac",0).getBoolean("stale",false)
         }
     }
-    fun disconnect(app:Workshop){
+    fun forget(){
         PairingFiles.clear()
-        if(config!=null){
-            app.vault.writeData(file,"{}")
-            config=null
-
-        }
+        config=null
+        stale=false
+    }
+    fun disconnect(app:Workshop){
+        app.vault.write(app.keys,null)
+        forget()
     }
     private fun settings(app:Workshop,raw:String):JSONObject{
         require(raw.toByteArray().size<=128000)
@@ -70,25 +70,33 @@ internal object MacLink {
         return values
     }
     fun projectName(app:Workshop,raw:String)=settings(app,raw).getString("project")
-    fun connect(app:Workshop,raw:String,done:(String)->Unit){
+    fun connect(app:Workshop,raw:String,setup:PhoneSetup?=null,request:CostRequest?=null,done:(String)->Unit){
         require(config==null)
-        val keys=app.keys
+        val original=app.keys
+        val keys=setup?.keys?:original
         val digest=MessageDigest.getInstance("SHA-256").digest((keys.wbId+"\u0000"+keys.client).toByteArray()).joinToString(""){"%02x".format(it)}
         val o=settings(app,raw).put("space",keys.space).put("account",digest)
             .put("key",Base64.encodeToString(ByteArray(32).also{SecureRandom().nextBytes(it)},Base64.NO_WRAP))
         init(app,o)
         FirebaseMessaging.getInstance().token.addOnCompleteListener{task->
+            var storing=false
             runCatching{
-                require(app.keys.space==keys.space && task.isSuccessful && config==null)
+                require(app.keys==original && task.isSuccessful && config==null)
                 o.put("token",task.result)
-                app.vault.writeData(file,o.toString())
+                if(setup!=null){
+                    require(request!=null && app.costRequest===request && setup.valid())
+                    o.put("reply",setup.reply(o))
+                }
+                storing=true
+                if(setup!=null)app.importKeys(keys,registration=o) else app.vault.write(keys,o)
                 config=o
                 stale=false
                 app.getSharedPreferences("mac",0).edit().clear().apply()
-            }.onSuccess{done("Поделитесь файлом телефона или сохраните его для переноса на Mac.")}
-                .onFailure{done("Не удалось получить адрес телефона. Проверьте Google Play и интернет.")}
+            }.onSuccess{MainActivity.visible?.offerOrderPermission();done("Поделитесь файлом телефона или сохраните его для переноса на Mac.")}
+                .onFailure{done(if(storing)"Не удалось сохранить подключение. Проверьте свободное место." else "Не удалось получить адрес телефона. Проверьте Google Play и интернет.")}
         }
     }
+    fun response(o:JSONObject):String=o.optString("reply").ifBlank{export(o)}
     fun export(o:JSONObject):String=JSONObject().apply{
         put("type","workshop-phone-v1")
         for(k in listOf("token","project","account","key"))put(k,o.getString(k))
@@ -150,7 +158,7 @@ internal fun MacSettings(app:Workshop){
     }
     val save=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->
         if(uri!=null&&o!=null)note=runCatching{
-            app.contentResolver.openOutputStream(uri,"wt")!!.use{it.write(MacLink.export(o).toByteArray())}
+            app.contentResolver.openOutputStream(uri,"wt")!!.use{it.write(MacLink.response(o).toByteArray())}
             "Файл сохранён. Удалите копии после импорта на Mac."
         }.getOrElse{"Не удалось записать файл"}
     }
@@ -164,6 +172,7 @@ internal fun MacSettings(app:Workshop){
             Button(onClick={load.launch(arrayOf("*/*"))},modifier=Modifier.fillMaxWidth()){Text("Подключить Firebase")}
         }else{
             Text("Проект · "+o.optString("project"))
+            if(o.has("reply"))Text("Ответ зашифрован. Для добавления на Mac нужен код из окна подключения.")
             if(MacLink.stale)Text("Адрес изменился. Отключите и подключите заново.",color=MaterialTheme.colorScheme.error)
             else {
                 Text("Файл содержит секрет связи. Передайте его только на свой Mac.")
@@ -184,7 +193,7 @@ internal fun MacSettings(app:Workshop){
                     }){Text("Поделиться")}},
                     dismissButton={TextButton(onClick={sharing=null}){Text("Отмена")}})
             }
-            TextButton(onClick={MacLink.disconnect(app);note="Приём с Mac отключён"}){Text("Отключить сервер")}
+            TextButton(onClick={note=runCatching{MacLink.disconnect(app);"Приём с Mac отключён"}.getOrDefault("Не удалось отключить сервер")}){Text("Отключить сервер")}
         }
         if(note.isNotEmpty())Text(note)
     }
