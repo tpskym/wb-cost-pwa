@@ -304,7 +304,25 @@ class NoticeCheck: Instrumentation() {
                     shot.recycle()
                 }
             }
+            fun checkInbox(){
+                check(js("""(()=>{
+                    const actions=[...document.querySelectorAll('.notice-actions button')]
+                    const filters=[...document.querySelectorAll('.notice-filters button')]
+                    const active=filters.filter(b=>b.ariaPressed==='true')
+                    return actions.length===2 && filters.length===3 && active.length===1 &&
+                      new Set([...actions,...active].map(b=>getComputedStyle(b).backgroundColor)).size===3 &&
+                      [...actions,...filters].every(b=>b.offsetHeight>=48 && b.offsetWidth>=48 &&
+                        b.scrollWidth<=b.clientWidth+1 && b.getBoundingClientRect().right<=innerWidth+1)
+                })()""")=="true"){"inbox buttons"}
+            }
+            checkInbox()
             capture("inbox")
+            js("document.documentElement.classList.add('dark');document.querySelectorAll('.notice-filters button')[1].click()")
+            Thread.sleep(400)
+            checkInbox()
+            capture("inboxDark")
+            js("document.documentElement.classList.remove('dark');document.querySelector('.notice-filters button').click()")
+            result.putString("inboxStyle","PASS actions, filters, light and dark")
             val readAll="document.querySelector('.notice-actions button:last-child')"
             check(js("!$readAll.hidden")=="true")
             js("$readAll.click()")

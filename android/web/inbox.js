@@ -58,9 +58,11 @@ export function orderPages(db,sales){
   function history(){
     const list=node('div','report-list')
     const more=node('button','queue-button','Показать ещё')
-    const all=node('button','queue-button','К списку заказов')
+    const all=node('button','queue-button','К заказам')
+    all.insertAdjacentHTML('afterbegin','<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11"/></svg>')
     all.onclick=()=>Android.orders()
     const filters=node('div','notice-filters')
+    filters.id='inbox-status'
     filters.setAttribute('role','group')
     filters.setAttribute('aria-label','Статус уведомлений')
     for(const [id,title] of [['all','Все'],['unread','Непрочитанные'],['read','Прочитанные']]){
@@ -71,6 +73,7 @@ export function orderPages(db,sales){
     }
     const actions=node('div','notice-actions')
     const mark=node('button','queue-button','Прочитать все')
+    mark.insertAdjacentHTML('afterbegin','<svg aria-hidden="true" viewBox="0 0 24 24"><path d="m2 12 5 5L17 7m-6 8 2 2L23 7"/></svg>')
     mark.hidden=Android.unreadCount?.()===0
     const error=node('p','notice-error')
     error.setAttribute('role','alert')
