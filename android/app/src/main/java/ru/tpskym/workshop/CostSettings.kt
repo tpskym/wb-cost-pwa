@@ -26,7 +26,7 @@ internal fun sharedCosts(intent:Intent):CostRequest=runCatching {
     val stream=IntentCompat.getParcelableExtra(intent,Intent.EXTRA_STREAM,Uri::class.java)
     val clip=intent.clipData
     require(clip==null || clip.itemCount==1)
-    val uri=stream ?: clip?.getItemAt(0)?.uri
+    val uri=if(intent.action==Intent.ACTION_VIEW)intent.data else stream ?: clip?.getItemAt(0)?.uri
     if(uri!=null)CostRequest(uri=uri)
     else CostRequest(text=intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString())
 }.getOrElse{CostRequest()}
@@ -48,6 +48,7 @@ internal fun readCostText(input:InputStream):String {
 internal fun CostImport(app:Workshop,request:CostRequest){
     var error by remember { mutableStateOf("") }
     var candidate by remember { mutableStateOf<Pair<String,Int>?>(null) }
+    var firebase by remember { mutableStateOf<Pair<String,String>?>(null) }
     var saving by remember { mutableStateOf(false) }
     fun close(){if(app.costRequest===request && !saving)app.costRequest=null}
     LaunchedEffect(request){
@@ -64,7 +65,18 @@ internal fun CostImport(app:Workshop,request:CostRequest){
             }.getOrNull()
         }
         if(text.isNullOrBlank()||text.length>costLimit){
-            error="Не удалось прочитать данные. Выберите один файл себестоимости для Android до 900 КБ."
+            error="Не удалось прочитать данные. Выберите один JSON с себестоимостью или настройками Firebase."
+            return@LaunchedEffect
+        }
+        val obj=runCatching{org.json.JSONObject(text)}.getOrNull()
+        if(obj?.has("project_info")==true || obj?.has("private_key")==true || obj?.optString("type")=="workshop-phone-v1"){
+            when {
+                obj.has("private_key")->error="Это закрытый ключ сервера. Не передавайте его на телефон."
+                obj.optString("type")=="workshop-phone-v1"->error="Этот файл предназначен для сервера на Mac. Для телефона нужен google-services.json."
+                MacLink.config!=null->error="Телефон уже подключён. В настройках «Сервер на Mac» можно поделиться файлом телефона."
+                else->runCatching{MacLink.projectName(app,text)}.onSuccess{firebase=text to it}
+                    .onFailure{error="Проверьте google-services.json для Android-версии «Мастерской»."}
+            }
             return@LaunchedEffect
         }
         // Preview the exact same bytes that will be committed after confirmation.
@@ -74,8 +86,34 @@ internal fun CostImport(app:Workshop,request:CostRequest){
                 else "Нужен файл из «Себестоимость → Скачать себестоимость для Android». Данные не изменены."
         }
     }
+    firebase?.let{(raw,project)->
+        var connected by remember { mutableStateOf(false) }
+        AlertDialog(onDismissRequest=::close,
+            title={Text(if(connected)"Телефон подключён к Firebase" else "Подключить Firebase?")},
+            text={Text(when{
+                saving->"Получаем адрес телефона через Google Play…"
+                connected->"Осталось добавить телефон на Mac. Отправьте workshop-phone.json только себе. Файл содержит секрет связи. После импорта удалите сообщение и копии файла."
+                else->"Проект $project. Подключайте только настройки от своего сервера. После подключения отправьте файл телефона на Mac."
+            })},
+            dismissButton={if(!saving)TextButton(onClick=::close){Text(if(connected)"Позже" else "Отмена")}},
+            confirmButton={if(!saving)TextButton(onClick={
+                if(app.costRequest!==request || saving)return@TextButton
+                if(connected){
+                    runCatching{PairingFiles.share(app,false)}.onSuccess{close()}.onFailure{
+                        Toast.makeText(app,"Не удалось открыть меню отправки",Toast.LENGTH_LONG).show()
+                    }
+                }else{
+                    saving=true
+                    runCatching{MacLink.connect(app,raw){message->
+                        saving=false
+                        if(MacLink.config!=null)connected=true else{error=message;firebase=null}
+                    }}.onFailure{saving=false;error="Не удалось подключить Firebase. Проверьте проект и Google Play.";firebase=null}
+                }
+            }){Text(if(connected)"Поделиться файлом телефона" else "Подключить")}})
+        return
+    }
     AlertDialog(onDismissRequest=::close,
-        title={Text(if(error.isBlank())"Импорт себестоимости" else "Импорт не выполнен")},
+        title={Text(when{error.isNotBlank()->"Импорт не выполнен";candidate==null->"Проверяем файл";else->"Импорт себестоимости"})},
         text={
             when{
                 error.isNotBlank()->Text(error)

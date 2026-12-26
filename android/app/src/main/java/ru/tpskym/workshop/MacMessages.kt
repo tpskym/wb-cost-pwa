@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
@@ -42,25 +43,38 @@ internal object MacLink {
         }
     }
     fun disconnect(app:Workshop){
+        PairingFiles.clear()
         if(config!=null){
             app.vault.writeData(file,"{}")
             config=null
 
         }
     }
-    fun connect(app:Workshop,raw:String,done:(String)->Unit){
+    private fun settings(app:Workshop,raw:String):JSONObject{
+        require(raw.toByteArray().size<=128000)
         val obj=JSONObject(raw)
+        require(!obj.has("private_key"))
         val project=obj.getJSONObject("project_info")
         val clients=obj.getJSONArray("client")
         val client=(0 until clients.length()).map{clients.getJSONObject(it)}.first{
             it.getJSONObject("client_info").getJSONObject("android_client_info").getString("package_name")==app.packageName
         }
-        val keys=app.keys
-        val digest=MessageDigest.getInstance("SHA-256").digest((keys.wbId+"\u0000"+keys.client).toByteArray()).joinToString(""){"%02x".format(it)}
-        val o=JSONObject().put("space",keys.space).put("account",digest)
+        val values=JSONObject()
             .put("app",client.getJSONObject("client_info").getString("mobilesdk_app_id"))
             .put("sender",project.getString("project_number")).put("project",project.getString("project_id"))
             .put("api",client.getJSONArray("api_key").getJSONObject(0).getString("current_key"))
+        require(values.getString("project").matches(Regex("[a-z][a-z0-9-]{4,29}")))
+        val sender=values.getString("sender")
+        require(sender.matches(Regex("[0-9]{1,20}")) && values.getString("app").startsWith("1:$sender:android:"))
+        require(values.getString("api").isNotBlank())
+        return values
+    }
+    fun projectName(app:Workshop,raw:String)=settings(app,raw).getString("project")
+    fun connect(app:Workshop,raw:String,done:(String)->Unit){
+        require(config==null)
+        val keys=app.keys
+        val digest=MessageDigest.getInstance("SHA-256").digest((keys.wbId+"\u0000"+keys.client).toByteArray()).joinToString(""){"%02x".format(it)}
+        val o=settings(app,raw).put("space",keys.space).put("account",digest)
             .put("key",Base64.encodeToString(ByteArray(32).also{SecureRandom().nextBytes(it)},Base64.NO_WRAP))
         init(app,o)
         FirebaseMessaging.getInstance().token.addOnCompleteListener{task->
@@ -71,7 +85,7 @@ internal object MacLink {
                 config=o
                 stale=false
                 app.getSharedPreferences("mac",0).edit().clear().apply()
-            }.onSuccess{done("Сохраните файл телефона и перенесите его на Mac.")}
+            }.onSuccess{done("Поделитесь файлом телефона или сохраните его для переноса на Mac.")}
                 .onFailure{done("Не удалось получить адрес телефона. Проверьте Google Play и интернет.")}
         }
     }
@@ -113,6 +127,7 @@ class MacMessages:FirebaseMessagingService(){
 
 @Composable
 internal fun MacSettings(app:Workshop){
+    var sharing by remember{mutableStateOf<Boolean?>(null)}
     var open by remember{mutableStateOf(false)}
     var note by remember{mutableStateOf("")}
     val o=MacLink.config
@@ -152,7 +167,22 @@ internal fun MacSettings(app:Workshop){
             if(MacLink.stale)Text("Адрес изменился. Отключите и подключите заново.",color=MaterialTheme.colorScheme.error)
             else {
                 Text("Файл содержит секрет связи. Передайте его только на свой Mac.")
-                Button(onClick={save.launch("workshop-phone.json")},modifier=Modifier.fillMaxWidth()){Text("Сохранить файл телефона")}
+                Button(onClick={sharing=false},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Поделиться файлом телефона")}
+                OutlinedButton(onClick={save.launch("workshop-phone.json")},modifier=Modifier.fillMaxWidth()){Text("Сохранить файл телефона")}
+            }
+            FilledTonalButton(onClick={sharing=true},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){
+                Text("Поделиться настройками Firebase")
+            }
+            sharing?.let{setup->
+                AlertDialog(onDismissRequest={sharing=null},
+                    title={Text(if(setup)"Для второго телефона" else "Для сервера на Mac")},
+                    text={Text(if(setup)"Отправьте google-services.json себе и откройте его на втором телефоне через «Поделиться» → «Мастерская». Ключи кабинетов и секрет телефона не передаются."
+                    else "В workshop-phone.json есть секрет связи. Отправьте файл только себе. После добавления на Mac удалите сообщение и копии файла.")},
+                    confirmButton={TextButton(onClick={
+                        sharing=null
+                        runCatching{PairingFiles.share(app,setup)}.onFailure{note="Не удалось открыть меню отправки."}
+                    }){Text("Поделиться")}},
+                    dismissButton={TextButton(onClick={sharing=null}){Text("Отмена")}})
             }
             TextButton(onClick={MacLink.disconnect(app);note="Приём с Mac отключён"}){Text("Отключить сервер")}
         }
