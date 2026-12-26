@@ -221,7 +221,51 @@ function orderPrintActions(sku,product){
  </span>`;
 }
 
-export function renderOrderTables(rows,products,formatDate=value=>value||'—'){const bySku=new Map(products.map(p=>[p.sku,p]));const bodies=['wb','ozon'].map(market=>{const items=rows.filter(row=>row.source.startsWith(market));if(!items.length)return '';const statuses=new Map();for(const row of items){if(!statuses.has(row.status))statuses.set(row.status,[]);statuses.get(row.status).push(row);}return `<tbody class="stock-market-group" data-market="${market}"><tr class="stock-platform-heading"><th colspan="7" scope="rowgroup"><span class="stock-market-badge">${market==='wb'?'WB':'OZ'}</span><strong>${market==='wb'?'Wildberries':'Ozon'}</strong><small>На этой странице: заказов ${new Set(items.map(row=>row.orderId)).size} · позиций ${items.length}</small></th></tr>${[...statuses].map(([status,group])=>`<tr class="stock-group-heading order-status-group"><th colspan="7" scope="rowgroup"><span class="order-status-dot" data-tone="${orderStatusRank(status)}"></span>${escape(status)}<span>Заказов: ${new Set(group.map(row=>row.orderId)).size} · позиций: ${group.length}</span></th></tr>${group.map(row=>{const product=bySku.get(row.sku),name=product?.name||row.name;return `<tr class="stock-item-row"><th scope="row" class="stock-product-cell"><div class="table-product-with-photo">${tableProductPhoto(row,product,market)}<span class="table-product-copy"><span class="sku-with-copy"><strong class="stock-sku">${escape(row.sku||'Артикул не получен')}</strong>${skuCopyButton(row.sku)}</span><small class="stock-product-name" title="${escape(name)}">${escape(name)}</small>${orderPrintActions(row.sku,product)}</span></div></th><td class="order-id-cell">${escape(row.orderId)}<small class="stock-scheme">${orderSources[row.source]}</small></td><td class="order-date-cell">${escape(formatDate(row.orderedAt))}${row.dateLabel?'<small>'+escape(row.dateLabel)+'</small>':''}</td><td class="order-detail-cell">${escape(orderDetail(row))}${row.buyoutByMarketplace?'<small class="order-buyout">Выкуп маркетплейсом</small>':''}<details class="order-api-status"><summary>Статус API</summary><small>${escape(row.rawStatus)}</small></details></td><td class="stock-number">${row.quantity}</td><td class="stock-number">${row.price===null?'—':escape(new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(row.price)+' '+(row.currency==='RUB'?'₽':row.currency))}</td><td class="order-event-cell">${row.shipmentAt?'<small>Отгрузка</small>'+escape(formatDate(row.shipmentAt)):row.eventAt?'<small>Выкуп / возврат / отмена</small>'+escape(formatDate(row.eventAt)):'—'}</td></tr>`;}).join('')}`).join('')}</tbody>`;}).join('');return `<section class="stock-market order-market stock-combined-table"><div class="stock-table-scroll"><table class="stock-data-table order-data-table"><caption class="stock-sr-only">Заказы Wildberries и Ozon по статусам</caption><thead><tr><th scope="col">Артикул / товар</th><th scope="col">Заказ / схема</th><th scope="col">Дата заказа</th><th scope="col">Этап / подробности</th><th scope="col" class="stock-number">Кол-во</th><th scope="col" class="stock-number">Цена за шт.</th><th scope="col">Отгрузка / событие</th></tr></thead>${bodies}</table></div></section>`;}
+function orderPrintPicker(row,database){
+ const key=JSON.stringify([row.source,row.orderId]);
+ const saved=database.orderPrinting?.[key];
+ const printers=new Set((database.expenses||[]).filter(p=>p.categoryId==='printer').map(p=>p.printerNumber+' · '+p.printerModel));
+ if(!printers.size)for(const p of database.costPrices?.printers||[])printers.add(p.model);
+ if(saved?.printer)printers.add(String(saved.printer));
+ const options=[['','Не начата'],['printing','Печатается'],...[...printers].map(p=>['printer:'+p,'Печатается · '+p]),['done','Распечатано']];
+ const value=saved?.done?'done':saved?.printer?'printer:'+saved.printer:saved?'printing':'';
+ return `<label class="order-print-state">Печать<select class="ui-select" data-order-print="${escape(key)}" aria-label="Печать заказа ${escape(row.orderId)}">${options.map(([id,text])=>`<option value="${escape(id)}"${id===value?' selected':''}>${escape(text)}</option>`).join('')}</select><small></small></label>`;
+}
+
+function syncPrintPicker(field,record){
+ field.dataset.stage=record?.done?'done':record?'printing':'idle';
+ field.value=record?.done?'done':record?.printer?'printer:'+record.printer:record?'printing':'';
+ field.nextElementSibling.textContent=record?.printer||'';
+}
+
+function bindPrintPickers(root,database,save,status){
+ const controls=root.querySelectorAll('[data-order-print]');
+ for(const field of controls){
+  const key=field.dataset.orderPrint;
+  syncPrintPicker(field,database.orderPrinting?.[key]);
+  field.onchange=async()=>{
+   const records=database.orderPrinting??={},before=records[key],value=field.value;
+   if(value)records[key]={done:value==='done',printer:value==='done'?before?.printer||'':value.slice(8)};
+   else delete records[key];
+   const sync=busy=>{
+    for(const item of root.querySelectorAll('[data-order-print]')){
+     if(item.dataset.orderPrint!==key)continue;
+     syncPrintPicker(item,records[key]);
+     item.disabled=busy;
+    }
+   };
+   sync(true);
+   try{if(await save()===false)throw Error();}
+   catch{
+    if(before)records[key]=before;
+    else delete records[key];
+    status.textContent='Не удалось сохранить отметку печати. Повторите выбор.';
+   }finally{sync(false);}
+  };
+ }
+}
+
+export function renderOrderTables(rows,products,formatDate=value=>value||'—',printDatabase){const bySku=new Map(products.map(p=>[p.sku,p]));const bodies=['wb','ozon'].map(market=>{const items=rows.filter(row=>row.source.startsWith(market));if(!items.length)return '';const statuses=new Map();for(const row of items){if(!statuses.has(row.status))statuses.set(row.status,[]);statuses.get(row.status).push(row);}return `<tbody class="stock-market-group" data-market="${market}"><tr class="stock-platform-heading"><th colspan="7" scope="rowgroup"><span class="stock-market-badge">${market==='wb'?'WB':'OZ'}</span><strong>${market==='wb'?'Wildberries':'Ozon'}</strong><small>На этой странице: заказов ${new Set(items.map(row=>row.orderId)).size} · позиций ${items.length}</small></th></tr>${[...statuses].map(([status,group])=>`<tr class="stock-group-heading order-status-group"><th colspan="7" scope="rowgroup"><span class="order-status-dot" data-tone="${orderStatusRank(status)}"></span>${escape(status)}<span>Заказов: ${new Set(group.map(row=>row.orderId)).size} · позиций: ${group.length}</span></th></tr>${group.map(row=>{const product=bySku.get(row.sku),name=product?.name||row.name;return `<tr class="stock-item-row"><th scope="row" class="stock-product-cell"><div class="table-product-with-photo">${tableProductPhoto(row,product,market)}<span class="table-product-copy"><span class="sku-with-copy"><strong class="stock-sku">${escape(row.sku||'Артикул не получен')}</strong>${skuCopyButton(row.sku)}</span><small class="stock-product-name" title="${escape(name)}">${escape(name)}</small>${orderPrintActions(row.sku,product)}</span></div></th><td class="order-id-cell">${escape(row.orderId)}<small class="stock-scheme">${orderSources[row.source]}</small>${printDatabase?orderPrintPicker(row,printDatabase):''}</td><td class="order-date-cell">${escape(formatDate(row.orderedAt))}${row.dateLabel?'<small>'+escape(row.dateLabel)+'</small>':''}</td><td class="order-detail-cell">${escape(orderDetail(row))}${row.buyoutByMarketplace?'<small class="order-buyout">Выкуп маркетплейсом</small>':''}<details class="order-api-status"><summary>Статус API</summary><small>${escape(row.rawStatus)}</small></details></td><td class="stock-number">${row.quantity}</td><td class="stock-number">${row.price===null?'—':escape(new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(row.price)+' '+(row.currency==='RUB'?'₽':row.currency))}</td><td class="order-event-cell">${row.shipmentAt?'<small>Отгрузка</small>'+escape(formatDate(row.shipmentAt)):row.eventAt?'<small>Выкуп / возврат / отмена</small>'+escape(formatDate(row.eventAt)):'—'}</td></tr>`;}).join('')}`).join('')}</tbody>`;}).join('');return `<section class="stock-market order-market stock-combined-table"><div class="stock-table-scroll"><table class="stock-data-table order-data-table"><caption class="stock-sr-only">Заказы Wildberries и Ozon по статусам</caption><thead><tr><th scope="col">Артикул / товар</th><th scope="col">Заказ / схема</th><th scope="col">Дата заказа</th><th scope="col">Этап / подробности</th><th scope="col" class="stock-number">Кол-во</th><th scope="col" class="stock-number">Цена за шт.</th><th scope="col">Отгрузка / событие</th></tr></thead>${bodies}</table></div></section>`;}
 
 export function dailyOrderCounts(rows,coverage){
  const days=new Map(),seen=new Set();
@@ -782,7 +826,7 @@ function orderRefreshRange(saved,id,firstFrom,to,earliest){
  return {from,limited};
 }
 
-export function mountMarketplaceOrders({root,database,save,onChartData,getCredentials=()=>({}),products=()=>database.products,requester,onOpenApi=()=>{},onOpenLabel,hasModel,onOpenModel,profitForRow,now=()=>new Date()}){
+export function mountMarketplaceOrders({root,database,save,onChartData,mode,getCredentials=()=>({}),products=()=>database.products,requester,onOpenApi=()=>{},onOpenLabel,hasModel,onOpenModel,profitForRow,now=()=>new Date()}){
  let refreshController=null,photoController=null;
  // Check the local files once per product, even across repeated orders and filter changes.
  const modelChecks=new Map();
@@ -975,7 +1019,7 @@ export function mountMarketplaceOrders({root,database,save,onChartData,getCreden
  };
  let chartResize;
  const ChartResizeObserver=root.ownerDocument.defaultView.ResizeObserver;
- if(ChartResizeObserver){
+ if(ChartResizeObserver&&mode!=='prepare'){
   let previousWidth=0;
   chartResize=new ChartResizeObserver(entries=>{
    const width=Math.round(entries[0].contentRect.width);
@@ -984,6 +1028,11 @@ export function mountMarketplaceOrders({root,database,save,onChartData,getCreden
    drawCharts();
   });
   chartResize.observe(root);
+ }
+ if(mode==='prepare'){
+  $('.orders-analytics').remove();
+  $('.table-rail-intro h2').textContent='Подготовка заказов';
+  $('.table-rail-intro p').textContent='Отметки печати сохраняются на этом устройстве. Принтеры можно добавить в «Расходах».';
  }
  const attentionButton=$('#orders-attention');
  function syncActionStatusFilters(available){
@@ -1005,27 +1054,39 @@ export function mountMarketplaceOrders({root,database,save,onChartData,getCreden
   if(restoreSidebarFocus)$('[data-action-only]').focus({preventScroll:true});
  };
  attentionButton.onclick=()=>setActionOnly(!actionOnly);
- const draw=()=>{const selected=$('#orders-source').value,snapshots=database.orderSnapshots.filter(s=>selected==='all'||s.source===selected),all=snapshots.flatMap(s=>s.rows);const attention=orderActionCounts(all);attentionButton.classList.toggle('has-actions',attention.orders>0);
+ const draw=()=>{const selected=$('#orders-source').value,snapshots=database.orderSnapshots.filter(s=>selected==='all'||s.source===selected),all=snapshots.flatMap(s=>s.rows);const attention=orderActionCounts(all);if(mode!=='report'){attentionButton.classList.toggle('has-actions',attention.orders>0);
  attentionButton.setAttribute('aria-pressed',String(actionOnly));
  $('[data-attention-count]').textContent=attention.orders;
  $('[data-attention-wb]').textContent=attention.wb;
  $('[data-attention-ozon]').textContent=attention.ozon;
  $('[data-attention-ozon-ready]').textContent=orderActionCounts(all.filter(row=>row.source==='ozon-fbs'&&row.status==='Ожидает отгрузки')).ozon;
+ }
  $('#orders-sync-status').innerHTML=Object.entries(orderSources).filter(([id])=>selected==='all'||selected===id).map(([id,name])=>{const snapshot=snapshots.find(s=>s.source===id);return `<p><strong>${name}:</strong> ${renderFreshness(snapshot?.updatedAt,Date.now(),name)}${snapshot?' · период '+escape(snapshot.from)+' — '+escape(snapshot.to)+' · строк '+snapshot.rows.length:''}</p>`;}).join('');
+ if(mode!=='prepare'){
  chartCoverage=sharedOrderPeriod(snapshots);
  $('#orders-statistics').innerHTML=renderOrderStatisticCards(all,profitForRow,chartCoverage);
  chartRows=all;
  hasProcessingDates=all.some(row=>row.dateLabel==='Начало обработки');
  updateChartPeriods();
  onChartData?.({snapshots,rows:all,coverage:chartCoverage,hasProcessingDates});
+ }
+ if(mode==='report'){mountFreshness(root);return;}
  const available=database.orderSnapshots.flatMap(s=>s.rows),statusRoot=$('#orders-status');
  if(actionOnly)syncActionStatusFilters(available);
  const opened=new Map([...statusRoot.querySelectorAll('details')].map(d=>[d.dataset.market,d.open]));statusRoot.innerHTML='<div class="order-status-heading"><strong>Статусы</strong><button type="button" data-status-reset>Сбросить</button></div><label class="order-action-toggle"><input type="checkbox" data-action-only '+(actionOnly?'checked':'')+'><span><strong>Собрать и отгрузить <b class="order-action-count" data-action-count>'+attention.orders+'</b></strong><small>WB и Ozon · только статусы, требующие действий</small></span></label>'+['wb','ozon'].map(market=>{const marketRows=available.filter(row=>row.source.startsWith(market+'-')),statuses=[...new Set(marketRows.flatMap(row=>[row.status,orderDetail(row)].filter(Boolean)))].sort((a,b)=>a.localeCompare(b,'ru')),chosen=statusFilters[market];return `<details data-market="${market}" ${opened.get(market)!==false?'open':''}><summary>${market==='wb'?'Wildberries':'Ozon'} · ${chosen.size?'выбрано '+chosen.size:'все статусы'}</summary><div class="order-status-options"><label><input type="checkbox" data-status-all="${market}" ${chosen.size?'':'checked'}> Все статусы ${market==='wb'?'WB':'Ozon'}</label>${statuses.map((status,index)=>`<label><input type="checkbox" data-status-market="${market}" data-status-index="${index}" value="${escape(status)}" ${chosen.has(status)?'checked':''}><span>${escape(status)}</span></label>`).join('')}${statuses.length?'':'<p>Сначала загрузите заказы</p>'}</div></details>`;}).join('');statusRoot.querySelector('[data-action-only]').onchange=event=>{
   setActionOnly(event.target.checked,event.target===root.ownerDocument.activeElement);
- };statusRoot.querySelector('[data-status-reset]').onclick=()=>{actionOnly=false;statusFilters.wb.clear();statusFilters.ozon.clear();page=0;draw();};statusRoot.querySelectorAll('[data-status-all]').forEach(input=>input.onchange=()=>{actionOnly=false;statusFilters[input.dataset.statusAll].clear();page=0;draw();});statusRoot.querySelectorAll('[data-status-market]').forEach(input=>input.onchange=()=>{actionOnly=false;const chosen=statusFilters[input.dataset.statusMarket];if(input.checked)chosen.add(input.value);else chosen.delete(input.value);const market=input.dataset.statusMarket,value=input.value;page=0;draw();[...statusRoot.querySelectorAll('[data-status-market]')].find(e=>e.dataset.statusMarket===market&&e.value===value)?.focus({preventScroll:true});});const query=$('#orders-query').value.trim().toLocaleLowerCase();const rows=all.filter(row=>{const chosen=statusFilters[row.source.startsWith('wb-')?'wb':'ozon'];return (!actionOnly||requiresSellerAction(row))&&(!chosen.size||chosen.has(row.status)||chosen.has(orderDetail(row)))&&(!query||[row.name,row.sku,row.orderId,products().find(p=>p.sku===row.sku)?.name||''].some(v=>v.toLocaleLowerCase().includes(query)));});const sorted=sortOrderRows(rows);const pages=Math.max(1,Math.ceil(rows.length/50));page=Math.min(page,pages-1);$('#orders-count').textContent='Позиций: '+rows.length+' · даты и время — Москва';$('#orders-table').innerHTML=rows.length?renderOrderTables(sorted.slice(page*50,(page+1)*50),products(),date):'<p>Заказов для выбранного фильтра нет. Проверьте даты и статус загрузки каждой схемы.</p>';bindOrderModels();bindTablePhotos(root,database);mountFreshness(root);$('#orders-page').textContent=pages===1?'Показано позиций: '+rows.length:'Страница '+(page+1)+' из '+pages+' · '+(page*50+1)+'–'+Math.min(rows.length,(page+1)*50)+' из '+rows.length;$('#orders-prev').hidden=pages===1;$('#orders-next').hidden=pages===1;$('#orders-page').parentElement.hidden=rows.length===0;$('#orders-prev').disabled=page===0;$('#orders-next').disabled=page>=pages-1;};
+ };statusRoot.querySelector('[data-status-reset]').onclick=()=>{actionOnly=false;statusFilters.wb.clear();statusFilters.ozon.clear();page=0;draw();};statusRoot.querySelectorAll('[data-status-all]').forEach(input=>input.onchange=()=>{actionOnly=false;statusFilters[input.dataset.statusAll].clear();page=0;draw();});statusRoot.querySelectorAll('[data-status-market]').forEach(input=>input.onchange=()=>{actionOnly=false;const chosen=statusFilters[input.dataset.statusMarket];if(input.checked)chosen.add(input.value);else chosen.delete(input.value);const market=input.dataset.statusMarket,value=input.value;page=0;draw();[...statusRoot.querySelectorAll('[data-status-market]')].find(e=>e.dataset.statusMarket===market&&e.value===value)?.focus({preventScroll:true});});const query=$('#orders-query').value.trim().toLocaleLowerCase();const rows=all.filter(row=>{const chosen=statusFilters[row.source.startsWith('wb-')?'wb':'ozon'];return (!actionOnly||requiresSellerAction(row))&&(!chosen.size||chosen.has(row.status)||chosen.has(orderDetail(row)))&&(!query||[row.name,row.sku,row.orderId,products().find(p=>p.sku===row.sku)?.name||''].some(v=>v.toLocaleLowerCase().includes(query)));});const sorted=sortOrderRows(rows);const pages=Math.max(1,Math.ceil(rows.length/50));page=Math.min(page,pages-1);$('#orders-count').textContent='Позиций: '+rows.length+' · даты и время — Москва';$('#orders-table').innerHTML=rows.length?renderOrderTables(sorted.slice(page*50,(page+1)*50),products(),date,mode==='prepare'?database:null):'<p>Заказов для выбранного фильтра нет. Проверьте даты и статус загрузки каждой схемы.</p>';if(mode==='prepare')bindPrintPickers(root,database,save,status);
+ bindOrderModels();bindTablePhotos(root,database);mountFreshness(root);$('#orders-page').textContent=pages===1?'Показано позиций: '+rows.length:'Страница '+(page+1)+' из '+pages+' · '+(page*50+1)+'–'+Math.min(rows.length,(page+1)*50)+' из '+rows.length;$('#orders-prev').hidden=pages===1;$('#orders-next').hidden=pages===1;$('#orders-page').parentElement.hidden=rows.length===0;$('#orders-prev').disabled=page===0;$('#orders-next').disabled=page>=pages-1;};
  $('#orders-open-keys').onclick=onOpenApi;
  $('#orders-source').oninput=()=>{stopChartAnimation();page=0;chartStart=null;draw();};
  $('#orders-query').oninput=()=>{page=0;draw();};$('#orders-prev').onclick=()=>{page--;draw();};$('#orders-next').onclick=()=>{page++;draw();};
+ if(mode==='report'){
+  const panel=$('.marketplace-orders'),settings=root.ownerDocument.createElement('details');
+  settings.className='order-report-settings';
+  settings.innerHTML='<summary>Загрузка заказов и выбор схемы</summary>';
+  settings.append($('.orders-period'),$('.file-actions'),$('.table-sync-details'));
+  panel.replaceChildren(settings,$('#orders-progress'),$('.orders-analytics'));
+ }
  const refreshButton=$('#orders-refresh'),status=$('#orders-progress');
  async function updatePhotos(updates,credentials,signal){
   const catalogueSkus=new Set(products().map(product=>product.sku));

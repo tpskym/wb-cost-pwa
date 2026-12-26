@@ -53,3 +53,45 @@ test('sales print the exact WB or Ozon model independently of labels and retain 
  assert.equal(saves,0);
  assert.deepEqual(database,before);
 });
+
+test('preparation tracks one printer per order across redraws and rolls back a failed save',async t=>{
+ const {window}=new JSDOM('<main></main>'),root=window.document.querySelector('main');
+ const snapshot=(source,skus)=>({source,rows:skus.map(sku=>({
+  source,sku,id:source+sku,orderId:'123',name:sku,status:'Доставлен',rawStatus:'delivered',substatus:'',
+  orderedAt:new Date().toISOString(),quantity:1,price:200,currency:'RUB'
+ }))});
+ const database={products:[],expenses:[{categoryId:'printer',printerNumber:'02',printerModel:'A1'}],
+  orderSnapshots:[snapshot('wb-fbs',['one','two']),snapshot('ozon-fbs',['other'])]};
+ const fields=()=>[...root.querySelectorAll('[data-order-print]')];
+ let ok=true;
+ const mount=db=>mountSales({root,mode:'prepare',database:db,save:()=>ok});
+ const stop=mount(database);
+ t.after(()=>window.close());
+ assert.equal(root.querySelector('.orders-analytics'),null);
+ assert.ok(root.querySelector('#orders-attention'));
+ assert.equal(fields().length,3);
+ const change=async value=>{const el=fields()[0];el.value=value;await el.onchange();};
+ await change('printer:02 · A1');
+ assert.deepEqual(fields().map(el=>el.dataset.stage),['printing','printing','idle']);
+ stop();
+ const dispose=mount(JSON.parse(JSON.stringify(database)));
+ assert.equal(fields()[1].value,'printer:02 · A1');
+ await change('done');
+ assert.equal(fields()[1].nextElementSibling.textContent,'02 · A1');
+ ok=false;
+ await change('');
+ assert.equal(fields()[1].value,'done');
+ ok=true;
+ await change('');
+ assert.equal(fields()[1].value,'');
+ dispose();
+});
+
+test('analytics has both trends and totals without the preparation table',t=>{
+ const {window}=new JSDOM('<main></main>'),root=window.document.querySelector('main');
+ const stop=mountSales({root,mode:'report',database:{products:[],orderSnapshots:[]}});
+ t.after(()=>{stop();window.close();});
+ for(const id of ['orders-statistics','order-trend-title','buyout-title','orders-refresh'])assert.ok(root.querySelector('#'+id),id);
+ for(const id of ['orders-attention','orders-table','orders-query'])assert.equal(root.querySelector('#'+id),null);
+ root.querySelector('#orders-source').oninput();
+});

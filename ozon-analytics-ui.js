@@ -6,7 +6,7 @@ import {loadWarehouseStocks} from './warehouse-stocks.js?v=0.2.474';
 import {mountSalesFunnel} from './sales-funnel.js?v=0.2.485';
 import {mountOzonPromotion} from './ozon-promotion-ui.js?v=0.2.542';
 import {loadWbAccrualDays,requestWbFinanceReport,wbAccrualDays,wbEarningsDay,wbAnalyticsGroups,wbSellerId} from './wb-analytics.js?v=0.2.535';
-import {mountProductOrdersReport} from './marketplace-orders.js?v=0.2.537';
+import {mountProductOrdersReport} from './marketplace-orders.js?v=0.2.578';
 import {mountPriceProfitReport} from './price-profit-report.js?v=0.2.497';
 
 const moneyFormat=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'});
@@ -46,9 +46,10 @@ function requestClusterStocks(credentials,{signal,onProgress,queriedSkus,photos}
  return loadWarehouseStocks('ozon-fbo',request,{onProgress,wait:ms=>pause(ms,signal)});
 }
 
-export function mountAnalyticsWorkspace({root,state,database,mountProfit,clusterPlanning=false,dayRows=false,profitForRow,calculatePriceProfit,saveOrders,savePrices,getState,commitDay,getWbState,commitWbDays,getCredentials,getProducts,getSelectedProductId,hydrateProductImages,getPromotion,savePromotion,onOpenApi}){
+export function mountAnalyticsWorkspace({root,state,database,mountDynamics,mountProfit,clusterPlanning=false,dayRows=false,profitForRow,calculatePriceProfit,saveOrders,savePrices,getState,commitDay,getWbState,commitWbDays,getCredentials,getProducts,getSelectedProductId,hydrateProductImages,getPromotion,savePromotion,onOpenApi}){
  const reports=baseReports.slice();
  if(mountProfit)reports.splice(1,0,['profit','Прибыль по дням']);
+ if(mountDynamics)reports.splice(1,0,['dynamics','Заказы и выкупы']);
  root.innerHTML=`
   <nav class="analytics-report-list" aria-labelledby="analytics-reports-label">
    <h2 id="analytics-reports-label">Отчёты</h2>
@@ -63,6 +64,7 @@ export function mountAnalyticsWorkspace({root,state,database,mountProfit,cluster
  const panels=new Map([...root.querySelectorAll('[data-analytics-report-panel]')].map(panel=>[panel.dataset.analyticsReportPanel,panel]));
  const mounted=new Map();
  const mount={
+  dynamics:mountDynamics,
   profit:root=>mountProfit({root,getCredentials,getState,getWbState,commitDay,commitWbDays}),
   accruals:root=>mountAccrualAnalytics({root,getState,commitDay,getWbState,commitWbDays,getCredentials,onOpenApi,dayRows}),
   'product-orders':root=>mountProductOrdersReport({root,database,state:state.productOrders??={},profitForRow,save:saveOrders,getCredentials}),

@@ -2109,3 +2109,14 @@ dialog.backup-result{width:min(510px,calc(100vw - 28px));background:#fff;color:#
 .phone-setup [hidden]{display:none}
 .phone-link-buttons{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}
 .phone-link-buttons button{min-height:44px;font-size:15px}
+
+.order-report-settings{margin-bottom:20px}
+.order-report-settings>summary{cursor:pointer;padding:12px 0;font-weight:650}
+.order-report-settings .orders-period{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0 20px}
+.order-report-settings .file-actions{margin-bottom:20px}
+.order-id-cell .order-print-state{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:12px;font-size:14px;white-space:normal}
+.order-print-state .ui-select{width:100%;min-width:0;padding-left:10px;padding-right:28px;text-overflow:ellipsis}
+.order-print-state [data-stage="printing"]{background-color:#fff3d4;color:#704708;border-color:#c49b4c}
+.order-print-state [data-stage="done"]{background-color:#e0efde;color:#27562d;border-color:#84a580}
+.order-print-state small{overflow-wrap:anywhere;font-size:13px}
+.order-print-state small:empty{display:none}
