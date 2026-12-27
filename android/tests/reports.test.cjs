@@ -13,6 +13,28 @@ function base(){
   return {products:[{id:'article:article',sku:'article',name:'Товар',skus:['333']}],catalogueStamp:Date.now(),
     orderSnapshots:['wb-fbs','wb-fbw','ozon-fbs','ozon-fbo'].map(source=>({source,from:day(-47),to:day(),updatedAt:new Date().toISOString(),rows:[]}))}
 }
+// Legacy reporting fixtures emulate the Performance service without Android or Firebase.
+async function mockPerformance(op,body,signal){
+  if(op==='ping')return {version:2}
+  const prefix='https://api-performance.ozon.ru/api/client/'
+  const endpoint={token:'token',campaigns:'campaign?advObjectType=SKU&pageSize=100&page='+body.page,
+    recent:'statistics/products/sku',submit:'statistics',status:'statistics/'+body.uuid,report:'statistics/report?UUID='+body.uuid}[op]
+  if(!endpoint)throw Error('Неизвестный метод')
+  const payload=op==='recent'?body:op==='submit'?{...body,groupBy:'DATE'}:op==='token'?{}:null
+  const response=await this.fetch(prefix+endpoint,{method:payload?'POST':'GET',body:payload?JSON.stringify(payload):'',
+    signal:AbortSignal.any([signal,AbortSignal.timeout(45000)].filter(Boolean))}).catch(e=>{
+       signal?.throwIfAborted()
+       if(e.name==='TimeoutError')throw e
+       throw Object.assign(Error('Ozon Performance недоступен'),{code:'PERFORMANCE_NETWORK'})
+    })
+  if(!response.ok){
+    const denied=[401,403].includes(response.status)
+    throw Object.assign(Error(denied?'Проверьте доступ Ozon Performance в настройках':'Ozon Performance · HTTP '+response.status),
+      {status:response.status,retryAfter:response.headers.get('Retry-After'),code:denied?'PERFORMANCE_ACCESS_DENIED':undefined})
+  }
+  return op==='report'?response.text():response.json()
+}
+
 function open(db,reply,bridge={}){
   const dom=new JSDOM(fs.readFileSync(assets+'index.html','utf8'),{url:bridge.liveKey||bridge.nativeOrigin?'https://appassets.androidplatform.net/index.html':'https://mock.invalid/index.html',runScripts:'outside-only',pretendToBeVisual:true})
   const w=dom.window,errors=[],requests=[]
@@ -20,11 +42,12 @@ function open(db,reply,bridge={}){
   Object.assign(w,{Response,TextDecoder,TextEncoder,AbortSignal,AbortController,structuredClone,scrollTo(){},CSS:{escape:String},
     Android:{...bridge,config:()=>JSON.stringify(keys),read:()=>JSON.stringify(db),save:json=>{stored=JSON.parse(json);return true},
       scheduleHistory:bridge.scheduleHistory??(()=>{}),historyDone(id,delay){w.lastDelay=delay},allSales(){w.mobile.show(0)},snapshot:json=>widget=JSON.parse(json),cancel(){},finished(){},settings(){},selected(){},
-      request(id,url,method,raw){requests.push(url);const body=reply?.(new URL(url),raw&&JSON.parse(raw))
+      request(id,url,method,raw){requests.push(url);const body=reply?.(new URL(url),raw&&JSON.parse(raw),method)
         setTimeout(()=>w.answer(id,body?.__native??(body?{status:200,body:JSON.stringify(body)}:{failed:true})),0)}}})
   if(bridge.liveKey)Object.defineProperty(w.crypto,'subtle',{value:require('node:crypto').webcrypto.subtle})
   w.addEventListener('error',e=>errors.push(e.message))
   w.eval(script)
+  if(!bridge.liveKey&&!bridge.nativeOrigin)w.adsRequest=mockPerformance.bind(w)
   return {w,errors,requests,get data(){return widget},get db(){return stored}}
 }
 test('Сводки и дни · 48 дней, 4 схемы, один заказ с двумя позициями',()=>{
@@ -2468,38 +2491,22 @@ test('Сервер Mac · потеря связи после пуша остав
    assert.equal(a.requests.length,2)
    assert.ok(a.requests.every(url=>url.includes('firestore.googleapis.com')))
    assert.match(a.w.document.querySelector('#orders-progress').textContent,/нет связи/)
-   const bypass=a.w.document.querySelector('#orders-progress').nextElementSibling
-   assert.equal(bypass.hidden,false)
-   assert.match(bypass.textContent,/напрямую/)
+   assert.doesNotMatch(a.w.document.body.textContent,/напрямую с площадок/)
    assert.deepEqual(a.errors,[])
  }finally{a.w.close()}
 })
-test('Сервер Mac · 429, ручной обход отдельно от виджетов и без отката более свежих данных',async()=>{
+test('Сервер Mac · 429 не открывает прямой режим ни в заказах, ни в деталях',async()=>{
  const {bridge,db,response}=liveFixture({wbReportOrders:429})
- const a=open(db,url=>{
-   if(url.hostname==='firestore.googleapis.com')return response
-   if(url.pathname==='/api/v3/orders')return {orders:[{id:80,article:'demo',createdAt:day()+'T00:00:00+03:00',price:30000,currencyCode:643}],next:0}
-   if(url.pathname==='/api/v3/orders/status')return {orders:[{id:80,supplierStatus:'new',wbStatus:'waiting'}]}
-   if(url.pathname.startsWith('/api/v1/supplier/'))return []
-   if(url.pathname.includes('posting'))return {postings:[],has_next:false}
-   return null
- },bridge)
+ const a=open(db,url=>url.hostname==='firestore.googleapis.com'?response:null,bridge)
  try{
    const root=a.w.document
    await root.querySelector('#orders-refresh').onclick()
    assert.match(a.data.wb.reason,/Лимит WB/)
-   const status=root.querySelector('#orders-progress')
-   assert.match(status.textContent,/лимит запросов/)
+   assert.match(root.querySelector('#orders-progress').textContent,/лимит запросов/)
    assert.equal(a.requests.length,1)
-   const bypass=status.nextElementSibling
-   assert.equal(bypass.hidden,false)
-   await bypass.onclick()
-   assert.ok(a.requests.some(url=>url.includes('/api/v3/orders')))
-   assert.ok(a.db.orderSnapshots.find(s=>s.source==='wb-fbs').rows.some(r=>r.orderId==='80'))
-   const before=a.requests.filter(url=>url.includes('wildberries.ru')).length
+   assert.doesNotMatch(root.body.textContent,/напрямую с площадок/)
    await a.w.mobile.sync(true,false,'today')
-   assert.equal(a.requests.filter(url=>url.includes('wildberries.ru')).length,before)
-   assert.ok(a.db.orderSnapshots.find(s=>s.source==='wb-fbs').rows.some(r=>r.orderId==='80'))
+   assert.ok(a.requests.every(url=>url.includes('firestore.googleapis.com')))
    assert.deepEqual(a.errors,[])
  }finally{a.w.close()}
 })
@@ -2552,4 +2559,59 @@ test('Пуш · при холодном старте история и ката�
    assert.equal(count,1)
    assert.deepEqual(a.errors,[])
  }finally{a.w.close()}
+})
+function preparedFixture(bridge,entries){
+ const {createHash,createCipheriv,randomBytes}=require('node:crypto')
+ const {zipSync}=require(fs.existsSync('../daily-finance.js')?'fflate':'../../wb-cost-pwa/node_modules/fflate')
+ const hash=value=>createHash('sha256').update(value).digest()
+ const secret=bridge.liveKey()
+ const boxes=new Map()
+ for(const [name,data] of Object.entries(entries)){
+   const slot=name.replace(/-(\d{4})-(\d\d)$/,(_,y,m)=>'-slot-'+((Number(y)*12+Number(m))%25))
+   const id=hash('prepared:'+secret+':'+slot).toString('hex')
+   const iv=randomBytes(12),box=createCipheriv('aes-256-gcm',hash('box:'+secret),iv)
+   box.setAAD(Buffer.from(id))
+   const payload=Buffer.from(JSON.stringify({v:1,name,data,at:Date.now()}))
+   const stringValue=Buffer.concat([iv,box.update(zipSync({data:payload})),box.final(),box.getAuthTag()]).toString('base64')
+   boxes.set(id,{fields:{box:{stringValue}}})
+ }
+ return (url,body,method)=>{
+   assert.equal(url.host,'firestore.googleapis.com')
+   assert.equal(method,'GET')
+   assert.equal(body,'')
+   return boxes.get(url.pathname.split('/').pop())??{__native:{status:403,body:'{}'}}
+ }
+}
+test('Firebase только GET · рекламные кампании и клики без локальных ключей Performance',async()=>{
+ const {bridge,db}=liveFixture()
+ const account='demo',list=[{id:'45',title:'Пример'}],rows=[{campaignId:'45',clicks:19,orders:2}]
+ const entries={'analytics-index':{account,campaigns:list},
+  ['analytics-ads-'+day().slice(0,7)]:{[day()]:{account,byCampaign:{45:rows}}}}
+ const a=open(db,preparedFixture(bridge,entries),bridge)
+ try{
+   a.w.localStorage.setItem('workshop-direct-v1','1')
+   const [token,campaigns]=await Promise.all([a.w.adsRequest('token',{client_secret:'unused'}),a.w.adsRequest('campaigns',a.w.JSON.parse('{"page":1}'))])
+   assert.equal(token.access_token,'native-session')
+   assert.deepEqual(campaigns.list,list)
+   assert.deepEqual((await a.w.adsRequest('recent',a.w.JSON.parse(JSON.stringify({campaignIds:['45'],dateFrom:day(),dateTo:day()})))).rows,rows)
+   assert.equal(a.requests.length,2)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Firebase только GET · история Ozon за старый день, пропуски не затирают значения',async()=>{
+ const date=day(-24)
+ for(const missing of [false,true]){
+   const {bridge,db}=liveFixture()
+   const entries={'orders-accrualTypes':{accrual_types:[]},['orders-accrualDay-'+date.slice(0,7)]:{days:missing?{}:{
+    [date]:{rows:[{date,accrual_id:'1',total_amount:{amount:'12',currency:'RUB'}}]}}}}
+   db.ozonAnalytics={accounts:[{clientId:keys.ozonClient,days:[{date,total:555}]}]}
+   db.history={id:'fixture',kind:'money',order:'asc',from:date,to:date,done:0,total:1,parts:[{source:'ozon',from:date,to:date,days:1}]}
+   const a=open(db,preparedFixture(bridge,entries),bridge)
+   try{
+     await a.w.mobile.historyStep('fixture')
+     assert.equal(a.db.ozonAnalytics.accounts[0].days[0].total,missing?555:1200)
+     assert.equal(a.requests.length,2)
+     assert.deepEqual(a.errors,[])
+   }finally{a.w.close()}
+ }
 })

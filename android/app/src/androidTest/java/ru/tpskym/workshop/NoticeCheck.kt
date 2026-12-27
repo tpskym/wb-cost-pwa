@@ -51,6 +51,10 @@ class NoticeCheck: Instrumentation() {
         add("ozonDays",days)
         val source=JSONObject().put("version",1).put("today",day.toString()).put("from",day.minusDays(6).toString())
             .put("at",now).put("parts",parts)
+        return sealedDocument(keys,source)
+    }
+
+    private fun sealedDocument(keys:Keys,source:JSONObject,name:String?=null):Pair<String,String>{
         val bytes=ByteArrayOutputStream()
         java.util.zip.ZipOutputStream(bytes).use{
             it.putNextEntry(java.util.zip.ZipEntry("data"))
@@ -59,7 +63,7 @@ class NoticeCheck: Instrumentation() {
         }
         val secret=liveKeyFor(keys)
         fun sha(text:String)=java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
-        val id=sha("read:"+secret).joinToString(""){"%02x".format(it)}
+        val id=sha(if(name==null)"read:"+secret else "prepared:$secret:$name").joinToString(""){"%02x".format(it)}
         val cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(javax.crypto.Cipher.ENCRYPT_MODE,javax.crypto.spec.SecretKeySpec(sha("box:"+secret),"AES"))
         cipher.updateAAD(id.toByteArray())
@@ -77,6 +81,8 @@ class NoticeCheck: Instrumentation() {
                 val day=java.time.LocalDate.now(java.time.ZoneId.of("Europe/Moscow"))
                 val keys=Keys(wb="fixture-$now",client="17",ozon="example")
                 val (id,response)=fixture(keys,day,now)
+                val name="analytics-index"
+                val (adsId,adResponse)=sealedDocument(keys,JSONObject("""{"v":1,"name":"$name","at":$now,"data":{"account":"demo","campaigns":[{"id":"45"}]}}"""),name)
                 val attempts=java.util.concurrent.atomic.AtomicInteger()
                 val denied=java.util.concurrent.atomic.AtomicBoolean()
                 URL.setURLStreamHandlerFactory{protocol->
@@ -87,14 +93,14 @@ class NoticeCheck: Instrumentation() {
                             override fun usingProxy()=false
                             override fun getResponseCode():Int{
                                 attempts.incrementAndGet()
-                                if(!liveReadAllowed(url.toString(),requestMethod,"")||!url.path.endsWith(id)||
+                                if(!liveReadAllowed(url.toString(),requestMethod,"")||!(url.path.endsWith(id)||url.path.endsWith(adsId))||
                                     instanceFollowRedirects||useCaches||listOf("Api-Key","Client-Id","Authorization").any{getRequestProperty(it)!=null}){
                                     denied.set(true)
                                     return 403
                                 }
                                 return 200
                             }
-                            override fun getInputStream()=response.byteInputStream()
+                            override fun getInputStream()=(if(url.path.endsWith(adsId))adResponse else response).byteInputStream()
                         }
                     }
                 }
@@ -118,7 +124,25 @@ class NoticeCheck: Instrumentation() {
                 val view=widgetView(app,10,data).apply(app,host)
                 check(view.findViewById<android.widget.TextView>(R.id.c1).text.toString()=="1")
                 check(view.findViewById<android.widget.TextView>(R.id.fresh).text.toString().startsWith("Сервер"))
-                result.putString("result","PASS encrypted fixture, one GET, zero marketplace headers, push refresh, legacy overlay ignored and RemoteViews")
+                check(keys.publicConfig().getString("adsId").isNotBlank())
+                val web=java.util.concurrent.atomic.AtomicReference<android.webkit.WebView>()
+                runOnMainSync{
+                    web.set(app.reports().attach(app))
+                    web.get().evaluateJavascript("""
+                        localStorage.setItem('workshop-direct-v1','1');
+                        Promise.all([window.adsRequest('token',{}),window.adsRequest('campaigns',{page:1})])
+                            .then(([t,c])=>window.reportOk=t.access_token==='native-session'&&c.list[0].id==='45');
+                    """,null)
+                }
+                val done=java.util.concurrent.atomic.AtomicBoolean()
+                for(i in 1..40){
+                    Thread.sleep(100)
+                    runOnMainSync{web.get().evaluateJavascript("window.reportOk===true"){done.set(it=="true")}}
+                    if(done.get())break
+                }
+                runOnMainSync{web.get().evaluateJavascript("localStorage.removeItem('workshop-direct-v1')",null)}
+                check(done.get()&&!denied.get()&&attempts.get()==2){"Prepared analytics GET failed, requests "+attempts.get()}
+                result.putString("result","PASS live and prepared ads GET only, no seller credentials, direct preference ignored, shared request, widgets")
                 return@runCatching
             }
             if(iconsOnly){

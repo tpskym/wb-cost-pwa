@@ -32,7 +32,7 @@ internal data class Keys(val wb:String="", val client:String="", val ozon:String
             JSONObject().put("sid",wbId).toString().toByteArray(),Base64.NO_WRAP)+".local")
         put("ozonClient",client)
         put("ozonKey",if(client.isEmpty()) "" else "android-ozon-local-key")
-        put("adsId",adsId)
+        put("adsId",adsId.ifEmpty{client})
         put("scope",space)
     }
     companion object {

@@ -1,3 +1,4 @@
+import {relayEnabled} from 'pwa/relay.js'
 import {readLiveOzonDay,orderScope,liveEvidence} from 'pwa/live-orders.js'
 import {shiftDay} from 'pwa/ozon-promotion.js'
 import {marketRequest} from 'pwa/marketplace-api.js'
@@ -8,7 +9,7 @@ import {loadOzonPerformance} from 'pwa/ozon-performance.js'
 import {campaignSnapshot,groupCampaignProducts} from 'pwa/ozon-promotion.js'
 import {mergeDailyReport} from 'pwa/ozon-promotion-ui.js'
 import {wbBuyouts} from './finance.js'
-import {adsRequest,orderPause} from './network.js'
+import {orderPause} from './network.js'
 
 const fetchWith=signal=>(url,options)=>fetch(url,{...options,signal:AbortSignal.any([signal,options.signal].filter(Boolean))})
 const redraw=name=>document.querySelector('[data-analytics-report-panel="'+name+'"]')?.mobileDraw?.()
@@ -20,7 +21,7 @@ export function historyLoader({db,keys,commit,commitAds,commitDay,commitWbDays,s
     period.credentials=scoped
     period.ordersOnly=ordersOnly
     if(source==='wb-fbw')period.known=new Set(db.orderSnapshots.find(s=>s.source===source)?.rows.map(row=>row.id))
-    const request=(op,body)=>orderRequest(op,scoped,body,remoteOnly?()=>{throw Error('Для обновления нужны данные Firebase')}:fetchWith(signal))
+    const request=(op,body)=>orderRequest(op,scoped,body,remoteOnly&&!relayEnabled()?()=>{throw Error('Для обновления нужны данные Firebase')}:fetchWith(signal))
     // A failed optional sales report must not discard a valid WB orders feed.
     if(background)period.salesUnavailable=error=>{
       period.ordersOnly=true
@@ -55,7 +56,7 @@ export function historyLoader({db,keys,commit,commitAds,commitDay,commitWbDays,s
       const call=(op,body)=>marketRequest('ozon',op,keys,body,fetchWith(signal))
       const started=dayKey(new Date())
       let day=await readLiveOzonDay(keys,from)
-      if(!day&&remoteOnly)throw Error('Для обновления нужны данные Firebase')
+      if(!day&&remoteOnly&&!relayEnabled())throw Error('Для обновления нужны данные Firebase')
       if(!day){
         types.value??=parseAccrualTypes(await call('accrualTypes',{}))
         day=await fetchAccrualDay(from,call,types.value,{signal})
@@ -101,11 +102,11 @@ export function historyLoader({db,keys,commit,commitAds,commitDay,commitWbDays,s
     const call=async(op,body)=>{
       signal.throwIfAborted()
       // Resume the same archive after a process restart or a long wait at Ozon.
-      const key=op==='submit'?JSON.stringify([body.dateFrom,body.dateTo,...body.campaigns.slice().sort()]):null
+      const key=op==='submit'&&!relayEnabled()?JSON.stringify([body.dateFrom,body.dateTo,...body.campaigns.slice().sort()]):null
       if(key&&tickets[key])return {UUID:tickets[key]}
       const forget=()=>{for(const k in tickets)if(tickets[k]===body.uuid)delete tickets[k]}
       try{
-        const result=await adsRequest(op,body,signal)
+        const result=await window.adsRequest(op,body,signal)
         signal.throwIfAborted()
         if(key&&result.UUID){tickets[key]=result.UUID;checkpoint()}
         if(op==='status'&&result.state==='ERROR')forget()

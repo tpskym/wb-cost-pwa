@@ -6,6 +6,7 @@ import java.net.URL
 internal fun orderImageUrl(address:String,base:URL?=null):URL {
     val url=URL(base,address)
     require(url.protocol=="https" && url.userInfo==null && url.port==-1 &&
+        !url.host.substringBefore('.').contains("api",ignoreCase=true) &&
         listOf("ozone.ru","wbbasket.ru","wbstatic.net","wb.ru","wildberries.ru").any{
             url.host.endsWith(".$it",ignoreCase=true)
         })

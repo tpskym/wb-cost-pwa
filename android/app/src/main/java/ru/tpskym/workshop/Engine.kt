@@ -8,7 +8,6 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.AtomicFile
-import android.util.Base64
 import android.view.ViewGroup
 import android.webkit.*
 import org.json.JSONObject
@@ -21,21 +20,6 @@ import java.util.concurrent.Executors
 
 private const val origin="https://appassets.androidplatform.net/"
 private val pool=Executors.newFixedThreadPool(5)
-private val routes=mapOf(
-    "marketplace-api.wildberries.ru" to setOf("/api/v3/orders","/api/v3/orders/status"),
-    "statistics-api.wildberries.ru" to setOf("/api/v1/supplier/orders","/api/v1/supplier/sales"),
-    "content-api.wildberries.ru" to setOf("/content/v2/get/cards/list"),
-    "finance-api.wildberries.ru" to setOf("/api/finance/v1/sales-reports/list"),
-    "discounts-prices-api.wildberries.ru" to setOf("/api/v2/list/goods/filter"),
-    "seller-analytics-api.wildberries.ru" to setOf("/api/analytics/v3/sales-funnel/products","/api/analytics/v3/sales-funnel/products/history"),
-    "api-seller.ozon.ru" to setOf("/v1/seller/info","/v4/posting/fbs/list","/v3/posting/fbs/get","/v3/posting/fbo/list","/v2/posting/fbo/get",
-        "/v1/analytics/product-queries/details","/v1/analytics/data","/v1/finance/accrual/by-day","/v1/finance/accrual/types",
-        "/v1/analytics/stocks","/v5/product/info/prices","/v3/product/list","/v3/product/info/list","/v4/product/info/stocks","/v1/roles"),
-    "api-performance.ozon.ru" to setOf("/api/client/token","/api/client/campaign","/api/client/statistics",
-        "/api/client/statistics/products/sku","/api/client/statistics/report")
-)
-private val reportPath=Regex("/api/client/statistics/[a-fA-F0-9-]{36}")
-
 @SuppressLint("SetJavaScriptEnabled")
 internal class Engine(private val app:Workshop,private val keys:Keys) {
     private val handler=Handler(Looper.getMainLooper())
@@ -52,7 +36,6 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
     private var dark=false
     private var queuedCatalogue=false
     @Volatile private var closed=false
-    @Volatile private var bearer=""
     private val waiters=mutableListOf<ReportRun>()
     @Volatile private var activeScope:String?=null
     @Volatile private var scopedLaunch=false
@@ -76,8 +59,7 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
                     val type=when(path){"index.html"->"text/html";"reports.js"->"text/javascript";else->"text/css"}
                     return WebResourceResponse(type,"UTF-8",app.assets.open(path))
                 }
-                val host=url.host.orEmpty()
-                if(!r.isForMainFrame && url.scheme=="https" && listOf("ozone.ru","wb.ru","wbbasket.ru","wbstatic.net","wildberries.ru").any{host.endsWith("."+it)})return null
+                if(!r.isForMainFrame && r.method=="GET" && runCatching{orderImageUrl(url.toString())}.isSuccess)return null
                 return WebResourceResponse("text/plain","utf-8",ByteArrayInputStream(byteArrayOf()))
             }
             override fun onPageFinished(v:WebView,url:String){
@@ -299,32 +281,14 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
     }
 
     private fun call(id:Int,address:String,method:String,payload:String):JSONObject {
-        val url=URL(address)
-        val ads=url.host=="api-performance.ozon.ru"
-        require(!closed && url.protocol=="https" && url.userInfo==null && url.port==-1 && method in setOf("GET","POST"))
-        val live=liveReadAllowed(address,method,payload)
-        require(live || routes[url.host]?.contains(url.path)==true || ads && reportPath.matches(url.path))
-        val conn=url.openConnection() as HttpURLConnection
+        require(!closed && app.keys.space==keys.space && liveReadAllowed(address,method,payload))
+        val conn=URL(address).openConnection() as HttpURLConnection
         active[id]=conn
         conn.instanceFollowRedirects=false
         conn.connectTimeout=12000
         conn.readTimeout=35000
+        conn.useCaches=false
         conn.requestMethod=method
-        if(live)conn.useCaches=false else conn.setRequestProperty("Content-Type","application/json")
-        val token=ads&&url.path=="/api/client/token"
-        when {
-            live->Unit // No marketplace credentials or request bodies on the Firestore route.
-            token->require(keys.adsId.isNotBlank())
-            ads->conn.setRequestProperty("Authorization","Bearer "+bearer)
-            url.host.endsWith(".wildberries.ru")->conn.setRequestProperty("Authorization",keys.wb)
-            else->{conn.setRequestProperty("Client-Id",keys.client);conn.setRequestProperty("Api-Key",keys.ozon)}
-        }
-        if(method=="POST"){
-            conn.doOutput=true
-            val data=if(token) JSONObject().put("client_id",keys.adsId).put("client_secret",keys.adsSecret)
-                .put("grant_type","client_credentials").toString() else payload
-            conn.outputStream.use{it.write(data.toByteArray())}
-        }
         val status=conn.responseCode
         val raw=(if(status>=400)conn.errorStream else conn.inputStream)?.use{input->
             val out=java.io.ByteArrayOutputStream()
@@ -332,23 +296,12 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
             while(true){
                 val n=input.read(block)
                 if(n<0)break
-                require(out.size()+n<= (if(live)2 else 32)*1024*1024)
+                require(out.size()+n<= 2*1024*1024)
                 out.write(block,0,n)
             }
             out.toByteArray()
         }?:byteArrayOf()
-        val text=when{
-            token && status in 200..299 -> {
-                bearer=JSONObject(String(raw)).getString("access_token")
-                """{"access_token":"native-session"}"""
-            }
-            token -> "{}"
-            ads&&url.path.endsWith("/report")->Base64.encodeToString(raw,Base64.NO_WRAP)
-            else -> String(raw,Charsets.UTF_8)
-        }
-        val safe=if(status>=400)listOf(keys.wb,keys.ozon,keys.adsSecret,bearer).filter{it.isNotBlank()}
-            .fold(text){s,k->s.replace(k,"***")} else text
-        return JSONObject().put("status",status).put("body",safe)
-            .put("retry",conn.getHeaderField("X-Ratelimit-Retry")?:conn.getHeaderField("Retry-After")?:"")
+        return JSONObject().put("status",status).put("body",String(raw,Charsets.UTF_8))
+            .put("retry",conn.getHeaderField("Retry-After")?:"")
     }
 }

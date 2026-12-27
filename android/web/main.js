@@ -29,10 +29,14 @@ function message(text,loading=false){notice.dataset.state=loading?'loading':'err
 window.addEventListener('error',()=>message('Не удалось показать отчёт. Перезапустите приложение или обновите Android System WebView.'))
 const keys=JSON.parse(Android.config())
 import {enableLive,readLive,resetLive,peekLive} from 'pwa/live-sync.js'
+import {enableRelay} from 'pwa/relay.js'
 import {markLiveWidgets} from './live-widgets.js'
 window.fetch=nativeFetch
 const firebaseOnly=location.origin==='https://appassets.androidplatform.net'||!!Android.liveKey
-if(firebaseOnly)enableLive({required:true})
+if(firebaseOnly){
+  enableLive({required:true})
+  enableRelay(()=>({}),{mobile:true})
+}
 const rejectDirect=()=>{throw Error('Для обновления нужны данные Firebase')}
 window.mobileAds={id:keys.adsId,secret:keys.adsId?'native':''}
 window.adsRequest=adsRequest

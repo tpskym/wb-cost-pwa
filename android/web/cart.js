@@ -1,3 +1,4 @@
+import {relayEnabled} from 'pwa/relay.js'
 import {marketRequest} from 'pwa/marketplace-api.js'
 import {loadWbFunnelReport,loadWbDailyFunnel} from 'pwa/sales-funnel.js'
 import {shiftDay,promotionSummaryDays} from 'pwa/ozon-promotion.js'
@@ -63,7 +64,7 @@ async function wbDays(week,call,saved,signal,checkpoint){
     let pause=!!summary
     for(const date of week.slice().reverse()){
       if(date!==today&&count(values[date]))continue
-      if(pause)await new Promise(resolve=>setTimeout(resolve,20000))
+      if(pause&&!relayEnabled())await new Promise(resolve=>setTimeout(resolve,20000))
       pause=true
       signal.throwIfAborted()
       values[date]=sum(await loadWbFunnelReport({from:date,to:date},call,{signal}))

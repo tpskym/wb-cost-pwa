@@ -288,7 +288,7 @@ class MainActivity: ComponentActivity() {
                     if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error)
                 }
             }
-            Text("История хранится на этом устройстве. После импорта удалите файл с ключами и очистите буфер обмена.",
+            Text("Данные поступают через Firebase с сервера Mac. Укажите те же ключи WB и Ozon, что на сервере. История сохраняется на телефоне. После импорта удалите файл с ключами и очистите буфер обмена.",
                 style=MaterialTheme.typography.bodyMedium)
             if(k.ready) FilledTonalButton(onClick={app.reports().catalogue();app.navigate(0)},modifier=Modifier.fillMaxWidth()){
                 Text("Обновить список товаров")
@@ -305,8 +305,8 @@ class MainActivity: ComponentActivity() {
                 }){Text("Сохранить")}},dismissButton={TextButton(onClick={pending=null}){Text("Отмена")}})
         }
     }
-    private fun describe(k:Keys)=listOf("Wildberries" to k.wb,"Ozon Seller" to k.client,"Ozon Performance" to k.adsId)
-        .joinToString("\n"){(title,value)->"$title  ·  "+if(value.isBlank()) "нет ключа" else "ключ указан"}
+    private fun describe(k:Keys)=listOf("Wildberries" to k.wb,"Ozon Seller" to k.client,"Ozon Performance на Mac" to k.client)
+        .joinToString("\n"){(title,value)->"$title  ·  "+if(value.isBlank()) "нет ключа" else if(title=="Ozon Performance на Mac") "через сервер" else "ключ указан"}
 }
 
 private fun workshopColors(tab:Int,dark:Boolean):ColorScheme {

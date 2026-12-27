@@ -23,4 +23,17 @@ class LiveSummaryTest {
         assertEquals(expected,liveKeyFor(Keys(wb=" example ",client="17",ozon="demo")))
         assertNotEquals(expected,liveKeyFor(Keys(wb="example",client="18",ozon="demo")))
     }
+    @Test fun noWritesOrMarketplaceConnections(){
+        val base="https://firestore.googleapis.com/v1/projects/masterskaya-513511/databases/(default)/documents"
+        val id="a".repeat(64)
+        for(url in listOf("$base:commit","$base/inbox/$id","$base/live/$id?updateMask.fieldPaths=q2")){
+            for(method in listOf("GET","POST","PATCH","DELETE"))assertFalse(liveReadAllowed(url,method,""))
+        }
+        for(url in listOf("https://api-seller.ozon.ru/v1/seller/info","https://api-performance.ozon.ru/api/client/token",
+            "https://marketplace-api.wildberries.ru/api/v3/orders","https://statistics-api.wildberries.ru/api/v1/supplier/sales")){
+            assertFalse(liveReadAllowed(url,"GET",""))
+            assertFalse(liveReadAllowed(url,"POST","{}"))
+            assertTrue(runCatching{orderImageUrl(url)}.isFailure)
+        }
+    }
 }

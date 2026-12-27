@@ -269,7 +269,7 @@ internal fun widgetView(c:Context,index:Int,db:JSONObject,widgetId:Int=0):Remote
     view.setViewVisibility(R.id.refresh,if(loading)View.GONE else View.VISIBLE)
     val keys=(c.applicationContext as Workshop).keys
     val connected=when{
-        ad->keys.adsId.isNotBlank()
+        ad->keys.client.isNotBlank()
         created || part==0->keys.wb.isNotBlank() || keys.client.isNotBlank()
         part==1->keys.wb.isNotBlank()
         else->keys.client.isNotBlank()
