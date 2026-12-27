@@ -11,32 +11,43 @@ async function request(fetcher,url,init={}){
  if(!res.ok)fail(res.status)
  return res.json()
 }
-export function liveDocument(keys,snapshot){
+export function credentialSecret(keys){
  const fields=['wbToken','ozonClient','ozonKey'].map(k=>String(keys[k]||'').trim())
  if(!fields[0]&&!(fields[1]&&fields[2]))fail(400)
- const secret=digest('workshop:live:v1\n'+fields.join('\n')).toString('hex')
- const id=digest('read:'+secret).toString('hex')
+ return digest('workshop:live:v1\n'+fields.join('\n')).toString('hex')
+}
+export function seal(secret,id,snapshot,rawLimit=12582912,boxLimit=990000){
  const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',digest('box:'+secret),iv)
  cipher.setAAD(Buffer.from(id))
  const data=Buffer.from(JSON.stringify(snapshot))
- if(data.length>12582912)fail(413)
+ if(data.length>rawLimit)fail(413)
  const zip=zipSync({data},{level:6})
  const box=Buffer.concat([iv,cipher.update(zip),cipher.final(),cipher.getAuthTag()]).toString('base64')
- if(box.length>990000)fail(413)
- return {id,box}
+ if(box.length>boxLimit)fail(413)
+ return box
 }
-export async function publishLive(keys,snapshot,service,fetcher=fetch){
- if(service?.project_id!==project||!snapshot?.parts||!Object.keys(snapshot.parts).length)fail(400)
- const {id,box}=liveDocument(keys,snapshot)
+export function liveDocument(keys,snapshot){
+ const secret=credentialSecret(keys),id=digest('read:'+secret).toString('hex')
+ return {id,box:seal(secret,id,snapshot)}
+}
+export {prefix,api,digest,request}
+export async function authorize(service,fetcher){
+ if(service?.project_id!==project)fail(400)
  const url='https://oauth2.googleapis.com/token',iat=Math.floor(Date.now()/1000)
  const jwt=encode({alg:'RS256',typ:'JWT'})+'.'+encode({iss:service.client_email,scope:'https://www.googleapis.com/auth/datastore',aud:url,iat,exp:iat+3600})
  const assertion=jwt+'.'+sign('RSA-SHA256',Buffer.from(jwt),service.private_key).toString('base64url')
  const auth=await request(fetcher,url,{method:'POST',body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion})})
  if(!auth.access_token)fail(401)
+ return auth.access_token
+}
+export async function publishLive(keys,snapshot,service,fetcher=fetch){
+ if(!snapshot?.parts||!Object.keys(snapshot.parts).length)fail(400)
+ const {id,box}=liveDocument(keys,snapshot)
+ const token=await authorize(service,fetcher)
  const name=prefix+'/live/'+id
  const fields={box:{stringValue:box},expires:{timestampValue:new Date(Date.now()+7*86400000).toISOString()}}
  const result=await request(fetcher,api+':commit',{method:'POST',
-  headers:{Authorization:'Bearer '+auth.access_token,'Content-Type':'application/json'},
+  headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
   body:JSON.stringify({writes:[{update:{name,fields}}]})})
  if(!result.writeResults?.length)fail(502)
  const read=await request(fetcher,api+'/live/'+id)

@@ -1,3 +1,7 @@
+import {archiveLive} from './archive.mjs'
+export {archiveLive,prepareReports,reportStore} from './archive.mjs'
+import {serveRelay} from './relay.mjs'
+export {nextReports,reportCycle,relayBudget} from './relay.mjs'
 import {publishLive} from './live.mjs'
 export {publishLive}
 import {liveWindow,nextStatistics} from './snapshot.mjs'
@@ -344,6 +348,14 @@ async function run(){
  if(process.argv[2]==='validate'){process.exitCode=1;recipients(config);process.exitCode=0;return}
  let phones
  try{phones=recipients(config)}catch{report('server',false,'Проверьте ключи, проект и кабинет телефонов');return}
+ if(process.argv[2]==='relay'){
+  const statsNext=()=>{
+   try{return Number(JSON.parse(fs.readFileSync(phones[0].account+'.json','utf8')).statsNext)||0}
+   catch{return 0}
+  }
+  await serveRelay({keys:config.keys,service:config.service,statsNext})
+  return
+ }
  const sample=process.argv[2]==='test'
  const file=phones[0].account+'.json'
  const save=s=>{
@@ -367,7 +379,15 @@ async function run(){
   await group.send({source:'test',id:randomBytes(8).toString('hex'),lines:[{sku:'TEST',name:'Связь с Mac',quantity:1,price:0,currency:'RUB'}],total:'Тест'},config.selected??null)
  }else{
   save(json(db))
-  ;({sent}=await cycle(db,config.keys,save,send,orderRequest,marketRequest,report,{publish:snapshot=>publishLive(config.keys,snapshot,config.service)}))
+  let published
+  const publish=async snapshot=>{
+   const result=await publishLive(config.keys,snapshot,config.service)
+   published=snapshot
+   return result
+  }
+  ;({sent}=await cycle(db,config.keys,save,send,orderRequest,marketRequest,report,{publish}))
+  // Keep the archival step independent of delivery and live verification.
+  if(published)await archiveLive(config.keys,published,config.service).catch(()=>report('archive',false,'Не удалось обновить суточный архив'))
   group.prune()
   if(!results.some(r=>r.service==='firebase')&&config.verify)await group.send(null)
  }

@@ -25,7 +25,7 @@ struct Record:Codable {
     let service:String
     let ok:Bool
     let message:String
-    var name:String {["wb":"WB","ozon":"Ozon","firebase":"Firebase","live":"Данные","server":"Сервер","phone0":"Телефон 1","phone1":"Телефон 2"][service] ?? "Сервер"}
+    var name:String {["wb":"WB","ozon":"Ozon","firebase":"Firebase","live":"Данные","relay":"Отчёты","archive":"Архив","server":"Сервер","phone0":"Телефон 1","phone1":"Телефон 2"][service] ?? "Сервер"}
     var stamp:String {Self.format.string(from:time)}
     static let format:DateFormatter={let f=DateFormatter();f.dateFormat="dd.MM   HH:mm:ss";return f}()
 }
@@ -81,9 +81,23 @@ final class Dashboard {
     let history=History(folder)
     let home=NSView(frame:NSRect(x:0,y:86,width:736,height:444))
     let setup=NSView(frame:NSRect(x:0,y:86,width:736,height:444))
-    let scroll=NSScrollView(frame:NSRect(x:24,y:8,width:688,height:259))
+    let scroll=NSScrollView(frame:NSRect(x:24,y:8,width:688,height:245))
     let filter=NSButton(checkboxWithTitle:"Только ошибки",target:nil,action:nil)
     var tiles=[String:Tile]()
+    var relayLabel:NSTextField!,storage:NSTextField!
+    func paintStorage(_ dir:URL) {
+        let path=dir.appendingPathComponent("archive-status.json")
+        guard let data=try? Data(contentsOf:path),data.count<4096,
+              let o=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any],
+              let local=o["bytes"] as? Double,let cap=o["limit"] as? Double,cap>0,
+              let cloud=o["cloudBytes"] as? Double,let maxCloud=o["cloudLimit"] as? Double,maxCloud>0
+        else{return}
+        let warning=local>=cap*0.7 || cloud>=maxCloud*0.7
+        storage.textColor=warning ? .systemOrange:.secondaryLabelColor
+        storage.stringValue=String(format:"%@Mac %.1f / %.0f МиБ   ·   Firebase ≈ %.1f / %.0f МиБ",
+            warning ? "⚠ " : "",local/1048576,cap/1048576,cloud/1048576,maxCloud/1048576)
+        storage.toolTip="Оценка архива и запаса для рабочих данных. Фактическое использование проекта смотрите в Firebase. Предупреждение при заполнении от 70%."
+    }
     let selector=NSSegmentedControl(labels:["Состояние","Настройки"],trackingMode:.selectOne,target:nil,action:nil)
     func install(_ root:NSView){
         root.addSubview(home);root.addSubview(setup)
@@ -92,8 +106,12 @@ final class Dashboard {
         for (i,pair) in [("wb","WB"),("ozon","Ozon"),("firebase","Firebase")].enumerated(){
             tiles[pair.0]=Tile(home,pair.1,24+i*233)
         }
-        caption(home,"Журнал проверок",24,277,360,17,.semibold,26)
-        filter.frame=NSRect(x:570,y:278,width:146,height:24);filter.target=self;filter.action=#selector(draw)
+        relayLabel=caption(home,"Отчёты · остановлены",24,295,250,13,.medium)
+        storage=caption(home,"Архив · ожидает данных",279,295,430,12)
+        storage.alignment = .right
+        storage.textColor = .secondaryLabelColor
+        caption(home,"Журнал проверок",24,263,360,17,.semibold,26)
+        filter.frame=NSRect(x:570,y:264,width:146,height:24);filter.target=self;filter.action=#selector(draw)
         home.addSubview(filter)
         scroll.hasVerticalScroller=true;scroll.autohidesScrollers=true;scroll.drawsBackground=false
         home.addSubview(scroll)

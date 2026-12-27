@@ -55,7 +55,7 @@ final class Server:NSObject,NSApplicationDelegate {
     var pending=false
     let power=NSButton(),test=NSButton()
     var entries=[String:Dict](), labels=[String:NSTextField]()
-    var timer:Timer?, worker:Process?, awake:Process?
+    var timer:Timer?, worker:Process?, awake:Process?, relay:Process?
     let names=["keys","service","phone"]
     func button(_ b:NSButton,_ title:String,_ x:Int,_ y:Int,_ w:Int,_ action:Selector){
         b.frame=NSRect(x:x,y:y,width:w,height:36)
@@ -232,6 +232,7 @@ final class Server:NSObject,NSApplicationDelegate {
         if ready && UserDefaults.standard.bool(forKey:"running"){toggle()}else{show()}
     }
     func paint(){
+        ui.paintStorage(folder)
         paintPhones()
         for (key,tile) in ui.tiles{
             let field=key=="wb" ? "wbToken":"ozonClient"
@@ -263,6 +264,10 @@ final class Server:NSObject,NSApplicationDelegate {
         for key in names {
             labels[key]?.stringValue=entries[key]==nil ? "Не добавлено":"Сохранено"
             labels[key]?.textColor=entries[key]==nil ? .secondaryLabelColor:.systemGreen
+            if key=="keys",let keys=entries[key]{
+                labels[key]?.stringValue=keys["adsId"]==nil ? "Без Performance":"С Performance"
+                labels[key]?.toolTip="Для отчётов Ozon Performance вставьте набор ключей с рекламными доступами из Мастерской."
+            }
         }
         icon.button?.image=NSImage(systemSymbolName:timer==nil ? "bell.slash":"bell.badge",accessibilityDescription:"Сервер Мастерской")
         power.title=timer==nil ? "Запустить":"Остановить"
@@ -304,8 +309,16 @@ final class Server:NSObject,NSApplicationDelegate {
               obj["type"] as? String == ["workshop-api-credentials","service_account"][button.tag]
         else{status.stringValue="Неверный формат. Проверьте выбранный источник.";return}
         let fields=[["type","version","wbToken","ozonClient","ozonKey"],["type","project_id","client_email","private_key"]][button.tag]
-        let filtered=obj.filter{fields.contains($0.key)}
-        guard filtered.count==fields.count,store(key,filtered) else{status.stringValue="Не удалось сохранить. Проверьте данные и Связку ключей.";return}
+        var filtered=obj.filter{fields.contains($0.key)}
+        guard filtered.count==fields.count else{status.stringValue="Неполный набор ключей";return}
+        if key=="keys",obj["ozonPerformance"] != nil {
+            guard let perf=obj["ozonPerformance"] as? Dict,
+                  let id=perf["id"] as? String,let secret=perf["secret"] as? String,
+                  [id,secret].allSatisfy({ !$0.isEmpty && $0.count<=2048 && $0.rangeOfCharacter(from:.whitespacesAndNewlines)==nil })
+            else{status.stringValue="Проверьте доступы Ozon Performance";return}
+            filtered["adsId"]=id;filtered["adsSecret"]=secret
+        }
+        guard store(key,filtered) else{status.stringValue="Не удалось сохранить. Проверьте данные и Связку ключей.";return}
         entries[key]=filtered;refresh()
     }
     @objc func quit(){NSApp.terminate(nil)}
@@ -314,6 +327,9 @@ final class Server:NSObject,NSApplicationDelegate {
         pending=false;timer?.invalidate();timer=nil
         if let p=worker,p.isRunning{p.terminate()};worker=nil
         if let p=awake,p.isRunning{p.terminate()};awake=nil
+        if let p=relay,p.isRunning{p.terminate()};relay=nil
+        ui.relayLabel?.stringValue="Отчёты · остановлены"
+        ui.relayLabel?.textColor = .secondaryLabelColor
     }
     func schedule(){
         timer?.invalidate()
@@ -333,9 +349,70 @@ final class Server:NSObject,NSApplicationDelegate {
             let p=Process();p.executableURL=URL(fileURLWithPath:"/usr/bin/caffeinate")
             p.arguments=["-s","-w",String(ProcessInfo.processInfo.processIdentifier)]
             try? p.run();awake=p
+            startRelay()
             run(false)
         }
         UserDefaults.standard.set(timer != nil,forKey:"running")
+    }
+    func relayStatus(_ code:String){
+        let texts=["partialAds":"Частично · нет Performance","performance":"Нет ключей Performance","partial":"Отчёты · частично","busy":"Отчёты · загрузка…","ready":"Отчёты · обновлены","budget":"Отчёты · дневной предел",
+            "limited":"Отчёты · лимит запросов","offline":"Отчёты · ошибка выгрузки",
+            "denied":"Отчёты · проверьте доступ","retry":"Отчёты · перезапуск"]
+        guard let text=texts[code] else{return}
+        let ok=code=="ready"
+        ui.relayLabel.stringValue=text
+        ui.relayLabel.toolTip = (code=="performance" || code=="partialAds") ? "В Мастерской нажмите «Поделиться токенами · копировать». Остановите сервер, вставьте доступы в «Настройках» и запустите снова. Другие отчёты обновляются независимо.":nil
+        ui.relayLabel.textColor=ok ? .systemGreen:.systemOrange
+        if code=="busy"{ui.relayLabel.textColor = .secondaryLabelColor;return}
+        let last=ui.history.latest("relay")
+        if last?.message != text || Date().timeIntervalSince(last?.time ?? .distantPast)>900 {
+            log([Record(time:Date(),service:"relay",ok:ok,message:text)])
+        }
+    }
+    func startRelay(){
+        guard relay==nil,timer != nil,ready else{return}
+        let p=Process(),input=Pipe(),output=Pipe()
+        p.executableURL=URL(fileURLWithPath:"/opt/homebrew/bin/node")
+        p.arguments=[Bundle.main.path(forResource:"server",ofType:"mjs")!,"relay"]
+        p.environment=["HOME":NSHomeDirectory(),"PATH":"/usr/bin:/bin"]
+        p.currentDirectoryURL=folder
+        p.standardInput=input;p.standardOutput=output;p.standardError=FileHandle.nullDevice
+        // Only fixed status codes pass from Node into the user interface.
+        output.fileHandleForReading.readabilityHandler={ [weak self,weak p] handle in
+            let data=handle.availableData
+            if data.isEmpty{handle.readabilityHandler=nil;return}
+            let lines=String(decoding:data,as:UTF8.self).split(separator:"\n").map(String.init)
+            DispatchQueue.main.async{ [weak self,weak p] in
+                guard let self=self,let p=p,self.relay===p else{return}
+                for line in lines{self.relayStatus(line)}
+            }
+        }
+        p.terminationHandler={ [weak self] task in
+            output.fileHandleForReading.readabilityHandler=nil
+            DispatchQueue.main.async{ [weak self] in
+                guard let self=self,self.relay===task else{return}
+                self.relay=nil
+                self.restartRelay()
+            }
+        }
+        do{
+            try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+            let data=try JSONSerialization.data(withJSONObject:entries)
+            try p.run();relay=p
+            ui.relayLabel.stringValue="Отчёты · загрузка…"
+            ui.relayLabel.textColor = .secondaryLabelColor
+            try input.fileHandleForWriting.write(contentsOf:data);try input.fileHandleForWriting.close()
+        }catch{
+            if p.isRunning{p.terminate()}
+            relay=nil
+            output.fileHandleForReading.readabilityHandler=nil
+            restartRelay()
+        }
+    }
+    func restartRelay(){
+        guard timer != nil else{return}
+        relayStatus("retry")
+        DispatchQueue.main.asyncAfter(deadline:.now()+30){[weak self] in self?.startRelay()}
     }
     @objc func probe(){run(true)}
     func run(_ sample:Bool,selected:Int?=nil){
