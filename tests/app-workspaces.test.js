@@ -128,6 +128,7 @@ globalThis.fetch=async(url,options={})=>{
  if(url.includes('/files/')){
   const slot=slots.get(new URL(url).pathname.split('/').pop());
   if(slot)return url.includes('alt=media')?new Response(slot.binary):Response.json(slot.cloud);
+  return new Response(null,{status:404});
  }
  throw Error('Unexpected request: '+url);
 };
@@ -177,12 +178,13 @@ for(const [id,slot] of slots)assert.equal((await parseFullBackup(slot.binary)).d
 assert.equal(localDownloads,0);
 const {saveDisk,forgetDisk}=await import('../photo-batch-ui.js?v=0.2.572');
 const googleFetch=globalThis.fetch;
-let diskZip,diskPath,diskFile,failed='';
+let diskZip,diskPath,diskFile,failed='',diskCalls=0;
 const liveFiles=new Map();
 saveDisk('synthetic-disk',false);
 try{
  globalThis.fetch=async(url,options)=>{
   if(url.startsWith('https://cloud-api.yandex.net/')){
+   diskCalls++;
    const path=new URL(url).searchParams.get('path');
    if(failed==='disk')return new Response(null,{status:401});
    if(url.includes('/upload?')){diskPath=path;return Response.json({href:'https://upload.disk.yandex.net/fixture'});}
@@ -251,6 +253,46 @@ try{
  assert.equal(slots.get('full-v1').binary,fullZip);
  assert.deepEqual(await diskZip.arrayBuffer(),await slots.get('new-skus-v1').binary.arrayBuffer());
  assert.equal((await parseFullBackup(diskZip)).database.backupMode,'new-skus');
+ // Lost pinned ID: ask before archive preparation, never touch the successful second destination.
+ const beforeRecovery={creates,updates,diskCalls};
+ const modelSlot=slots.get('new-skus-v1');
+ slots.delete('new-skus-v1');
+ const googleOnly=()=>document.querySelector('#drive-only');
+ assert.ok(!googleOnly().hidden&&!googleOnly().disabled);
+ const cancelled=googleOnly().onclick();
+ const cancelButton=await waitForElement('.app-confirm .confirm-actions button');
+ assert.match(document.querySelector('[data-progress-stage]').textContent,/до создания ZIP/);
+ assert.match(document.querySelector('.app-confirm').textContent,/Создать новый файл/);
+ assert.match(document.querySelector('.app-confirm').textContent,/Не удалось подтвердить адрес аккаунта/);
+ cancelButton.click();
+ await cancelled;
+ assert.deepEqual({creates,updates,diskCalls},beforeRecovery);
+ assert.equal(document.querySelector('.backup-result'),null);
+ const recreate=googleOnly().onclick();
+ (await waitForElement('.app-confirm .confirm-accept')).click();
+ await recreate;
+ assert.match(document.querySelector('.backup-result').textContent,/Копия сохранена/);
+ assert.equal(document.querySelectorAll('.backup-result [data-result=saved]').length,1);
+ document.querySelector('.backup-result-close').click();
+ assert.equal(creates,beforeRecovery.creates+1);
+ assert.equal(diskCalls,beforeRecovery.diskCalls);
+ assert.equal(slots.get('full-v1').binary,fullZip);
+ // Reading an unambiguous relocated file updates the link only after verification.
+ slots.delete('new-skus-v1');
+ modelSlot.cloud.id='relinked';
+ slots.set('relinked',modelSlot);
+ const relink=googleOnly().onclick();
+ const cancelRelink=await waitForElement('.app-confirm .confirm-actions button');
+ assert.match(document.querySelector('.app-confirm').textContent,/Обновить найденную копию/);
+ cancelRelink.click();
+ await relink;
+ assert.equal(diskCalls,beforeRecovery.diskCalls);
+ assert.equal(updates,beforeRecovery.updates);
+ await document.querySelector('#drive-verify').onclick();
+ assert.ok(document.querySelector('.backup-result [data-result=verified]'));
+ document.querySelector('.backup-result-close').click();
+ assert.match(document.querySelector('#drive-link').href,/relinked/);
+ assert.equal(diskCalls,beforeRecovery.diskCalls);
  failed='disk';
  await upload();
  assert.match(status(),/Google Drive — сохранено.*Яндекс Диск — ошибка.*401/);

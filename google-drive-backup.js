@@ -95,6 +95,83 @@ function driveEntry(file,mode,sourceId){
   revision:file.headRevisionId,version:file.version};
 }
 
+function replacementEntry(file,mode){
+ const entry=driveEntry(file,mode);
+ if(!entry)throw Error('Не удалось подтвердить владельца, закрытый доступ, имя или SHA-256 текущей копии Google Drive. Файл не заменён.');
+ return entry;
+}
+
+async function locateDriveBackup({mode,fileId,headers,fetcher,signal,writing}){
+ const [tag]=driveMode(mode);
+ const options={headers,signal,cache:'no-store'};
+ const invalid=()=>Error('Google Drive не подтвердил текущий ZIP выбранного режима. Проверьте владельца, доступ и свойства файла.');
+ function validate(file){
+  if(!validId(file?.id)||file.trashed!==false||file.appProperties?.workshopBackup!==tag||
+     file.appProperties.historyId!==undefined||file.appProperties.sourceId!==undefined)throw invalid();
+  if(writing)replacementEntry(file,mode);
+  else if(file.ownedByMe!==true||file.shared!==false||file.mimeType!=='application/zip'||
+          !Number.isSafeInteger(Number(file.size))||Number(file.size)<=0)throw invalid();
+  return file;
+ }
+ if(fileId){
+  if(!validId(fileId))throw invalid();
+  const response=await fetcher(API+'/'+fileId+'?fields='+driveFields,options);
+  if(response.status!==404){
+   const file=await (await check(response,'Проверка облачного файла')).json();
+   if(file?.id!==fileId)throw invalid();
+   if(file.trashed!==true)return {file:validate(file),missing:false};
+  }
+ }
+ // A missing binding is not evidence that no other current ZIP exists.
+ const params=new URLSearchParams({q:"trashed = false and appProperties has { key='workshopBackup' and value='"+tag+"' }",
+  fields:'nextPageToken,incompleteSearch,files('+driveFields+')',pageSize:'2'});
+ const pages=new Set();
+ let file=null;
+ while(true){
+  signal.throwIfAborted();
+  const result=await (await check(await fetcher(API+'?'+params,options),'Поиск облачного файла')).json();
+  const next=result?.nextPageToken;
+  if(!Array.isArray(result?.files)||result.incompleteSearch!==undefined&&result.incompleteSearch!==false||
+     next!==undefined&&(typeof next!=='string'||!next.trim()||pages.has(next)))
+   throw Error('Google Drive вернул неполный список копий. Повторите проверку.');
+  for(const candidate of result.files){
+   if(file)throw Error('В Google Drive несколько копий выбранного режима. Проверьте файлы перед повтором.');
+   file=validate(candidate);
+   if(file.id===fileId)throw Error('Файл Google Drive изменён во время проверки.');
+  }
+  if(!next)break;
+  pages.add(next);
+  params.set('pageToken',next);
+ }
+ // Search results can lag behind direct metadata reads. Keep the final GET before PUT.
+ if(writing&&file)await verifyEntry(replacementEntry(file,mode),null,{...options,mode,fetcher});
+ return {file,missing:Boolean(fileId)};
+}
+
+export async function planDriveBackup(token,{mode='full',fileId='',signal,fetcher=fetch,writing=false}={}){
+ signal?.throwIfAborted();
+ const controller=new AbortController();
+ const cancel=()=>controller.abort(signal.reason);
+ signal?.addEventListener('abort',cancel,{once:true});
+ const timer=setTimeout(()=>controller.abort(Error('Google Drive не завершил проверку за 30 секунд. Проверьте сеть и повторите попытку.')),30000);
+ try{
+  return await waitForBackupTask(locateDriveBackup({mode,fileId,headers:auth(token),fetcher,signal:controller.signal,writing}),controller.signal);
+ }finally{
+  clearTimeout(timer);
+  signal?.removeEventListener('abort',cancel);
+ }
+}
+
+async function recheckPlan(token,preflight,options){
+ const {file,missing}=await planDriveBackup(token,{...options,writing:true});
+ const previous=preflight?.file&&replacementEntry(preflight.file,options.mode);
+ const current=file&&replacementEntry(file,options.mode);
+ if(missing!==preflight?.missing||!previous&&preflight.file!==null||Boolean(previous)!==Boolean(current)||
+    previous&&Object.keys(previous).some(key=>previous[key]!==current[key]))
+  throw Error('Состав или версия копий Google Drive изменились. Повторите проверку перед выгрузкой.');
+ return file;
+}
+
 async function listModelHistory(sourceId,{headers,fetcher,signal}){
  const params=new URLSearchParams({q:"trashed = false and appProperties has { key='workshopBackup' and value='"+historyTag+"' }",
   fields:'nextPageToken,incompleteSearch,files('+driveFields+')',pageSize:'100'});
@@ -169,10 +246,11 @@ async function cleanPrevious(latest,history,now,request,{existing,snapshot}){
  return rotate?rotationSummary(latest,[...remaining],{warning}):warning;
 }
 
-export async function uploadDriveBackup(blob,token,{fetcher=fetch,onProgress=()=>{},fileId='',signal,mode='full',rotation}={}){
+export async function uploadDriveBackup(blob,token,{fetcher=fetch,onProgress=()=>{},fileId='',signal,mode='full',rotation,preflight}={}){
  signal?.throwIfAborted();
  const [tag,name]=driveMode(mode);
- const headers=auth(token),existing=await findDriveBackup(token,{fetcher,fileId,signal,mode});
+ const headers=auth(token),options={fetcher,fileId,signal,mode};
+ const existing=preflight===undefined?await findDriveBackup(token,options):await recheckPlan(token,preflight,options);
  const request={headers,fetcher,signal,mode},rotate=mode==='new-skus';
  const {content,sha256,now,modelCount}=rotation||{};
  if(!blob.size||!validHash(sha256)||rotate&&!validHash(content)||!Number.isFinite(Date.parse(now))||
@@ -181,8 +259,7 @@ export async function uploadDriveBackup(blob,token,{fetcher=fetch,onProgress=()=
  if(rotate)appProperties.content=content;
  let history=[],snapshot;
  if(existing){
-  const previous=driveEntry(existing,mode);
-  if(!previous)throw Error('Не удалось подтвердить владельца, закрытый доступ, имя или SHA-256 текущей копии Google Drive. Файл не заменён.');
+  const previous=replacementEntry(existing,mode);
   if(rotate){
    history=await listModelHistory(previous.id,request);
    if(previous.content===content||previous.sha256===sha256){
@@ -204,10 +281,9 @@ export async function uploadDriveBackup(blob,token,{fetcher=fetch,onProgress=()=
  let file,latest,commitStarted=false;
  try{
   file=await writeBackup(blob,existing,{name,mimeType:'application/zip',appProperties},request,onProgress,async()=>{
-   if(existing){
-    await verifyEntry(snapshot,existing.id,request);
-    await verifyEntry(driveEntry(existing,mode),null,request);
-   }
+   if(existing)await verifyEntry(snapshot,existing.id,request);
+   if(preflight!==undefined)await recheckPlan(token,preflight,options);
+   else if(existing)await verifyEntry(driveEntry(existing,mode),null,request);
    signal?.throwIfAborted();
    commitStarted=true;
   });

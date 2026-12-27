@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
-import {findDriveBackup,uploadDriveBackup,downloadDriveBackup} from '../google-drive-backup.js';
+import {planDriveBackup,findDriveBackup,uploadDriveBackup,downloadDriveBackup} from '../google-drive-backup.js';
 import {createFullBackup,parseFullBackup} from '../full-backup.js';
 import {blankProduct} from '../calc.js';
 const reply=(value,status=200,headers={})=>new Response(value===null?null:JSON.stringify(value),{status,headers});
@@ -93,7 +93,7 @@ function modelDrive(mode='new-skus'){
  let id=0,revision=0,pending,now;
  const state={files,calls,binaries,upload(date,zip,content=zip){
   now=date;
-  return uploadDriveBackup(state.blob||new Blob(['zip']),'test',{mode,fetcher,signal:state.signal,onProgress:state.progress,fileId:files.has('main')?'main':'',
+  return uploadDriveBackup(state.blob||new Blob(['zip']),'test',{mode,fetcher,signal:state.signal,onProgress:state.progress,fileId:state.fileId??(files.has('main')?'main':''),preflight:state.preflight,
    rotation:{now,sha256:state.sha256??hash(zip),content:hash(content),modelCount:state.modelCount??(mode==='costs'?0:1)}});
  }};
  async function fetcher(url,{method='GET',body}){
@@ -106,7 +106,7 @@ function modelDrive(mode='new-skus'){
     if(list.length>1&&!searchParams.has('pageToken'))return reply({files:list.slice(0,1),nextPageToken:'next'});
     return reply({files:searchParams.has('pageToken')?list.slice(1):list});
    }
-   return reply({files:[]});
+   return reply({files:files.has('main')?[files.get('main')]:[]});
   }
   if(path==='generateIds')return reply({ids:['h'+(++id)]});
   if(path==='main/copy'){
@@ -146,6 +146,7 @@ function modelDrive(mode='new-skus'){
   state.onGet?.(path,files.get(path));
   return files.has(path)?reply(files.get(path)):reply(null,404);
  }
+ state.plan=()=>planDriveBackup('test',{mode,fetcher,fileId:state.fileId,writing:true});
  return state;
 }
 
@@ -425,4 +426,128 @@ test('Drive rejects contradictory model counts even if content or ZIP matches',a
   await assert.rejects(drive.upload(day2,zip,content),/Количество моделей/);
   assert.ok(drive.calls.every(c=>c.startsWith('GET')));
  }
+});
+
+test('Drive preflight recovers a missing binding by mode and preserves the previous ZIP on replacement',async()=>{
+ for(const mode of ['full','costs','new-skus']){
+  const drive=modelDrive(mode);
+  await drive.upload(day1,'a');
+  drive.calls.length=0;
+  drive.fileId='gone';
+  drive.preflight=await drive.plan();
+  assert.deepEqual(drive.preflight,{file:drive.files.get('main'),missing:true});
+  assert.ok(drive.calls.every(call=>call.startsWith('GET ')));
+  const result=await drive.upload(day2,'b');
+  assert.equal(result.id,'main');
+  assert.ok(drive.calls.includes('POST main/copy'));
+  assert.ok(drive.calls.includes('PATCH main'));
+ }
+});
+
+test('Drive preflight only recovers a matching trashed id or HTTP 404, never an auth or network failure',async()=>{
+ const drive=modelDrive();
+ await drive.upload(day1,'a');
+ const file=drive.files.get('main');
+ const options={fileId:'old',mode:'new-skus'};
+ for(const old of [()=>reply(null,404),()=>reply({id:'old',trashed:true})]){
+  const fetcher=async(url,{method='GET',cache})=>{
+   assert.equal(method,'GET');
+   assert.equal(cache,'no-store');
+   if(url.includes('/files/old?'))return old();
+   const params=new URL(url).searchParams;
+   assert.match(params.get('q'),/trashed = false.*workshopBackup.*new-skus-v1/);
+   assert.match(params.get('fields'),/nextPageToken,incompleteSearch/);
+   return reply({files:[file]});
+  };
+  assert.deepEqual(await planDriveBackup('test',{...options,fetcher}),{file,missing:true});
+ }
+ for(const fail of [()=>reply(null,401),()=>reply(null,403),()=>reply(null,503),()=>{throw Error('offline');},
+  ()=>reply({...file,id:'other',trashed:true}),()=>reply({...file,id:'old',appProperties:{workshopBackup:'full-v1'}})]){
+  let requests=0;
+  await assert.rejects(planDriveBackup('test',{...options,fetcher:async()=>{requests++;return fail();}}));
+  assert.equal(requests,1);
+ }
+});
+
+test('Drive refuses ambiguous, partial, unrelated, historical and unsafe search results',async()=>{
+ const drive=modelDrive();
+ await drive.upload(day1,'a');
+ const file=drive.files.get('main');
+ const plan=(result,writing=false)=>planDriveBackup('test',{mode:'new-skus',writing,fetcher:async()=>reply(result)});
+ for(const result of [{},{files:null},{files:[],incompleteSearch:true},{files:[],nextPageToken:'loop'},
+  {files:[file,{...file,id:'duplicate'}]},{files:[null]}])await assert.rejects(plan(result));
+ for(const patch of [{trashed:true},{ownedByMe:false},{shared:true},{mimeType:'text/plain'},{size:'0'},
+  {appProperties:{workshopBackup:'new-skus-history-v1'}},{appProperties:{workshopBackup:'full-v1'}},
+  {appProperties:{...file.appProperties,sourceId:'original'}}])
+  await assert.rejects(plan({files:[{...file,...patch}]}));
+ for(const patch of [{name:'renamed.zip'},{version:null},{sha256Checksum:hash('c')}]){
+  const found={...file,...patch};
+  assert.deepEqual(await plan({files:[found]}),{file:found,missing:false});
+  await assert.rejects(plan({files:[found]},true),/SHA-256/);
+ }
+ const fetcher=async url=>reply(new URL(url).searchParams.has('pageToken')?{files:[{...file,id:'other'}]}:{files:[file],nextPageToken:'second'});
+ await assert.rejects(planDriveBackup('test',{mode:'new-skus',fetcher}),/несколько/);
+});
+
+test('Drive checks a planned creation both before POST and immediately before final PUT',async()=>{
+ for(const fileId of ['','old']){
+  for(const when of ['before','during','never']){
+   const drive=modelDrive();
+   await drive.upload(day1,'a');
+   const file=drive.files.get('main');
+   drive.files.clear();
+   drive.calls.length=0;
+   drive.fileId=fileId;
+   drive.preflight=await drive.plan();
+   assert.deepEqual(drive.preflight,{file:null,missing:!!fileId});
+   if(when==='never'){
+    assert.equal((await drive.upload(day2,'b')).id,'main');
+    continue;
+   }
+   const appear=()=>drive.files.set('main',file);
+   if(when==='before')appear();
+   else drive.onStart=appear;
+   await assert.rejects(drive.upload(day2,'b'),/изменились/);
+   assert.equal(drive.calls.some(call=>call.startsWith('POST ')),when==='during');
+   assert.ok(!drive.calls.some(call=>/^(PATCH|PUT|DELETE) /.test(call)));
+   assert.equal(drive.files.get('main'),file);
+  }
+ }
+});
+
+test('Drive rejects a changed, replaced, vanished or newly restored target before any write',async()=>{
+ for(const change of ['revision','version','gone','restored','replacement']){
+  const drive=modelDrive();
+  await drive.upload(day1,'a');
+  const file=drive.files.get('main');
+  drive.fileId=change==='revision'?'main':'old';
+  drive.preflight=await drive.plan();
+  drive.calls.length=0;
+  if(change==='revision')file.headRevisionId='rev2';
+  if(change==='version')file.version='2';
+  if(change==='gone')drive.files.clear();
+  if(change==='restored')drive.files.set('old',{...file,id:'old'});
+  if(change==='replacement'){
+   drive.files.set('main',{...file,id:'replacement'});
+   drive.files.set('replacement',drive.files.get('main'));
+  }
+  await assert.rejects(drive.upload(day2,'b'),/изменились/);
+  assert.ok(drive.calls.every(call=>call.startsWith('GET ')));
+ }
+});
+
+test('Drive preflight limits stalled metadata and respects Stop even if a fetcher ignores its signal',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const controller=new AbortController();
+ let request;
+ const fetcher=async(url,{signal})=>{request=signal;return new Promise(()=>{});};
+ const pending=planDriveBackup('test',{fetcher,signal:controller.signal});
+ t.mock.timers.tick(30000);
+ await assert.rejects(pending,/30 секунд/);
+ assert.equal(request.aborted,true);
+ assert.equal(controller.signal.aborted,false);
+ const stopped=planDriveBackup('test',{fetcher,signal:controller.signal});
+ controller.abort();
+ await assert.rejects(stopped,{name:'AbortError'});
+ assert.equal(request.aborted,true);
 });
