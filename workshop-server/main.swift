@@ -205,7 +205,7 @@ final class Server:NSObject,NSApplicationDelegate {
         icon.button?.target=self;icon.button?.action=#selector(show)
         let root=win.contentView!
         headline=caption(root,"Заказы и выкупы",24,548,420,22,.semibold,31)
-        caption(root,"07:00–23:59 МСК · каждые 2 мин, ночью · каждые 20 мин",25,526,414,13).textColor = .secondaryLabelColor
+        caption(root,"FBS и Ozon · 2 мин, FBW и выкупы WB · 10 мин, ночью · 20 мин",25,526,414,13).textColor = .secondaryLabelColor
         ui.install(root)
         for (i,key) in names.enumerated(){
             let y=300-i*48

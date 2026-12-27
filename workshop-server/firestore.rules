@@ -1,0 +1,14 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Only an exact, unguessable capability can retrieve a sealed box.
+    // No collection queries or client writes. The Mac writes via IAM.
+    match /live/{capability} {
+      allow get: if capability.matches('^[0-9a-f]{64}$')
+        && resource.data.keys().hasOnly(['box', 'expires'])
+        && resource.data.box is string
+        && resource.data.expires is timestamp
+        && request.time < resource.data.expires;
+    }
+  }
+}

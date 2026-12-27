@@ -1,3 +1,7 @@
+import {publishLive} from './live.mjs'
+export {publishLive}
+import {liveWindow,nextStatistics,pushSummary} from './snapshot.mjs'
+export {nextStatistics,pushSummary} from './snapshot.mjs'
 import {reason,monitoredRead} from './diagnostics.mjs'
 export {reason,monitoredRead,delay} from './diagnostics.mjs'
 import {orderAlerts} from '../android/web/alerts.js'
@@ -57,7 +61,7 @@ export async function thumbnail(address,request=transport,helper=process.env.WOR
 export function packet(phone,event,observe=()=>{}){
  const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',Buffer.from(phone.key,'base64'),iv)
  const data={...event,sent:Date.now(),positions:event.lines.length,units:event.lines.reduce((n,r)=>n+Number(r.quantity),0)}
- delete data.epoch;delete data.preview
+ delete data.epoch;delete data.preview;delete data.summary
  for(const n of [12,4,1]){
   data.lines=event.lines.slice(0,n).map(({sku,name,price,currency,quantity,imageUrl})=>({sku,name:String(name||sku).slice(0,100),price,currency,quantity,imageUrl:imageUrl?.length<=1024?imageUrl:undefined}))
   if(Buffer.byteLength(json(data))<2700)break
@@ -72,6 +76,17 @@ export function packet(phone,event,observe=()=>{}){
    if(Buffer.byteLength(json({...data,lines:copy,preview:event.preview}))<=2800){
     data.lines=copy;data.preview=event.preview;break
    }
+  }
+ }
+ // The optional widget summary must never displace a line, thumbnail or the only image URL.
+ if(event.summary){
+  const copy=data.lines.map(line=>({...line}))
+  for(let i=copy.length;i>=0;i--){
+   if(i<copy.length)delete copy[i].imageUrl
+   if(Buffer.byteLength(json({...data,lines:copy,summary:event.summary}))<=2800){
+    data.lines=copy;data.summary=event.summary;break
+   }
+   if(!data.preview)break
   }
  }
  observe(data.preview?'preview':data.lines.some(line=>line.imageUrl)?'link':'none')
@@ -210,15 +225,21 @@ export function fanout(phones,db,save,deliver){
  return {send,targets,prune}
 }
 
-export async function cycle(db,keys,save,send,read=orderRequest,api=marketRequest,report=()=>{}){
+export async function cycle(db,keys,save,send,read=orderRequest,api=marketRequest,report=()=>{},{now=Date.now(),publish}={}){
  read=monitoredRead(read,db,save)
  const events=[],errors=[]
  global.Android={save,orderEpoch:()=>1,ordersEnabled:()=>true,buyoutEpoch:()=>1,noticeAck:()=>true,orderNotice:s=>events.push(JSON.parse(s))}
- const today=dayKey(new Date()),from=shiftDay(today,-1),until=shiftDay(today,-35)
+ const today=dayKey(new Date(now)),until=shiftDay(today,-35)
+ const live=liveWindow(db,today),from=live.from
+ db.live=live.snapshot([])
+ const queueFrom=shiftDay(from,-1)
+ const statsDue=!(db.statsNext>now+1000&&db.statsNext<=now+1200000)
+ if(keys.wbToken&&statsDue)db.statsNext=nextStatistics(now)
  const alerts=orderAlerts(db,keys),watch=buyoutCycle(db,keys,today,1)
  const issues={wb:[],ozon:[]}
- const check=async(label,fn)=>{
+ const check=async(label,ids,fn)=>{
   try{await fn()}catch(e){
+   live.fail(ids,e)
    const market=/wb/i.test(label)?'wb':'ozon'
    const wait=e.after?' · повтор не раньше '+new Date(e.after).toLocaleTimeString('ru-RU'):''
    const msg=label+' · '+(e.wait?'пауза после HTTP 429':reason(e))+wait
@@ -226,44 +247,82 @@ export async function cycle(db,keys,save,send,read=orderRequest,api=marketReques
   }
  }
  let sales
- if(keys.wbToken)await check('Выкупы WB',async()=>{
+ if(keys.wbToken&&statsDue)await check('Выкупы WB',['wbReportSales','wb-fbw'],async()=>{
   sales=await read('wbReportSales',keys,{dateFrom:from+'T00:00:00',flag:0})
   watch.wb(sales)
+  live.commit('wbReportSales',sales)
  })
+ if(keys.wbToken&&!statsDue){
+  for(const [op,label] of [['wbReportSales','Выкупы WB'],['wbReportOrders','WB-FBW']]){
+   const after=op==='wbReportSales'?db.salesAfter:db.wbAfter?.[op]
+   if(after>now||op in live.errors)await check(label,[op],async()=>{
+    throw Object.assign(Error(),{wait:after>now,after,status:after>now?429:live.errors[op]})
+   })
+  }
+ }
  for(const source of ['wb-fbs','wb-fbw','ozon-fbs','ozon-fbo']){
   if(!(source.startsWith('wb')?keys.wbToken:keys.ozonClient))continue
-  await check(source.toUpperCase(),async()=>{
+  if(source==='wb-fbw'&&!statsDue)continue
+  const raw=source==='wb-fbs'?{wbOrders:[],wbStatuses:[]}:source==='wb-fbw'?{wbReportOrders:[]}:{}
+  await check(source.toUpperCase(),[source,...Object.keys(raw)],async()=>{
    const old=db.orderSnapshots.find(s=>s.source===source)?.rows||[]
-   const rows=await loadOrderSource(source,orderPeriod(from,today),(op,body)=>op==='wbReportSales'?sales||[]:read(op,keys,body))
+   const rows=await loadOrderSource(source,orderPeriod(from,today),async(op,body)=>{
+    if(op==='wbReportSales')return sales??live.parts.wbReportSales?.rows??[]
+    const data=await read(op,keys,body)
+    if(op==='wbReportOrders')raw[op]=data
+    else if(op in raw&&Array.isArray(data?.orders))raw[op].push(...data.orders)
+    return data
+   })
+   for(const [op,data] of Object.entries(raw))live.commit(op,data)
+   if(source!=='wb-fbw'||sales)live.commit(source,rows)
    const {merged}=mergeOrderRows(old.filter(r=>(r.orderedAt||r.eventAt||'').slice(0,10)>=until),rows,new Map())
    db.orderSnapshots=[...db.orderSnapshots.filter(s=>s.source!==source),{source,rows:merged}]
    alerts.prepare()
-   db.orderOutbox=db.orderOutbox.filter(o=>o.source!==source||merged.some(r=>r.orderId===o.id&&r.orderedAt?.slice(0,10)>=from))
+   db.orderOutbox=db.orderOutbox.filter(o=>o.source!==source||merged.some(r=>r.orderId===o.id&&(r.orderedAt||'').slice(0,10)>=queueFrom))
    save(json(db));alerts.saved({source,rows})
   })
  }
- if(keys.ozonClient)await check('Выкупы Ozon',async()=>{
+ if(keys.ozonClient)await check('Выкупы Ozon',['ozonDays'],async()=>{
   const call=(op,body)=>api('ozon',op,keys,body)
   const types=parseAccrualTypes(await call('accrualTypes',{}))
-  const days=[]
-  for(const date of [today,from])await check('Ozon '+date,async()=>{
-   days.push(await fetchAccrualDay(date,call,types,{signal:AbortSignal.timeout(90000)}));watch.ozon(date)
-  })
-  db.ozonAnalytics={accounts:[{clientId:keys.ozonClient,days}]}
+  delete live.errors.ozonDays
+  // Only today and yesterday need frequent reads. Fill the missing days once.
+  for(let offset=0;offset<7;offset++){
+   const date=shiftDay(today,-offset)
+   if(offset>1&&Date.parse(live.days.get(date)?.updatedAt)>=Date.parse(date+'T00:00:00+03:00')+86400000)continue
+   await check('Ozon '+date,['ozonDays'],async()=>{
+    live.saveDay(await fetchAccrualDay(date,call,types,{signal:AbortSignal.timeout(90000)}))
+    watch.ozon(date)
+   })
+   if(live.errors.ozonDays===429)break
+  }
+  db.ozonAnalytics={accounts:[{clientId:keys.ozonClient,days:[...live.days.values()]}]}
  })
  for(const m of ['wb','ozon']){
   if(!(m==='wb'?keys.wbToken:keys.ozonClient))continue
   const sales=m==='wb'&&db.salesOK?' · выкупы '+new Date(db.salesOK).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}):''
-  report(m,!issues[m].length,issues[m].join(' / ')+(issues[m].length?sales:'')||'Заказы и выкупы проверены')
+  const note=m==='wb'&&!statsDue?'FBS проверены · статистика по расписанию'+sales:'Заказы и выкупы проверены'
+  report(m,!issues[m].length,issues[m].join(' / ')+(issues[m].length?sales:'')||note)
  }
  const buyouts=watch.finish()
  await resolveBuyoutProducts(buyouts,db,sales,keys,api)
  alerts.buyouts(buyouts)
  await alerts.drain()
+ db.live=live.snapshot(events)
+ save(json(db))
+ let summary
+ try{summary=pushSummary(db.live,db,keys)}catch{report('server',false,'Сводка недоступна')}
+ if(publish)try{
+  const result=await publish(db.live)
+  report('live',true,'Опубликовано и проверено · '+Number(result.bytes)+' байт')
+ }catch(e){
+  report('live',false,'Не удалось обновить общие данные · '+reason(e))
+  errors.push('Данные')
+ }
  let sent=0,partial=false
  for(const event of events){
   try{
-   if(await send(event)===false){
+   if(await send({...event,summary})===false){
     partial=true
     if(!errors.includes('Firebase'))errors.push('Firebase')
     continue
@@ -308,7 +367,7 @@ async function run(){
   await group.send({source:'test',id:randomBytes(8).toString('hex'),lines:[{sku:'TEST',name:'Связь с Mac',quantity:1,price:0,currency:'RUB'}],total:'Тест'},config.selected??null)
  }else{
   save(json(db))
-  ;({sent}=await cycle(db,config.keys,save,send,orderRequest,marketRequest,report))
+  ;({sent}=await cycle(db,config.keys,save,send,orderRequest,marketRequest,report,{publish:snapshot=>publishLive(config.keys,snapshot,config.service)}))
   group.prune()
   if(!results.some(r=>r.service==='firebase')&&config.verify)await group.send(null)
  }
@@ -322,6 +381,12 @@ async function run(){
    delivery.message+=' · '+summary
   }else report('firebase',ok,(sample?'Тест Firebase':'Проверка API без отправки')+' · '+summary)
   for(const t of checked)report('phone'+t.index,t.ok,t.ok?(sample?'Тест принят':sent||!ok?'Принято · '+t.count:'API доступен'):t.error)
+ }
+ const failed=results.find(r=>r.service==='live'&&!r.ok)
+ if(failed){
+  const firebase=results.find(r=>r.service==='firebase')
+  if(firebase){firebase.ok=false;firebase.message+=' · '+failed.message}
+  else report('firebase',false,failed.message)
  }
  return sent
 

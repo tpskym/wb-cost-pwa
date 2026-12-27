@@ -22,7 +22,10 @@ const read=async op=>{
 }
 const api=async(market,op,keys,body)=>op==='accrualTypes'?{accrual_types:[]}:{accruals:live&&body.date===new Date(Date.now()+10800000).toISOString().slice(0,10)?[{date:body.date,accrual_id:'sale1',total_amount:{currency:'RUB',amount:'170'},posting:{posting_number:'o1',products:[{offer_id:'test',quantity:2,commission:{sale_price:{currency:'RUB',amount:'200'},sale_amount:{currency:'RUB',amount:'0'},commission:{currency:'RUB',amount:'-30'}}}]}}]:[],last_id:''}
 const events=[]
-const run=async(send=e=>events.push(e))=>cycle(storage?JSON.parse(storage):db,keys,s=>{storage=s;return true},send,read,api)
+const moscowDay=new Date(Date.now()+10800000).toISOString().slice(0,10)
+let tick=Date.parse(moscowDay+'T07:00:00+03:00')
+const nextPoll=()=>({now:tick+=600000})
+const run=async(send=e=>events.push(e))=>cycle(storage?JSON.parse(storage):db,keys,s=>{storage=s;return true},send,read,api,undefined,nextPoll())
 assert.deepEqual(await run(),{errors:[],sent:0})
 live=true
 assert.equal((await run(()=>{throw Error()})).sent,0)
@@ -45,12 +48,12 @@ await send(events[0]);await send(events[1]);assert.equal(calls,3)
 console.log('PASS · WB + Ozon · orders, buyouts, retry, dedup, account, encrypted payload, FCM mock')
 import {spawnSync} from 'node:child_process'
 import {homedir} from 'node:os'
-const installed=new URL('./build/server.mjs',import.meta.url).pathname.replaceAll('%20',' ')
+const installed=homedir()+'/Applications/Мастерская · Сервер.app/Contents/Resources/server.mjs'
 const runInstalled=spawnSync('/opt/homebrew/bin/node',[installed,'check'],{input:JSON.stringify({keys,service,phone:{...phone,account:'wrong'}}),encoding:'utf8',env:{HOME:homedir(),PATH:'/usr/bin:/bin'}})
 assert.equal(runInstalled.status,0)
 assert.match(runInstalled.stdout,/Проверьте ключи/)
 assert.equal(runInstalled.stderr,'')
-console.log('PASS · собранный сервер отклоняет несовпадающий кабинет до начала опроса')
+console.log('PASS · установленный сервер отклоняет несовпадающий кабинет до начала опроса')
 import {reason,delay,monitoredRead} from './build/server.mjs'
 assert.equal(reason(Error('API WB · HTTP 401. Sensitive text')),'HTTP 401 · проверьте ключ')
 assert.equal(reason(Error('unknown sensitive text')),'ошибка обработки данных')
@@ -203,7 +206,7 @@ console.log('PASS · SKU only, matching by source, exact product, original amoun
    assert.equal(restored.id,e.id)
    counts[i].push(e.source)
   })
-  const result=await cycle(data,keys,write,group.send,read,api)
+  const result=await cycle(data,keys,write,group.send,read,api,undefined,nextPoll())
   group.prune()
   assert.ok(!snapshot.includes(other.key))
   return result
@@ -233,4 +236,122 @@ console.log('PASS · SKU only, matching by source, exact product, original amoun
  await mock.send(null)
  assert.equal(probes.length,5)
  console.log('PASS · two phones, concurrent send, per-phone encryption, isolated failures and retries on restart, single/all tests, legacy and duplicate validation')
+}
+
+{
+ const {nextStatistics,publishLive}=await import('./build/server.mjs')
+ const stamp=t=>Date.parse(moscowDay+'T'+t+':00+03:00')
+ assert.equal(nextStatistics(stamp('06:55')),stamp('07:00'))
+ assert.equal(nextStatistics(stamp('00:10')),stamp('00:30'))
+ assert.equal(nextStatistics(stamp('07:00')),stamp('07:10'))
+ let data={orderSnapshots:[],products:[],alertsSince:Date.now()+3600000}
+ let current,previous,stats=0,fbw=0,fbs=0,oz=0,blocked=false
+ const raw=async(op,k,b)=>{
+  const report={srid:'r',supplierArticle:'synthetic',date:moscowDay+'T01:00:00',lastChangeDate:moscowDay+'T02:00:00',priceWithDisc:133,finishedPrice:129,
+   customer:'discard_me',phone:'discard_me',address:{value:'discard_me'}}
+  switch(op){
+  case 'wbReportSales':
+   assert.equal(b.flag,0)
+   assert.equal(b.dateFrom,new Date(Date.parse(moscowDay)-6*86400000).toISOString().slice(0,10)+'T00:00:00')
+   stats++
+   if(blocked)throw Object.assign(Error('discard_me'),{status:429,retryAfterMs:900000})
+   return [{...report,saleID:'S00'}]
+  case 'wbReportOrders':
+   fbw++
+   assert.equal(b.flag,0)
+   assert.equal(b.dateFrom.slice(0,10),new Date(Date.parse(moscowDay)-6*86400000).toISOString().slice(0,10))
+   return [report]
+  case 'wbOrders':
+   fbs++
+   return {orders:[{id:3,price:20000,currencyCode:643,createdAt:moscowDay+'T03:00:00Z',article:'synthetic',rid:'fbs',name:'discard_me',address:'discard_me'}]}
+  case 'wbStatuses':return {orders:[{id:3,supplierStatus:'new',wbStatus:'waiting',phone:'discard_me'}]}
+  case 'ozonFbo':return {postings:[],has_next:false}
+  case 'ozonFbs':
+   oz++
+   return {postings:[{posting_number:'o1',customer:'discard_me',created_at:moscowDay+'T01:00:00Z',status:'cancelled',products:[{offer_id:'a',price:'23',quantity:1},{offer_id:'b',price:'3',quantity:2}]}],has_next:false}
+  default:throw Error(op)
+  }
+ }
+ const notes=[]
+ const poll=async t=>{
+  data=structuredClone(data)
+  return cycle(data,keys,()=>true,()=>{},raw,api,(...entry)=>notes.push(entry),{now:stamp(t),publish:async s=>{
+   current=structuredClone(s)
+   return {bytes:444}
+  }})
+ }
+ await poll('07:00')
+ assert.equal(current.parts.ozonDays.rows.length,7)
+ assert.deepEqual(current.parts.wbStatuses.rows,[{id:3,supplierStatus:'new',wbStatus:'waiting'}])
+ assert.equal(current.parts.wbReportSales.rows[0].priceWithDisc,133)
+ assert.equal(current.parts.wbOrders.rows[0].rid,'fbs')
+ assert.ok(!JSON.stringify(current).includes('discard_me'))
+ assert.ok(notes.some(([key,ok,msg])=>key==='live'&&ok&&msg.includes('444')))
+ const {pushSummary}=await import('./build/server.mjs')
+ const first=pushSummary(current,data,keys).days[0]
+ assert.deepEqual(first.wb,{orders:2,amount:329,buyouts:1,paid:129})
+ assert.equal(first.ozon.orders,1)
+ assert.equal(first.ozon.amount,29)
+ previous=current
+ for(const t of ['07:02','07:04','07:06','07:08'])await poll(t)
+ assert.deepEqual([fbs,oz,stats,fbw],[5,5,1,1])
+ assert.deepEqual(current.parts.wbReportSales,previous.parts.wbReportSales)
+ blocked=true
+ await poll('07:10')
+ assert.deepEqual([fbs,oz,stats,fbw],[6,6,2,2])
+ assert.equal(current.errors.wbReportSales,429)
+ assert.deepEqual(current.parts.wbReportSales,previous.parts.wbReportSales)
+ assert.ok(!JSON.stringify(notes).includes('discard_me'))
+ await poll('07:20')
+ assert.deepEqual([fbs,oz,stats,fbw],[7,7,2,3])
+ assert.equal(current.errors.wbReportSales,429)
+ let savedDoc
+ const upload=async(url,settings)=>{
+  if(url.includes('oauth2'))return Response.json({access_token:'synthetic'})
+  if(url.endsWith(':commit')){
+   savedDoc=JSON.parse(settings.body).writes[0].update
+   assert.ok(!JSON.stringify(savedDoc).includes('synthetic'))
+   return Response.json({writeResults:[{}]})
+  }
+  assert.ok(url.endsWith(savedDoc.name))
+  assert.equal(settings.headers?.Authorization,undefined)
+  return Response.json(savedDoc)
+ }
+ const releaseService={...service,project_id:'masterskaya-513511'}
+ const result=await publishLive(keys,current,releaseService,upload)
+ assert.equal(result.bytes,savedDoc.fields.box.stringValue.length)
+ assert.ok(result.bytes>40)
+ assert.deepEqual(restore(events[0]).summary,events[0].summary)
+ console.log('PASS · live 7 days, summary, redaction, 2/10/20 min, per-operation 429, prior snapshot, bundled zip + Firestore write/read mock')
+}
+{
+ const effect=restore({...big,summary:{unused:'x'.repeat(3200)}})
+ assert.equal(effect.summary,undefined)
+ assert.equal(effect.preview,big.preview)
+ assert.deepEqual(effect.lines,restore({...big,summary:undefined}).lines)
+ // A failed cloud update leaves delivery available to both phones.
+ const state={orderSnapshots:[],products:db.products,alertsSince:Date.now()-40000}
+ const seen=[]
+ const notes=[]
+ const failingPoll=()=>cycle(state,keys,()=>true,e=>seen.push(restore(e)),read,api,(...args)=>notes.push(args),{
+  ...nextPoll(),publish:async()=>{throw Object.assign(Error('discard_me'),{status:403})}
+ })
+ live=false
+ await failingPoll()
+ live=true
+ assert.deepEqual(await failingPoll(),{sent:4,errors:['Данные']})
+ assert.equal(seen.length,4)
+ assert.ok(seen.every(e=>e.summary.days.length===2))
+ assert.ok(!JSON.stringify(notes).includes('discard_me'))
+ assert.ok(notes.some(([id,ok,label])=>id==='live'&&!ok&&label.includes('HTTP 403')))
+ console.log('PASS · oversized summary cannot evict images, cloud failure does not suppress notifications')
+}
+{
+ const {pushSummary}=await import('./build/server.mjs')
+ const today='2026-12-27',label={source:'ozon-fbs',orderId:'demo-1',orderedAt:'2026-12-26T22:34:12Z',dateLabel:'Начало обработки'}
+ const parts={'ozon-fbs':{from:today,to:today,rows:[label,label]},'ozon-fbo':{from:today,to:today,rows:[]}}
+ const summary=pushSummary({at:Date.now(),today,parts,errors:{}},{orderSnapshots:[],products:[]},keys)
+ assert.equal(summary.days[0].ozon.orders,0)
+ assert.equal(summary.days[0].ozon.rawOrders,1)
+ console.log('PASS Ozon in_process_at on Moscow date, distinct postings and created count')
 }

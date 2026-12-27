@@ -25,7 +25,7 @@ struct Record:Codable {
     let service:String
     let ok:Bool
     let message:String
-    var name:String {["wb":"WB","ozon":"Ozon","firebase":"Firebase","server":"Сервер","phone0":"Телефон 1","phone1":"Телефон 2"][service] ?? "Сервер"}
+    var name:String {["wb":"WB","ozon":"Ozon","firebase":"Firebase","live":"Данные","server":"Сервер","phone0":"Телефон 1","phone1":"Телефон 2"][service] ?? "Сервер"}
     var stamp:String {Self.format.string(from:time)}
     static let format:DateFormatter={let f=DateFormatter();f.dateFormat="dd.MM   HH:mm:ss";return f}()
 }

@@ -23,7 +23,9 @@ export function delay(headers,now=Date.now()){
 export function monitoredRead(read,db,save,transport=fetch){
  return async(op,keys,body)=>{
   const sales=op==='wbReportSales'
-  if(sales&&db.salesAfter>Date.now())throw Object.assign(Error(),{wait:true,after:db.salesAfter})
+  const wb=op.startsWith('wb')
+  const after=sales?db.salesAfter:db.wbAfter?.[op]
+  if(wb&&after>Date.now())throw Object.assign(Error(),{wait:true,status:429,after})
   let fault
   try{
    const data=await read(op,keys,body,async(url,opt)=>{
@@ -35,18 +37,19 @@ export function monitoredRead(read,db,save,transport=fetch){
     }
     return res
    })
-   if(sales){
+   if(wb&&db.wbAfter)delete db.wbAfter[op]
+   if(sales||op==='wbReportOrders'){
     if(!Array.isArray(data))throw Error('format')
     if(data.length>=80000)throw Error('limit')
-    delete db.salesAfter
-    db.salesOK=Date.now()
+    if(sales){delete db.salesAfter;db.salesOK=Date.now()}
    }
    return data
   }catch(e){
    const issue=fault||e
-   if(sales&&issue.status===429){
-    db.salesAfter=issue.after??Date.now()+Math.max(61000,e.retryAfterMs||0)
-    issue.after=db.salesAfter
+   if(wb&&issue.status===429){
+    issue.after??=Date.now()+Math.max(61000,e.retryAfterMs||0)
+    if(sales)db.salesAfter=issue.after
+    else (db.wbAfter??={})[op]=issue.after
     save(JSON.stringify(db))
    }
    throw issue

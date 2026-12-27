@@ -2,6 +2,7 @@ const esbuild=require('../node_modules/esbuild'),path=require('node:path'),fs=re
 esbuild.build({
  entryPoints:['server.mjs'],bundle:true,platform:'node',format:'esm',outfile:'build/server.mjs',
  plugins:[{name:'workshop',setup(build){
+ build.onResolve({filter:/^fflate$/},()=>({path:path.resolve('../node_modules/fflate/esm/browser.js')}))
  build.onResolve({filter:/^pwa\/|\?v=/},a=>({path:path.resolve(a.resolveDir,a.path.replace(/^pwa\//,path.resolve('..')+'/').split('?')[0])}))
  build.onLoad({filter:/(ozon-analytics|marketplace-orders)\.js$/},({path})=>{
  const s=fs.readFileSync(path,'utf8')

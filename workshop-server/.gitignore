@@ -11,3 +11,6 @@
 !build.sh
 !bundle.cjs
 !PhoneReply.swift
+!firestore.rules
+!live.mjs
+!snapshot.mjs
