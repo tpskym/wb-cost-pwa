@@ -1,3 +1,4 @@
+import {linkAccruals,returnIndex} from './returns.mjs'
 import fs from 'node:fs'
 import {createDecipheriv,randomBytes} from 'node:crypto'
 import {unzipSync} from 'fflate'
@@ -153,8 +154,14 @@ export function reportStore({keys,service},budget=()=>{},{root='archive',fetcher
  }
  return {load,save,retry}
 }
+export async function readPrepared(req,keys,returns,request){
+ const value=await executeRead(req,keys,request)
+ if(req.market==='ozon'&&req.op==='accrualDay')linkAccruals(value,returns)
+ return value
+}
 export async function prepareReports(config,budget){
  const {keys,statsNext}=config
+ const returns=returnIndex(config.returns?.())
  const {load,save,retry}=reportStore(config,budget)
  const today=new Date(Date.now()+10800000).toISOString().slice(0,10)
  const errors=await retry(),cool=new Map(),progress={}
@@ -166,7 +173,7 @@ export async function prepareReports(config,budget){
   const key=req.market+':'+req.op
   if(cool.has(key))throw cool.get(key)
   try{
-   const value=await executeRead(req,keys)
+   const value=await readPrepared(req,keys,returns)
    record(key,200)
    return value
   }

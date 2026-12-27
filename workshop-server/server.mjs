@@ -1,5 +1,6 @@
+import {fetchReturns,linkAccruals,returnIndex,upgradeWatch} from './returns.mjs'
 import {archiveLive} from './archive.mjs'
-export {archiveLive,prepareReports,reportStore} from './archive.mjs'
+export {readPrepared,archiveLive,prepareReports,reportStore} from './archive.mjs'
 import {serveRelay} from './relay.mjs'
 export {nextReports,reportCycle,relayBudget} from './relay.mjs'
 import {publishLive} from './live.mjs'
@@ -231,7 +232,7 @@ export function fanout(phones,db,save,deliver){
  return {send,targets,prune}
 }
 
-export async function cycle(db,keys,save,send,read=orderRequest,api=marketRequest,report=()=>{},{now=Date.now(),publish}={}){
+export async function cycle(db,keys,save,send,read=orderRequest,api=marketRequest,report=()=>{},{now=Date.now(),publish,registry}={}){
  read=monitoredRead(read,db,save)
  const events=[],errors=[]
  global.Android={save,orderEpoch:()=>1,ordersEnabled:()=>true,buyoutEpoch:()=>1,noticeAck:()=>true,orderNotice:s=>events.push(JSON.parse(s))}
@@ -289,19 +290,30 @@ export async function cycle(db,keys,save,send,read=orderRequest,api=marketReques
   })
  }
  if(keys.ozonClient)await check('Выкупы Ozon',['ozonDays'],async()=>{
-  const call=(op,body)=>api('ozon',op,keys,body)
+  if(registry&&!(db.returnsNext>now&&db.returnsNext<=now+1200000)){
+   db.returnsNext=now+600000
+   await check('Реестр возвратов Ozon',[],async()=>{
+    db.ozonReturns={at:now,rows:await registry(keys)}
+   })
+  }
+  const index=returnIndex(db.ozonReturns?.rows)
+  const call=async(op,body)=>{
+   const data=await api('ozon',op,keys,body)
+   return op==='accrualDay'?linkAccruals(data,index):data
+  }
   const types=parseAccrualTypes(await call('accrualTypes',{}))
   delete live.errors.ozonDays
   // Only today and yesterday need frequent reads. Fill the missing days once.
   for(let offset=0;offset<7;offset++){
    const date=shiftDay(today,-offset)
-   if(offset>1&&Date.parse(live.days.get(date)?.updatedAt)>=Date.parse(date+'T00:00:00+03:00')+86400000)continue
+   if(offset>1&&live.days.get(date)?.shipmentVersion===1&&Date.parse(live.days.get(date)?.updatedAt)>=Date.parse(date+'T00:00:00+03:00')+86400000)continue
    await check('Ozon '+date,['ozonDays'],async()=>{
-    live.saveDay(await fetchAccrualDay(date,call,types,{signal:AbortSignal.timeout(90000)}))
+    live.saveDay({...await fetchAccrualDay(date,call,types,{signal:AbortSignal.timeout(90000)}),shipmentVersion:1})
     watch.ozon(date)
    })
    if(live.errors.ozonDays===429)break
   }
+  upgradeWatch(db.buyoutWatch,live.days.values())
   db.ozonAnalytics={accounts:[{clientId:keys.ozonClient,days:[...live.days.values()]}]}
  })
  for(const m of ['wb','ozon']){
@@ -353,7 +365,11 @@ async function run(){
    try{return Number(JSON.parse(fs.readFileSync(phones[0].account+'.json','utf8')).statsNext)||0}
    catch{return 0}
   }
-  await serveRelay({keys:config.keys,service:config.service,statsNext})
+  const returns=()=>{
+   try{return JSON.parse(fs.readFileSync(phones[0].account+'.json','utf8')).ozonReturns?.rows}
+   catch{return []}
+  }
+  await serveRelay({keys:config.keys,service:config.service,statsNext,returns})
   return
  }
  const sample=process.argv[2]==='test'
@@ -385,7 +401,7 @@ async function run(){
    published=snapshot
    return result
   }
-  ;({sent}=await cycle(db,config.keys,save,send,orderRequest,marketRequest,report,{publish}))
+  ;({sent}=await cycle(db,config.keys,save,send,orderRequest,marketRequest,report,{publish,registry:fetchReturns}))
   // Keep the archival step independent of delivery and live verification.
   if(published)await archiveLive(config.keys,published,config.service).catch(()=>report('archive',false,'Не удалось обновить суточный архив'))
   group.prune()

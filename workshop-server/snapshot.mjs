@@ -14,7 +14,7 @@ const fields={
  wbOrders:'id article createdAt nmId rid convertedPrice price convertedCurrencyCode currencyCode',
  wbStatuses:'id supplierStatus wbStatus',
  normalized:'id source orderId sku ozonSku name orderedAt dateLabel eventAt shipmentAt quantity price sellerPrice currency wbRid status substatus rawStatus warehouseType buyoutByMarketplace',
- day:'date updatedAt count total credited held buyoutRevenue breakdownVersion',
+ day:'date shipmentVersion updatedAt count total credited held buyoutRevenue breakdownVersion',
  item:'sku article posting quantity accrualId paid sellerAmount calculated points'
 }
 const masks=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.split(' ')]))
