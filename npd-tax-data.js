@@ -175,6 +175,7 @@ export async function loadOzonNpdDocument(period,call,{signal,wait=pause}={}) {
   if(attempt)await wait(2500,signal);
   const {result}=await call('ozon','npdRealizationInfo',{code});
   if(result?.status==='success'){
+   if(result.fileBase64)return {number,fileBase64:result.fileBase64,verifyPeriod};
    const url=documentUrl(result.file);
    if(!url)throw Error('Ozon не вернул ссылку на отчёт.');
    return verifyPeriod?{number,url,verifyPeriod}:{number,url};

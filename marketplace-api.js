@@ -1,3 +1,5 @@
+import {relayEnabled,relayRead} from './relay.js?v=0.2.587';
+import {isWrite} from './relay-policy.js?v=0.2.587';
 const HOSTS={wb:'https://content-api.wildberries.ru',ozon:'https://api-seller.ozon.ru'};
 const OPERATIONS={
  wb:{npdSalesReports:['POST','/api/finance/v1/sales-reports/list'],npdDocuments:['GET','/api/v1/documents/list'],npdDocument:['GET','/api/v1/documents/download'],salesFunnel:['POST','/api/analytics/v3/sales-funnel/products'],salesFunnelHistory:['POST','/api/analytics/v3/sales-funnel/products/history'],commission:['GET','/api/v1/tariffs/commission?locale=ru'],pricesAll:['GET','/api/v2/list/goods/filter'],setStocks:['PUT','/api/v3/stocks/'],warehouseReport:['POST','/api/analytics/v1/stocks-report/wb-warehouses'],merge:['POST','/content/v2/cards/moveNm'],prices:['GET','/api/v2/list/goods/filter'],setPrice:['POST','/api/v2/upload/task'],barcodes:['POST','/content/v2/barcodes'],warehouses:['GET','/api/v3/warehouses'],stocks:['POST','/api/v3/stocks/'],list:['POST','/content/v2/get/cards/list'],create:['POST','/content/v2/cards/upload'],update:['POST','/content/v2/cards/update'],errors:['POST','/content/v2/cards/error/list'],categories:['GET','/content/v2/object/all'],attributes:['GET','/content/v2/object/charcs/'],pictures:['POST','/content/v3/media/save']},
@@ -17,7 +19,14 @@ export function ozonPermissionHint(operation,confirmedMissing=false){
  const path=OPERATIONS.ozon[operation][1];
  return (confirmedMissing?'Не хватает доступа к методу ':'Проверьте доступ к методу ')+path+'. Нужная роль Ozon: «'+role+'». Откройте Ozon Seller → настройки Seller API → роли ключа, включите «'+role+'» и сохраните. Если создали новый ключ, замените его в приложении и нажмите «Применить ключи». Затем повторите запрос.';
 }
+function needCurrentData(){
+ throw Error('Для изменения на площадке нужна свежая проверка. В «Бэкап» → «Настройки подключения и устройства» включите «Забирать из маркетплейсов», обновите данные и повторите действие.')
+}
 export async function marketRequest(market,operation,credentials,body={},fetcher=fetch){
+ if(relayEnabled()){
+  if(isWrite('market',market,operation))needCurrentData();
+  return relayRead({kind:'market',market,op:operation,body});
+ }
  const route=OPERATIONS[market]?.[operation];if(!route)throw Error('Недопустимая операция API');
  if(market==='wb'&&!credentials.wbToken)throw Error('Введите API-токен WB и нажмите «Применить ключи»');
  if(market==='ozon'&&(!credentials.ozonKey||!credentials.ozonClient))throw Error('Введите Client-Id и API-ключ Ozon и нажмите «Применить ключи»');
@@ -168,6 +177,7 @@ export function validateListing(market,mode,body){
 }
 
 export async function uploadWBPhoto(credentials,nmId,number,file,fetcher=fetch){
+ if(relayEnabled())needCurrentData();
  if(!credentials.wbToken)throw Error('Введите API-токен WB и нажмите «Применить ключи»');if(!Number.isSafeInteger(nmId)||nmId<=0||!Number.isSafeInteger(number)||number<1)throw Error('Нет идентификатора карточки или позиции фото');
  const video=file.type==='video/mp4';
  const form=new FormData();form.append('uploadfile',file,file.name||'photo.jpg');let response;

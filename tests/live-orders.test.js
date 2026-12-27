@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {createHash,randomBytes,createCipheriv} from 'node:crypto';
 import {zipSync} from 'fflate';
 import {JSDOM} from 'jsdom';
-import {enableLive,resetLive} from '../live-sync.js?v=0.2.586';
-import {orderScope,readLiveOzonDay,liveEvidence,liveStatus} from '../live-orders.js?v=0.2.586';
+import {enableLive,resetLive} from '../live-sync.js?v=0.2.587';
+import {orderScope,readLiveOzonDay,liveEvidence,liveStatus} from '../live-orders.js?v=0.2.587';
 import {orderRequest,orderPeriod,loadOrderSource,mountMarketplaceOrders} from '../marketplace-orders.js';
 import {mountDailyOrders} from '../daily-orders.js';
 import {collectBuyouts} from '../daily-finance.js';
@@ -107,7 +107,7 @@ test('first refresh, repeated refresh and day ledger use one encrypted document 
  assert.ok(database.orderSnapshots.every(s=>s.updatedAt===new Date(at).toISOString()&&s.from===from));
  assert.equal(database.orderSnapshots.find(s=>s.source==='wb-fbs').rows[0].sellerPrice,370);
  assert.match(root.querySelector('#orders-progress').textContent,/Сервер Mac.*лимит/);
- assert.ok(!root.querySelector('#orders-progress + button').hidden);
+ assert.equal(root.querySelector('#orders-progress + button'),null);
  await ledger.querySelector('.day-load').onclick();
  assert.match(ledger.textContent,/Сервер Mac/);
  ledger.querySelectorAll('.day-switch button')[1].click();
@@ -137,18 +137,8 @@ test('after a long break a normal refresh does not claim missing dates or fetch 
  assert.deepEqual(requests,['firestore.googleapis.com']);
  assert.equal(database.orderSnapshots[0].resumeFrom,last);
  assert.equal(database.orderSnapshots[0].from,from);
- const bypass=root.querySelector('#orders-progress + button');
- assert.equal(bypass.hidden,false);
- await bypass.onclick();
- assert.deepEqual(requests,['firestore.googleapis.com','api-seller.ozon.ru']);
- assert.equal(database.orderSnapshots[0].from,first);
- assert.equal(database.orderSnapshots[0].resumeFrom,undefined);
- assert.ok(bypass.hidden);
- const fresh=database.orderSnapshots[0];
- await refresh.onclick();
- assert.equal(database.orderSnapshots[0],fresh);
- assert.match(root.querySelector('#orders-progress').textContent,/более свежие/);
- assert.equal(requests.length,2);
+ assert.equal(root.querySelector('#orders-progress + button'),null);
+ assert.match(root.textContent,/пропуск/);
 });
 
 test('first phone refresh on a missing Firestore document cannot leak into direct marketplace requests',async t=>{

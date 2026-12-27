@@ -1,4 +1,4 @@
-import {orderScope,applyLivePhotos,liveEvidence,readLiveOzonDay} from './live-orders.js?v=0.2.586'
+import {orderScope,applyLivePhotos,liveEvidence,readLiveOzonDay} from './live-orders.js?v=0.2.587'
 import {priceList,financeReports,closedOzonDay,collectBuyouts} from './daily-finance.js?v=0.2.569'
 import {dayKey,validDay,parseAccrualTypes,fetchAccrualDay} from './ozon-analytics.js?v=0.2.542'
 import {wbSellerId} from './wb-analytics.js?v=0.2.535'
@@ -172,7 +172,7 @@ export function mountDailyOrders({root,database,getCredentials,mobile=false,stan
  }
  function reset(){
   controller?.abort();photos?.abort();controller=null
-  direct.hidden=true
+
   live=cache.get(date.value)||{}
   message='';render()
  }
@@ -183,11 +183,6 @@ export function mountDailyOrders({root,database,getCredentials,mobile=false,stan
  })
  date.oninput=reset;market.onchange=render;search.oninput=render
  panel.ontoggle=()=>{date.max=today();if(panel.open)render()}
- const direct=doc.createElement('button')
- direct.type='button';direct.className='day-load';direct.hidden=true
- direct.textContent='Обновить день напрямую с площадок'
- load.after(direct)
- direct.onclick=()=>loadDay(true)
  load.onclick=()=>loadDay(false)
  async function loadDay(bypass){
   if(controller)return
@@ -209,7 +204,7 @@ export function mountDailyOrders({root,database,getCredentials,mobile=false,stan
   if(signal.aborted)return
   message=errors.length?'Не обновлено: '+errors.join(', ')+'. Показаны доступные данные.':''
   const evidence=liveEvidence(keys)
-  direct.hidden=!evidence.bypass
+
   if(evidence.notice)message=[message,evidence.notice].filter(Boolean).join(' · ')
   controller=null;render()
   if(evidence.at)return

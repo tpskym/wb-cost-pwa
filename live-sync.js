@@ -1,3 +1,4 @@
+import {desktopDirect} from './relay.js?v=0.2.587';
 // The document path is a read capability. It is independent of the AES key.
 // Never persist the input credentials, derived key or cleartext in this cache.
 const base='https://firestore.googleapis.com/v1/projects/masterskaya-513511/databases/(default)/documents/live/';
@@ -73,7 +74,7 @@ async function obtain(state,secret){
  return data;
 }
 export async function readLive(credentials){
- if(!enabled)return null;
+ if(!enabled||desktopDirect())return null;
  if(!globalThis.crypto?.subtle)return unavailable();
  const generation=epoch,secret=await identity(credentials);
  if(!/^[a-f0-9]{64}$/.test(secret)){current=undefined;return unavailable();}

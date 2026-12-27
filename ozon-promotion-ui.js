@@ -1,3 +1,4 @@
+import {relayEnabled} from './relay.js?v=0.2.587';
 import {marketRequest,redact} from './marketplace-api.js?v=0.2.418';
 import {dayKey,validDay} from './ozon-analytics.js?v=0.2.392';
 import {openFunnelProductPicker,resolveOzonProductSkus,resolveOzonSkus} from './sales-funnel.js?v=0.2.440';
@@ -839,7 +840,7 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
   if(syncDailyToday())draw();
   if(latest)day=filters.to;
   if(day&&(!validFrom(day)||day<filters.from||day>filters.to))return;
-  if(!performanceAccess.id||!performanceAccess.secret){
+  if(!relayEnabled()&&(!performanceAccess.id||!performanceAccess.secret)){
    performanceSetup.open=true;
    performanceId.focus();
    message('Укажите доступ к Ozon Performance API.');

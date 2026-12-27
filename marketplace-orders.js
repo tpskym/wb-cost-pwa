@@ -1,4 +1,5 @@
-import {orderScope,serverAvailable,applyLivePhotos,readLiveWB,readLivePostings,liveEvidence,livePostingStates} from './live-orders.js?v=0.2.586';
+import {relayEnabled,relayRead} from './relay.js?v=0.2.587';
+import {orderScope,serverAvailable,applyLivePhotos,readLiveWB,readLivePostings,liveEvidence,livePostingStates} from './live-orders.js?v=0.2.587';
 import {printActionIcon} from './print-action-controls.js?v=0.2.392';
 import {openStockLabelDialog} from './product-labels.js?v=0.2.429';
 import {skuCopyButton} from './sku-copy.js?v=0.2.392';
@@ -28,6 +29,7 @@ export async function orderRequest(operation,credentials,body={},fetcher=fetch){
   const copy=await readLiveWB(operation,credentials,body);
   if(copy!==null)return copy;
  }
+ if(relayEnabled())return relayRead({kind:'order',market,op:operation,body});
  if(operation.startsWith('wbReport')){const stamp=lastRequest.get(operation+key)||0;const retryAfterMs=stamp+61000-Date.now();if(retryAfterMs>0)throw Object.assign(Error('Лимит WB: повторите чтение этого отчёта через минуту.'),{status:429,retryAfterMs});lastRequest.set(operation+key,Date.now());}
  const url=new URL(address);
  if(method==='GET')for(const [name,value] of Object.entries(body))url.searchParams.set(name,String(value));
@@ -192,7 +194,17 @@ export async function* readOzonPostingPages(source,period,request,{financialData
 }
 export async function loadOrderSource(source,period,request,onProgress=()=>{},pause=ms=>new Promise(r=>setTimeout(r,ms))){
  if(!orderSources[source])throw Error('Неизвестная схема');let rows=[];
- if(source.startsWith('ozon')){
+ // A historical refresh must never replace the seven live days with an
+ // older monthly export. Fetch both before exposing any rows to the caller.
+ const weekStart=Date.parse(dayKey(new Date())+'T00:00:00+03:00')-6*86400000;
+ const combined=period.credentials&&relayEnabled()&&period.start<weekStart&&period.end>=weekStart;
+ if(combined){
+  const recent=await readLivePostings(period.credentials,source,{start:weekStart,end:period.end});
+  if(!recent)throw Error('Сервер Mac ещё не подготовил заказы за текущую неделю.');
+  const end=weekStart-1;
+  const older=await loadOrderSource(source,{...period,end,to:new Date(end).toISOString()},request,onProgress,pause);
+  rows=[...older,...recent];
+ }else if(source.startsWith('ozon')){
   const copy=await readLivePostings(period.credentials,source,period);
   if(copy)rows=copy;
   else for await(const postings of readOzonPostingPages(source,period,request,{onProgress,pause}))rows.push(...normalizeOzonPostings(postings,source));
@@ -1096,18 +1108,7 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
   panel.replaceChildren(settings,$('#orders-progress'),$('.orders-analytics'));
  }
  const refreshButton=$('#orders-refresh'),status=$('#orders-progress');
- const fallback=root.ownerDocument.createElement('button');
- fallback.type='button';
- fallback.hidden=true;
- fallback.textContent='Обновить заказы напрямую с площадок';
- fallback.className='queue-button';
- fallback.style.minHeight='48px';
- let bypass=false;
- fallback.onclick=async()=>{
-  if(refreshController||refreshButton.disabled)return;
-  bypass=true;
-  try{await refreshButton.onclick();}finally{bypass=false;}
- };
+ const bypass=false;
  async function updatePhotos(updates,credentials,signal){
   const catalogueSkus=new Set(products().map(product=>product.sku));
   const fetcher=fetchWithSignal(AbortSignal.any([signal,AbortSignal.timeout(20000)]));
@@ -1146,7 +1147,7 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
   }));
   for(const plan of plans.values()){
    const resume=plan.saved?.resumeFrom;
-   if(bypass&&validDay(resume)&&resume<plan.from)plan.from=resume<earliest?earliest:resume;
+   if(validDay(resume)&&resume<plan.from)plan.from=resume<earliest?earliest:resume;
   }
   const fbsPlan=plans.get('wb-fbs');
   let fbsPricesFrom=fbsPlan?.from;
@@ -1160,7 +1161,7 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
   }
   let wbReportFrom=[fbsPricesFrom,plans.get('wb-fbw')?.from].filter(day=>validDay(day)&&day>=earliest&&day<=to).sort()[0];
   const credentials=orderScope(getCredentials(),{direct:bypass}),loaded=[],messages=new Map();
-  fallback.disabled=true;
+
   let saves=Promise.resolve();
   photoController?.abort();
   refreshController=new AbortController();
@@ -1289,14 +1290,11 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
    refreshController=null;
    refreshButton.disabled=false;
    const evidence=liveEvidence(credentials);
-   fallback.disabled=false;
+
    if(evidence.notice)status.textContent=[status.textContent,evidence.notice].filter(Boolean).join('\n');
    const incomplete=loaded.some(({snapshot})=>snapshot.resumeFrom);
-   if(incomplete)status.textContent+='\nЕсть пропуск в истории. Чтобы заполнить его, обновите заказы напрямую.';
-   if(evidence.notice||evidence.bypass||incomplete){
-    status.after(fallback);
-    fallback.hidden=!evidence.bypass&&!incomplete;
-   }else if(bypass&&loaded.length===sources.length)fallback.hidden=true;
+   if(incomplete)status.textContent+='\nЕсть пропуск в истории. Чтобы заполнить его, обновите заказы за пропущенный период.';
+
   }
   if(!requester&&!signal.aborted&&root.isConnected&&loaded.length&&!liveEvidence(credentials).at){
    photoController=new AbortController();

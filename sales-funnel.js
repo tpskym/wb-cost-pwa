@@ -1,3 +1,4 @@
+import {relayEnabled} from './relay.js?v=0.2.587';
 import {marketRequest,readAllWBCards,redact} from './marketplace-api.js?v=0.2.483';
 import {dateRange,dayKey,validDay} from './ozon-analytics.js?v=0.2.392';
 import {bindTablePhotos,tableProductPhoto} from './marketplace-metrics.js?v=0.2.392';
@@ -38,7 +39,7 @@ const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<'
 const numericId=value=>/^\d+$/.test(String(value??''))&&Number.isSafeInteger(Number(value))&&Number(value)>0?String(Number(value)):'';
 const metric=value=>value!==null&&value!==undefined&&value!==''&&Number.isFinite(Number(value))&&Number(value)>=0?Number(value):null;
 
-function waitForApi(signal,ms=61000){
+function waitForApi(signal,ms=61000){if(relayEnabled())return Promise.resolve();
  return new Promise((resolve,reject)=>{
   signal?.throwIfAborted();
   const abort=()=>{clearTimeout(timer);reject(signal.reason);};

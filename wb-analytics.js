@@ -1,3 +1,4 @@
+import {relayEnabled,relayRead} from './relay.js?v=0.2.587';
 import {validDay} from './ozon-analytics.js?v=0.2.392';
 import {redact} from './marketplace-api.js?v=0.2.392';
 
@@ -85,6 +86,7 @@ export const wbReportWait=(ms,signal)=>new Promise((resolve,reject)=>{
 });
 
 export async function requestWbFinanceReport(token,body,signal,fetcher=fetch){
+ if(relayEnabled())return relayRead({kind:'wbAnalytics',market:'wb',op:'npdSalesReports',body},signal);
  let response;
  try{
   response=await fetcher(endpoint,{

@@ -1,3 +1,4 @@
+import {relayEnabled,relayRead} from './relay.js?v=0.2.587';
 import {dateRange,validDay} from './ozon-analytics.js?v=0.2.392';
 import {parseOzonPerformanceRows,parseOzonRecentPerformanceRows,shiftDay} from './ozon-promotion.js?v=0.2.542';
 
@@ -74,6 +75,7 @@ function transientFailure(error){
 }
 
 export async function performanceRequest(window,operation,body,token,signal,onRetry=()=>{}){
+ if(relayEnabled())return relayRead({kind:'performance',market:'ozon',op:operation,body:operation==='token'?{}:body??{}},signal);
  const send=()=>sendPerformanceRequest(window,operation,body,token,signal);
  const stage=performanceStages[operation];
  let reachable;
@@ -170,7 +172,7 @@ function campaignIdFromName(name){
  return filename.match(/^(\d{1,20})(?=[\s_.-])/)?.[1];
 }
 
-async function readReport(encoded,campaigns,ids,period){
+export async function readReport(encoded,campaigns,ids,period){
  if(typeof encoded!=='string')throw Error('Ozon вернул неизвестный формат файла отчёта.');
  if(!encoded)return {reports:[],missing:campaigns};
  const bytes=Uint8Array.from(atob(encoded),char=>char.charCodeAt(0));
@@ -245,7 +247,7 @@ export async function loadOzonPerformance(ids,period,credentials,request,{signal
  const days=dateRange(from,to);
  if(validDay(today)&&to>today)throw Error('Дата окончания не может быть позже сегодняшней.');
  if(from<performanceStart)throw Error('Статистика Performance API доступна с 1 февраля 2025 года.');
- if(!credentials.id||!credentials.secret)throw Error('Введите Client ID и Client Secret из настроек Ozon Performance API.');
+ if(!relayEnabled()&&(!credentials.id||!credentials.secret))throw Error('Введите Client ID и Client Secret из настроек Ozon Performance API.');
  const auth=await request('token',credentials);
  if(typeof auth?.access_token!=='string'||!auth.access_token)throw Error('Ozon не вернул токен Performance API.');
  const call=(operation,body)=>{

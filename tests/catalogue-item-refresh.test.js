@@ -21,6 +21,7 @@ test('refresh from a different row reads just that article and leaves the active
   if(path.endsWith('/info/attributes'))return Response.json({result:[{offer_id:'red',description:'from Ozon'},{offer_id:'red-2',description:'not requested'}]});
   return Response.json({result:[]});
  };
+ localStorage.setItem('workshop-direct-v1','1'); // This scenario exercises the desktop fallback.
  const {flushDatabase}=await import('../app.js');
  const $=s=>document.querySelector(s),editor=$('#sku'),button=$('#product-list [data-catalogue-refresh="'+products[1].id+'"]');
  assert.equal(editor.value,'red-2');

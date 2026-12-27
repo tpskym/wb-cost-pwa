@@ -11,6 +11,7 @@ test('large catalogue appends products on scroll, preserves rows, and searches t
  Object.assign(products[190],{productGroup:'',sku:'SKU-190_white',variantNote:'Белый'});
  products[0].marketplaceLogistics={ozon:{commission:23}};
  localStorage.setItem('workshop-db-v1',JSON.stringify({schema:1,id:crypto.randomUUID(),revision:0,updatedAt:new Date().toISOString(),products,templates:[],costPrices:{printers:[{model:"Bambu Lab A1",price:45000}],filaments:[]}}));
+ localStorage.setItem('workshop-direct-v1','1'); // This scenario exercises the desktop fallback.
  await import('../app.js');
  const $=s=>document.querySelector(s);
  assert.equal($('[data-tab="important"]').getAttribute('aria-selected'),'true');assert.equal(document.querySelectorAll('[data-product]').length,20);

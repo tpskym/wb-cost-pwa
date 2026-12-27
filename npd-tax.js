@@ -162,7 +162,7 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
     <ul>${current.wbDocuments.map((item,index)=>`<li><span>${esc(item.category||'Документ WB')} · ${esc(item.creationTime?.slice(0,10)??'')}</span>
      <button type="button" data-npd-wb-document="${index}" ${pending?'disabled':''}>Скачать</button></li>`).join('')}</ul>`:
     current.docsMessage?'':'<p>Нажмите «Загрузить из WB и Ozon», чтобы получить отчёты и уведомления.</p>'}
-   ${current.ozonDocument?`<a href="${esc(current.ozonDocument.url)}" target="_blank" rel="noopener noreferrer">Скачать отчёт Ozon № ${esc(current.ozonDocument.number)} ↗</a>`:''}`;
+   ${current.ozonDocument?.url?`<a href="${esc(current.ozonDocument.url)}" target="_blank" rel="noopener noreferrer">Скачать отчёт Ozon № ${esc(current.ozonDocument.number)} ↗</a>`:''}`;
   const notices=current.wbDocuments?.filter(isWbBuyoutNotice)??[];
   buyouts.innerHTML=notices.length?`<p>Отметьте уведомления, оплаченные в этом месяце.</p>
    <ul>${notices.map(item=>{
@@ -432,13 +432,16 @@ export function mountNpdTaxes({root,databaseId,getCredentials,onOpenApi,request=
      }
      const report=await loadOzonNpdDocument(period,call,{signal});
      signal.throwIfAborted();
-     current.ozonDocument=report;
+     current.ozonDocument=report.fileBase64?{number:report.number}:report;
      let file;
      try{
+      if(report.fileBase64)file=new Blob([Uint8Array.from(atob(report.fileBase64),c=>c.charCodeAt(0))]);
+      else{
       const response=await fetcher(report.url,{credentials:'omit',cache:'no-store',redirect:'error',
        signal:AbortSignal.any([signal,AbortSignal.timeout(45000)])});
       if(!response.ok)throw Error();
       file=await response.blob();
+      }
      }catch{
       signal.throwIfAborted();
       throw Error('Ozon сформировал отчёт, но скачать его автоматически не удалось. Закрывающий XLSX из кабинета можно импортировать в «Документах и импорте».');
