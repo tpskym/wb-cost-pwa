@@ -4,7 +4,7 @@ import {showBackupResult} from './backup-result.js?v=0.2.576';
 import {installFilePaths} from './file-path.js?v=0.2.573';
 import {installChoiceMenus} from './choice-menu.js?v=0.2.572';
 import {currentDisk} from './photo-batch-ui.js?v=0.2.572';
-import {uploadDiskBackup,diskBackupName} from './yandex-backup.js?v=0.2.571';
+import {uploadDiskBackup,diskNameForMode} from './yandex-backup.js?v=0.2.580';
 import {mountDailyProfit} from './profit-report.js?v=0.2.546';
 import {mountAnalyticsWorkspace} from './ozon-analytics-ui.js?v=0.2.578';
 import {wbAccrualDays} from './wb-analytics.js?v=0.2.535';
@@ -32,7 +32,7 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {androidCosts,openCostReport} from './cost-report.js?v=0.2.535';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.573';
-import {mountReleaseHistory} from './release-history.js?v=0.2.579';
+import {mountReleaseHistory} from './release-history.js?v=0.2.580';
 import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,roiDrrLabel,roiDrrPercent,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.543';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
@@ -49,7 +49,7 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.579';
+const APP_VERSION='0.2.580';
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.570';
 import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.572';
@@ -211,7 +211,7 @@ function renderBackupContent(){
     </label>`).join('')}
    </div>
    <p id="backup-mode-description" class="backup-mode-status" aria-live="polite"></p>
-   <small id="backup-mode-destinations">Полный ZIP сохраняется во все подключённые облака. Токен Яндекс Диска можно указать в «API и доступах».</small>
+   <small id="backup-mode-destinations">«Полный бэкап» и «Себестоимость и модели» сохраняются в подключённые облака отдельными архивами. «Только себестоимость» доступна в Google Drive. Токен Яндекс Диска можно указать в «API и доступах».</small>
   </fieldset>
   <div class="backup-methods">
    <div class="backup-method">
@@ -2257,7 +2257,8 @@ async function driveLoad(){const mode=selectedBackupMode();return runDriveBackup
  },{restore:true});}
 function cloudTargets(){
  const google=validGoogleClientId($('#client-id').value);
- const disk=selectedBackupMode()==='full'?currentDisk():'';
+ const mode=selectedBackupMode();
+ const disk=mode==='full'||mode===newSkuBackupMode?currentDisk():'';
  return {google,disk,name:google&&disk?'Google Drive и Яндекс Диск':disk?'Яндекс Диск':'Google Drive'};
 }
 async function driveCreate(){
@@ -2305,7 +2306,7 @@ async function driveCreate(){
    try{rememberDriveFile(file.id,mode);}catch{return 'Файл сохранён. Не удалось запомнить ссылку на устройстве.';}
    return file.cleanup;
   });
-  if(disk)track('Яндекс Диск',()=>uploadDiskBackup(archive.zip,disk,{signal}));
+  if(disk)track('Яндекс Диск',()=>uploadDiskBackup(archive.zip,disk,{mode,signal}));
   const results=await Promise.allSettled(tasks);
   signal.throwIfAborted();
   if(google){
@@ -2334,7 +2335,7 @@ function updateCloudControls(){
  button.disabled=(!google&&!disk)||fullBackupBusy||!!googlePending;
  button.textContent=google&&disk?'Выгрузить ZIP в оба облака':'Выгрузить ZIP в '+name;
  $('#cloud-title').textContent=google&&disk?name:'Копия в '+name;
- $('#cloud-description').textContent=(google?'В Google Drive у каждого режима своя копия. Новая заменяет предыдущую только в этом режиме. ':'')+(disk?'На Яндекс Диске обновится «'+diskBackupName+'».':'');
+ $('#cloud-description').textContent=(google?'В Google Drive у каждого режима своя копия. Новая заменяет предыдущую только в этом режиме. ':'')+(disk?'На Яндекс Диске обновится «' +diskNameForMode(selectedBackupMode())+'».':'');
  const login=googleStatus==='Не подключено'?'Вход в Google при выгрузке.':googleStatus;
  const ready=[google&&login,disk&&'Токен Яндекс Диска указан.'].filter(Boolean).join(' ');
  $('#cloud-status').textContent=(disk&&cloudStatus)||ready||'Подключите облако для выгрузки.';

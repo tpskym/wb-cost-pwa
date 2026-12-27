@@ -33,3 +33,24 @@ test('Disk rejects public files, foreign upload hosts and cancellation',async()=
  await assert.rejects(uploadDiskBackup(zip,'fixture',{signal:AbortSignal.abort(),fetcher:async()=>count++}),{name:'AbortError'});
  assert.equal(count,3);
 });
+
+test('model transfers reuse their own path and unsupported modes never write to Disk',async()=>{
+ for(const mode of ['costs','unknown','',null]){
+  let sent=false;
+  await assert.rejects(uploadDiskBackup(zip,'fixture',{mode,fetcher:()=>{sent=true;}}),/недоступна/);
+  assert.equal(sent,false);
+ }
+ for(const exists of [false,true]){
+  const path='/Мастерская — новые артикулы и модели.zip';
+  await uploadDiskBackup(zip,'fixture',{mode:'new-skus',fetcher:async(url,init)=>{
+   if(init.method==='PUT')return new Response(null,{status:201});
+   const target=new URL(url);
+   assert.equal(target.searchParams.get('path'),path);
+   if(target.pathname.endsWith('/upload')){
+    assert.equal(target.searchParams.get('overwrite'),String(exists));
+    return Response.json({href:'https://uploader.disk.yandex.net/test'});
+   }
+   return exists?Response.json({type:'file'}):new Response(null,{status:404});
+  }});
+ }
+});

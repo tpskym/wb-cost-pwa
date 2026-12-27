@@ -1,7 +1,13 @@
 export const diskBackupName='Мастерская — полная резервная копия.zip';
 
-export async function uploadDiskBackup(zip,token,{signal,fetcher=fetch}={}){
- const path='/'+diskBackupName;
+export function diskNameForMode(mode){
+ if(mode==='full')return diskBackupName;
+ if(mode==='new-skus')return 'Мастерская — новые артикулы и модели.zip';
+ throw Error('Для этого режима выгрузка на Яндекс Диск недоступна.');
+}
+
+export async function uploadDiskBackup(zip,token,{mode='full',signal,fetcher=fetch}={}){
+ const path='/'+diskNameForMode(mode);
  const api='https://cloud-api.yandex.net/v1/disk/resources';
  const options={signal,credentials:'omit',redirect:'error'};
  const headers={Authorization:'OAuth '+token};

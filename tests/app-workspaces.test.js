@@ -162,11 +162,12 @@ for(const [id,slot] of slots)assert.equal((await parseFullBackup(slot.binary)).d
 assert.equal(localDownloads,0);
 const {saveDisk,forgetDisk}=await import('../photo-batch-ui.js?v=0.2.572');
 const googleFetch=globalThis.fetch;
-let diskZip,failed='';
+let diskZip,diskPath,failed='';
 saveDisk('synthetic-disk',false);
 try{
  globalThis.fetch=async(url,options)=>{
   if(url.startsWith('https://cloud-api.yandex.net/')){
+   diskPath=new URL(url).searchParams.get('path');
    if(failed==='disk')return new Response(null,{status:401});
    if(url.includes('/upload?'))return Response.json({href:'https://upload.disk.yandex.net/fixture'});
    return new Response(null,{status:404});
@@ -194,6 +195,16 @@ try{
  assert.match(status(),/Google Drive — сохранено.*Яндекс Диск — сохранено/);
  assert.deepEqual(await diskZip.arrayBuffer(),await binary.arrayBuffer());
  assert.equal((await parseFullBackup(diskZip)).database.backupMode,'full');
+ const fullPath=diskPath,fullZip=slots.get('full-v1').binary;
+ chooseBackupMode('new-skus');
+ assert.match(document.querySelector('#drive-create').textContent,/оба облака/);
+ assert.match(document.querySelector('#cloud-description').textContent,/новые артикулы и модели/);
+ await upload();
+ assert.match(status(),/Google Drive — сохранено.*Яндекс Диск — сохранено/);
+ assert.notEqual(diskPath,fullPath);
+ assert.equal(slots.get('full-v1').binary,fullZip);
+ assert.deepEqual(await diskZip.arrayBuffer(),await slots.get('new-skus-v1').binary.arrayBuffer());
+ assert.equal((await parseFullBackup(diskZip)).database.backupMode,'new-skus');
  failed='disk';
  await upload();
  assert.match(status(),/Google Drive — сохранено.*Яндекс Диск — ошибка.*401/);
@@ -203,11 +214,15 @@ try{
  assert.ok(diskZip);
  const input=document.querySelector('#client-id');
  input.value='';input.dispatchEvent(new window.Event('input'));
+ chooseBackupMode('costs');
+ assert.equal(document.querySelector('#drive-create').disabled,true);
+ chooseBackupMode('new-skus');
  assert.equal(document.querySelector('#drive-create').disabled,false);
  assert.equal(document.querySelector('#drive-load').disabled,true);
  assert.match(document.querySelector('#drive-create').textContent,/Яндекс Диск/);
  failed='';diskZip=null;await upload();assert.ok(diskZip);
  assert.doesNotMatch(status(),/Google Drive/);
+ assert.equal((await parseFullBackup(diskZip)).database.backupMode,'new-skus');
 }finally{forgetDisk();}
 globalThis.fetch=async()=>new Response(null,{status:503});chooseBackupMode('full');await document.querySelector('#drive-create').onclick();assert.match(document.querySelector('.backup-result [data-result=error]').textContent,/503/);document.querySelector('.backup-result-close').click();assert.match(document.querySelector('#google-error-help').textContent,/503/);assert.ok(document.querySelector('#google-error-help a[href*="drive.googleapis.com"]'));assert.doesNotMatch(document.querySelector('#toast').textContent,/showModal/);assert.equal(document.querySelector('#drive-create').disabled,false);assert.ok(document.querySelector('#backup-workspace'));}finally{globalThis.fetch=previousFetch;window.google=previousGoogle;globalThis.setTimeout=previousTimeout;window.HTMLAnchorElement.prototype.click=previousClick;}});
 
