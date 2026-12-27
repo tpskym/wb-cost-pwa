@@ -1,6 +1,6 @@
 import {phoneSetupDialog} from './phone-setup.js?v=0.2.577';
 import {performanceCredentials as phoneAds} from './ozon-performance.js?v=0.2.430';
-import {showBackupResult} from './backup-result.js?v=0.2.576';
+import {showBackupResult,showCloudResult,bindCloudResult,restoreCloudResult,rememberCloudResult} from './backup-result.js?v=0.2.584';
 import {installFilePaths} from './file-path.js?v=0.2.573';
 import {installChoiceMenus} from './choice-menu.js?v=0.2.572';
 import {currentDisk} from './photo-batch-ui.js?v=0.2.572';
@@ -33,7 +33,7 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {androidCosts,openCostReport} from './cost-report.js?v=0.2.535';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.573';
-import {mountReleaseHistory} from './release-history.js?v=0.2.583';
+import {mountReleaseHistory} from './release-history.js?v=0.2.584';
 import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,roiDrrLabel,roiDrrPercent,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.543';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
@@ -50,7 +50,7 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.583';
+const APP_VERSION='0.2.584';
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.570';
 import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.572';
@@ -196,6 +196,10 @@ function renderBackupContent(){
  <section class="panel backup-card backup-download" aria-labelledby="backup-download-title">
   <header class="backup-section-heading">
    <h2 id="backup-download-title">Сохранить копию данных</h2>
+   <div data-cloud-receipt hidden>
+    <p role="status"></p>
+    <button type="button" class="backup-settings-link">Показать результат выгрузки</button>
+   </div>
    <p>Выберите состав копии, затем место сохранения.</p>
   </header>
   <fieldset class="backup-common-mode">
@@ -1153,7 +1157,7 @@ function render({preserveCatalogue=false}={}){
   if(!sidebar)$('.sidebar').after(catalogue);
   mountCatalogueResize(catalogue);
  }
- if(space==='backup'){mountStorageUsage($('[data-backup-storage]'));showPreviousBackupStatus();}renderFields();renderCustom();renderResults();renderHistory();bind();mountLabelThumbnail({root:$('#label-thumbnail'),label:p.labelPdf});mountReleaseHistory({root:document.querySelector('main'),button:document.querySelector('#release-history'),version:APP_VERSION});mountProductImage();document.querySelectorAll('.sidebar [data-space]').forEach(button=>{if(button.dataset.space===space)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');});if(!['analytics','finance','expenses','prices','sales','ledger','filament','api','stocks','backup','print-queue'].includes(space))renderFiles();if(space==='print-queue')mountPrintQueue({root:$('#print-queue-workspace'),sortButton:$('#queue-sort-printing'),database:db,save,getCredentials:getMarketplaceCredentials,notify:toast,onOpenProduct:id=>{if(!db.products.some(p=>p.id===id))return toast('Товар удалён');selected=id;space='cost';history.replaceState(null,'','#cost');render();},getModelInfo:async id=>{await modelMigration.catch(()=>{});const target=db.products.find(p=>p.id===id);if(!target)throw Error('Товар удалён');const choices=await plateModels(db,target);if(!choices.size)throw Error('Модель не прикреплена');return choices.values().next().value;},onStocks:()=>{space='stocks';history.replaceState(null,'','#stocks');render();},onModel:async id=>{const target=db.products.find(p=>p.id===id);if(!target)throw Error('Товар удалён. Модель недоступна.');await openPlateModel(target);},onLabel:(sku,quantity)=>openStockLabelDialog({database:db,sku,quantity,notify:toast})});if(space==='prices')disposePrices=mountPrices();if(space==='stocks')disposeStocks=mountWarehouseStocks({root:$('#stocks-workspace'),database:db,save,getCredentials:getMarketplaceCredentials,onEnqueue:(sku,quantity,market)=>openEnqueueDialog({database:db,sku,quantity,market,save,notify:toast}),onOpenLabel:(sku,quantity)=>openStockLabelDialog({database:db,sku,quantity,save,notify:toast}),onOpenModel:safe(async sku=>{const target=db.products.find(q=>q.sku.trim()===sku.trim());if(!target)throw Error('Сначала загрузите карточку этого артикула в приложение');await openPlateModel(target);}),onOpenProduct:id=>{selected=id;space='cost';history.replaceState(null,'','#cost');render();document.querySelector('.product-stock-targets')?.scrollIntoView?.({block:'center'});},onOpenApi:()=>{space='api';history.replaceState(null,'','#api');render();}});if(space==='analytics')disposeAnalytics=mountAnalytics();if(space==='finance')mountFinance($('#finance-workspace'),db.orderSnapshots??[],orderProfitLookup(),db.products,categoriesFromProduct);if(space==='taxes')disposeTaxes=mountNpdTaxes({root:$('#taxes-workspace'),databaseId:db.id,getCredentials:getMarketplaceCredentials,onOpenApi:()=>{space='api';history.replaceState(null,'','#api');render();}});if(space==='expenses')mountExpenses({root:$('#expenses-workspace'),database:db,save,notify:toast});if(space==='filament')mountFilamentStock({root:$('#filament-workspace'),database:db,save,toast});if(space==='ledger')disposeSales=mountDailyOrders({root:$('#ledger-workspace'),database:db,getCredentials:getMarketplaceCredentials,standalone:true});if(space==='sales')disposeSales=mountSales({mode:'prepare',root:$('#sales-workspace'),buyouts:salesStore(db),
+ if(space==='backup'){bindCloudResult();mountStorageUsage($('[data-backup-storage]'));showPreviousBackupStatus();}renderFields();renderCustom();renderResults();renderHistory();bind();mountLabelThumbnail({root:$('#label-thumbnail'),label:p.labelPdf});mountReleaseHistory({root:document.querySelector('main'),button:document.querySelector('#release-history'),version:APP_VERSION});mountProductImage();document.querySelectorAll('.sidebar [data-space]').forEach(button=>{if(button.dataset.space===space)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');});if(!['analytics','finance','expenses','prices','sales','ledger','filament','api','stocks','backup','print-queue'].includes(space))renderFiles();if(space==='print-queue')mountPrintQueue({root:$('#print-queue-workspace'),sortButton:$('#queue-sort-printing'),database:db,save,getCredentials:getMarketplaceCredentials,notify:toast,onOpenProduct:id=>{if(!db.products.some(p=>p.id===id))return toast('Товар удалён');selected=id;space='cost';history.replaceState(null,'','#cost');render();},getModelInfo:async id=>{await modelMigration.catch(()=>{});const target=db.products.find(p=>p.id===id);if(!target)throw Error('Товар удалён');const choices=await plateModels(db,target);if(!choices.size)throw Error('Модель не прикреплена');return choices.values().next().value;},onStocks:()=>{space='stocks';history.replaceState(null,'','#stocks');render();},onModel:async id=>{const target=db.products.find(p=>p.id===id);if(!target)throw Error('Товар удалён. Модель недоступна.');await openPlateModel(target);},onLabel:(sku,quantity)=>openStockLabelDialog({database:db,sku,quantity,notify:toast})});if(space==='prices')disposePrices=mountPrices();if(space==='stocks')disposeStocks=mountWarehouseStocks({root:$('#stocks-workspace'),database:db,save,getCredentials:getMarketplaceCredentials,onEnqueue:(sku,quantity,market)=>openEnqueueDialog({database:db,sku,quantity,market,save,notify:toast}),onOpenLabel:(sku,quantity)=>openStockLabelDialog({database:db,sku,quantity,save,notify:toast}),onOpenModel:safe(async sku=>{const target=db.products.find(q=>q.sku.trim()===sku.trim());if(!target)throw Error('Сначала загрузите карточку этого артикула в приложение');await openPlateModel(target);}),onOpenProduct:id=>{selected=id;space='cost';history.replaceState(null,'','#cost');render();document.querySelector('.product-stock-targets')?.scrollIntoView?.({block:'center'});},onOpenApi:()=>{space='api';history.replaceState(null,'','#api');render();}});if(space==='analytics')disposeAnalytics=mountAnalytics();if(space==='finance')mountFinance($('#finance-workspace'),db.orderSnapshots??[],orderProfitLookup(),db.products,categoriesFromProduct);if(space==='taxes')disposeTaxes=mountNpdTaxes({root:$('#taxes-workspace'),databaseId:db.id,getCredentials:getMarketplaceCredentials,onOpenApi:()=>{space='api';history.replaceState(null,'','#api');render();}});if(space==='expenses')mountExpenses({root:$('#expenses-workspace'),database:db,save,notify:toast});if(space==='filament')mountFilamentStock({root:$('#filament-workspace'),database:db,save,toast});if(space==='ledger')disposeSales=mountDailyOrders({root:$('#ledger-workspace'),database:db,getCredentials:getMarketplaceCredentials,standalone:true});if(space==='sales')disposeSales=mountSales({mode:'prepare',root:$('#sales-workspace'),buyouts:salesStore(db),
  hasModel:async product=>{
   await modelMigration.catch(()=>{});
   return (await plateModels(db,product)).size>0;
@@ -2272,6 +2276,10 @@ async function driveCreate({googleOnly=false}={}){
  if(fullBackupBusy||!google&&!disk)return;
  const items=[google&&'Google Drive',disk&&'Яндекс Диск'].filter(Boolean).map(name=>({name,state:'unknown'}));
  let archive,cancelled=false,stopped=false;
+ const interrupted=event=>{
+  if(!event.persisted&&!cancelled)rememberCloudResult({mode:backupModes[mode],items,archive});
+ };
+ window.addEventListener('pagehide',interrupted);
  try{
  await runDriveBackup(async progress=>{
   progress.signal.addEventListener('abort',()=>{stopped=true;},{once:true});
@@ -2357,7 +2365,8 @@ async function driveCreate({googleOnly=false}={}){
   if(stopped)for(const item of items)if(item.state==='unknown')item.detail=item.name==='Google Drive'?
    'Выгрузка остановлена. Проверьте текущий файл и датированную копию в корне «Моего диска».':
    'Выгрузка остановлена. Проверьте основной файл и историю Яндекс Диска. В корне могут остаться файл workshop-….tmp и резерв «до замены».';
-  if(!cancelled)showBackupResult({mode:backupModes[mode],items,archive});
+  window.removeEventListener('pagehide',interrupted);
+  if(!cancelled)showCloudResult({mode:backupModes[mode],items,archive});
  }
 }
 
@@ -2632,4 +2641,5 @@ function bind(){
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;if($('#install'))$('#install').hidden=false;});window.addEventListener('online',()=>{$('#network').textContent='Онлайн';});window.addEventListener('offline',()=>{$('#network').textContent='Офлайн';});window.addEventListener('storage',e=>{if(e.key===KEY&&e.newValue!==JSON.stringify(db)){toast('База изменена в другой вкладке. Перезагрузите страницу перед редактированием.');document.querySelectorAll('input,select,button').forEach(x=>x.disabled=true);}});
 installFilePaths({pickJson:handle=>fileAction('pick',handle)});installChoiceMenus();installNumberControls();installPrintActionControls();modelMigration=migrateProductModels(db);render();modelMigration.then(changed=>{if(changed){save();if(['cost','cards'].includes(space))renderFiles();}}).catch(()=>toast('Не удалось проверить старые модели. Файлы сохранены, попробуйте открыть себестоимость снова.'));if(backupMigrationError)toast('Не удалось перенести старую резервную копию. Она сохранена в прежнем хранилище.');if(databaseStorage.migrationError)toast('Не удалось перенести базу в IndexedDB. Исходная база сохранена. Скачайте полный ZIP.');if(recoveryRaw)toast('Повреждённая база сохранена. Используйте экспорт для восстановления.');if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>toast('Офлайн-режим недоступен в этом браузере'));
 
+restoreCloudResult();
 export const flushDatabase=()=>databaseStorage.flush();

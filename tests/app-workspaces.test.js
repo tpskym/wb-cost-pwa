@@ -274,6 +274,13 @@ try{
  assert.match(document.querySelector('.backup-result').textContent,/Копия сохранена/);
  assert.equal(document.querySelectorAll('.backup-result [data-result=saved]').length,1);
  document.querySelector('.backup-result-close').click();
+ const receipt=document.querySelector('[data-cloud-receipt]');
+ assert.ok(!receipt.hidden);
+ assert.match(receipt.textContent,/Google Drive — Сохранено/);
+ assert.doesNotMatch(receipt.textContent,/Яндекс/);
+ receipt.querySelector('button').click();
+ assert.ok(document.querySelector('.backup-result[open] [data-result=saved]'));
+ document.querySelector('.backup-result-close').click();
  assert.equal(creates,beforeRecovery.creates+1);
  assert.equal(diskCalls,beforeRecovery.diskCalls);
  assert.equal(slots.get('full-v1').binary,fullZip);
