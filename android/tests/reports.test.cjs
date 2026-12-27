@@ -22,6 +22,7 @@ function open(db,reply,bridge={}){
       scheduleHistory(){},historyDone(id,delay){w.lastDelay=delay},allSales(){w.mobile.show(0)},snapshot:json=>widget=JSON.parse(json),cancel(){},finished(){},settings(){},selected(){},
       request(id,url,method,raw){requests.push(url);const body=reply?.(new URL(url),raw&&JSON.parse(raw))
         setTimeout(()=>w.answer(id,body?.__native??(body?{status:200,body:JSON.stringify(body)}:{failed:true})),0)}}})
+  if(bridge.liveKey)Object.defineProperty(w.crypto,'subtle',{value:require('node:crypto').webcrypto.subtle})
   w.addEventListener('error',e=>errors.push(e.message))
   w.eval(script)
   return {w,errors,requests,get data(){return widget},get db(){return stored}}
@@ -2407,4 +2408,98 @@ test('Фото заказа · масштаб, перемещение, двой�
   assert.ok(!dialog.open)
   assert.deepEqual(a.errors,[])
  }finally{w.close()}
+})
+
+function liveFixture(errors={}){
+ const {createHash,createCipheriv,randomBytes}=require('node:crypto')
+ const {zipSync}=require(fs.existsSync('../daily-finance.js')?'fflate':'../../wb-cost-pwa/node_modules/fflate')
+ const at=Date.now()-40000,sec=randomBytes(32).toString('hex')
+ const hash=value=>createHash('sha256').update(value).digest()
+ const id=hash('read:'+sec).toString('hex'),iv=randomBytes(12)
+ const box=createCipheriv('aes-256-gcm',hash('box:'+sec),iv)
+ box.setAAD(Buffer.from(id))
+ const parts={},add=(name,rows=[])=>parts[name]={from:day(-6),to:day(),at,rows}
+ add('wbOrders',[{id:39,article:'demo',createdAt:day()+'T00:00:00+03:00',price:33700,currencyCode:643}])
+ add('wbStatuses',[{id:39,supplierStatus:'new',wbStatus:'waiting'}])
+ add('wbReportOrders')
+ add('wbReportSales',[{saleID:'S77',date:day()+'T00:00:00',supplierArticle:'article',finishedPrice:100}])
+ add('ozon-fbs',[row('ozon-fbs',1)])
+ add('ozon-fbo')
+ add('ozonDays',Array.from({length:7},(_,i)=>({date:day(-i),updatedAt:new Date(at).toISOString(),buyouts:[],refunds:[],items:[]})))
+ const payload=Buffer.from(JSON.stringify({version:1,at,today:day(),from:day(-6),parts,errors}))
+ const data=Buffer.concat([iv,box.update(zipSync({data:payload})),box.final(),box.getAuthTag()]).toString('base64')
+ const response={fields:{box:{stringValue:data}}}
+ const bridge={liveKey:()=>sec,inBackground:()=>true,scopedRefresh:()=>true}
+ const db=base()
+ db.orderSnapshots=[]
+ return {bridge,db,response,at,id}
+}
+test('Сервер Mac · виджеты и экран заказов разделяют один снимок без повторных вызовов WB и Ozon',async()=>{
+ const {bridge,db,response,at,id}=liveFixture()
+ const a=open(db,url=>url.hostname==='firestore.googleapis.com'?response:null,bridge)
+ try{
+   await a.w.mobile.sync(true,false,'sales')
+   assert.equal(a.data.wb.today,1)
+   assert.equal(a.data.ozon.today,1)
+   assert.equal(a.data.all.stamp,at)
+   assert.equal(a.data.all.live,true)
+   assert.equal(a.db.orderSnapshots.length,4)
+   assert.ok(a.db.orderSnapshots.every(s=>s.from===day(-6)))
+   await a.w.mobile.sync(true,false,'buyouts')
+   assert.equal(a.db.wbBuyouts.preview.items.length,1)
+   assert.equal(a.db.ozonAnalytics.accounts[0].days.length,7)
+   await a.w.document.querySelector('#orders-refresh').onclick()
+   assert.match(a.w.document.querySelector('#orders-progress').textContent,/Сервер Mac/)
+   assert.deepEqual(a.requests,['https://firestore.googleapis.com/v1/projects/masterskaya-513511/databases/(default)/documents/live/'+id])
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Сервер Mac · потеря связи после пуша оставляет данные и не запускает WB напрямую',async()=>{
+ const {bridge,db,response,at}=liveFixture()
+ let first=true
+ const a=open(db,()=>{if(first){first=false;return response}},bridge)
+ try{
+   await a.w.mobile.sync(true,false,'sales')
+   a.w.mobile.invalidateLive()
+   await a.w.document.querySelector('#orders-refresh').onclick()
+   assert.equal(a.data.all.stamp,at)
+   assert.equal(a.data.all.today,2)
+   assert.ok(a.data.all.reason.includes('Нет связи'))
+   assert.equal(a.requests.length,2)
+   assert.ok(a.requests.every(url=>url.includes('firestore.googleapis.com')))
+   assert.match(a.w.document.querySelector('#orders-progress').textContent,/нет связи/)
+   const bypass=a.w.document.querySelector('#orders-progress').nextElementSibling
+   assert.equal(bypass.hidden,false)
+   assert.match(bypass.textContent,/напрямую/)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Сервер Mac · 429, ручной обход отдельно от виджетов и без отката более свежих данных',async()=>{
+ const {bridge,db,response}=liveFixture({wbReportOrders:429})
+ const a=open(db,url=>{
+   if(url.hostname==='firestore.googleapis.com')return response
+   if(url.pathname==='/api/v3/orders')return {orders:[{id:80,article:'demo',createdAt:day()+'T00:00:00+03:00',price:30000,currencyCode:643}],next:0}
+   if(url.pathname==='/api/v3/orders/status')return {orders:[{id:80,supplierStatus:'new',wbStatus:'waiting'}]}
+   if(url.pathname.startsWith('/api/v1/supplier/'))return []
+   if(url.pathname.includes('posting'))return {postings:[],has_next:false}
+   return null
+ },bridge)
+ try{
+   const root=a.w.document
+   await root.querySelector('#orders-refresh').onclick()
+   assert.match(a.data.wb.reason,/Лимит WB/)
+   const status=root.querySelector('#orders-progress')
+   assert.match(status.textContent,/лимит запросов/)
+   assert.equal(a.requests.length,1)
+   const bypass=status.nextElementSibling
+   assert.equal(bypass.hidden,false)
+   await bypass.onclick()
+   assert.ok(a.requests.some(url=>url.includes('/api/v3/orders')))
+   assert.ok(a.db.orderSnapshots.find(s=>s.source==='wb-fbs').rows.some(r=>r.orderId==='80'))
+   const before=a.requests.filter(url=>url.includes('wildberries.ru')).length
+   await a.w.mobile.sync(true,false,'today')
+   assert.equal(a.requests.filter(url=>url.includes('wildberries.ru')).length,before)
+   assert.ok(a.db.orderSnapshots.find(s=>s.source==='wb-fbs').rows.some(r=>r.orderId==='80'))
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
 })

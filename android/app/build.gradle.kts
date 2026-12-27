@@ -11,8 +11,8 @@ android {
         testInstrumentationRunner = "ru.tpskym.workshop.NoticeCheck"
         minSdk = 28
         targetSdk = 36
-        versionCode = 10423
-        versionName = "1.4.23"
+        versionCode = 10424
+        versionName = "1.4.24"
     }
     buildTypes { getByName("debug") { applicationIdSuffix = ".debug" } }
     buildFeatures { compose = true; buildConfig = true }

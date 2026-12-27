@@ -56,6 +56,7 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
     private val waiters=mutableListOf<ReportRun>()
     @Volatile private var activeScope:String?=null
     @Volatile private var scopedLaunch=false
+    fun invalidateLive(){post { if(ready)eval("window.mobile?.invalidateLive?.()") }}
     private fun eval(code:String){if(!closed) web.evaluateJavascript(code,null)}
     private fun post(fn:()->Unit){handler.post { if(!closed) fn() }}
     init {
@@ -213,6 +214,7 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
             running?.takeIf{it.id==id}?.let{running=null;it.finish(seconds.toLong())}
         }}
 
+        @JavascriptInterface fun liveKey()=if(closed || app.keys.space!=keys.space)"" else liveKeyFor(keys)
         @JavascriptInterface fun config()=keys.publicConfig().toString()
         @JavascriptInterface fun read()=if(state.baseFile.exists()) state.readFully().toString(Charsets.UTF_8) else "{}"
         @JavascriptInterface fun save(json:String):Boolean {
@@ -301,16 +303,18 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
         val url=URL(address)
         val ads=url.host=="api-performance.ozon.ru"
         require(!closed && url.protocol=="https" && url.userInfo==null && url.port==-1 && method in setOf("GET","POST"))
-        require(routes[url.host]?.contains(url.path)==true || ads && reportPath.matches(url.path))
+        val live=liveReadAllowed(address,method,payload)
+        require(live || routes[url.host]?.contains(url.path)==true || ads && reportPath.matches(url.path))
         val conn=url.openConnection() as HttpURLConnection
         active[id]=conn
         conn.instanceFollowRedirects=false
         conn.connectTimeout=12000
         conn.readTimeout=35000
         conn.requestMethod=method
-        conn.setRequestProperty("Content-Type","application/json")
+        if(live)conn.useCaches=false else conn.setRequestProperty("Content-Type","application/json")
         val token=ads&&url.path=="/api/client/token"
         when {
+            live->Unit // No marketplace credentials or request bodies on the Firestore route.
             token->require(keys.adsId.isNotBlank())
             ads->conn.setRequestProperty("Authorization","Bearer "+bearer)
             url.host.endsWith(".wildberries.ru")->conn.setRequestProperty("Authorization",keys.wb)
@@ -329,7 +333,7 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
             while(true){
                 val n=input.read(block)
                 if(n<0)break
-                require(out.size()+n<=32*1024*1024)
+                require(out.size()+n<= (if(live)2 else 32)*1024*1024)
                 out.write(block,0,n)
             }
             out.toByteArray()

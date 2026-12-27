@@ -32,6 +32,7 @@ function compactStatus(name,s){
     s=change(s,'loaded.push({snapshot,refreshed});','window.widgetResult(id);$&')
     s=change(s,'const saved=database.orderSnapshots.some(old=>old.source===id);','window.widgetResult(id,error);$&')
     s=change(s,'refreshButton.disabled=false;', '$& window.widgetSettled();')
+    s=change(s,'if(evidence.notice)status.textContent=', "status.dataset.feed=evidence.notice&&!evidence.bypass&&!status.textContent?'ready':'';if(evidence.notice)status.textContent=")
     s=change(s,/  const progress=\(id,message\)=>\{[\s\S]*?\n  \};/,
       "  const progress=(id,message)=>{if(!signal.aborted&&root.isConnected)status.textContent=message};")
     s=change(s,/      const dates=chartDate\(from\)[\s\S]*?      const reviewNote=/,'      const reviewNote=')
@@ -128,7 +129,7 @@ function adapt(name,s){
     s=change(s,'const first=keys[0]??coverage?.from;', 'const first=[keys[0],coverage?.from].filter(Boolean).sort()[0];')
     s=change(s,'orderRefreshRange(saved,id,firstFrom,to,earliest){','orderRefreshRange(saved,id,firstFrom,to,earliest,manual){')
     s=change(s,"if(resume&&id==='wb-fbw'", "if(manual && validDay(firstFrom) && firstFrom>=earliest && firstFrom<saved?.from)from=firstFrom; if(resume&&id==='wb-fbw'")
-    s=change(s,'...orderRefreshRange(saved,id,firstFrom,to,earliest)', '...orderRefreshRange(saved,id,firstFrom,to,earliest,background!==true)')
+    s=change(s,'...orderRefreshRange(saved,id,firstFrom,to,earliest)', '...orderRefreshRange(saved,id,firstFrom,to,earliest,background!==true && firstFrom!==root.querySelector(\'#orders-from\').defaultValue)')
     s=change(s,'loadOrderSource(id,period,requestOrderSource', "loadOrderSource(id,{...period,known:id==='wb-fbw'?new Set(saved?.rows.map(r=>r.id)):null},requestOrderSource")
     s=change(s,"rows.filter(row=>inPeriod(row.orderedAt||row.eventAt))","rows.filter(row=>inPeriod(row.orderedAt||row.eventAt)||period.known?.has(row.id))")
     s=change(s,'return ()=>refreshController?.abort();','root.mobileDraw=draw; return ()=>refreshController?.abort();')

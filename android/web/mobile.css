@@ -745,3 +745,7 @@ html.dark .mobile .order-photo img{filter:none}
   .mobile .order-pages .notice-actions .queue-button:not([hidden]){padding-inline:7px;gap:5px;font-size:13px}
   .mobile .order-pages #inbox-status button[aria-pressed]:enabled{font-size:13px;padding-inline:3px}
 }
+
+.mobile .marketplace-orders:has(#orders-refresh:enabled) #orders-progress[data-feed=ready]:not(:empty){
+ background:#ddf2e7;color:#19533f
+}

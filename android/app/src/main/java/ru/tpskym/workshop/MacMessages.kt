@@ -114,6 +114,12 @@ internal object MacLink {
         val source=order.getString("source")
         val channel=if(source.endsWith("-buyout"))OrderNotice.purchases else OrderNotice.channel
         if(source!="test" && sent<OrderNotice.epoch(app,channel))return false
+        val summary=order.remove("summary") as? JSONObject
+        if(source!="test"){
+            val space=o.getString("space")
+            app.engine?.invalidateLive()
+            if(summary!=null)runCatching { saveMacSummary(app,space,summary) }
+        }
         return OrderNotice.show(app,o.getString("space"),order,test=source=="test")
     }
 }

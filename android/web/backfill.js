@@ -1,3 +1,4 @@
+import {readLiveOzonDay,orderScope,liveEvidence} from 'pwa/live-orders.js'
 import {shiftDay} from 'pwa/ozon-promotion.js'
 import {marketRequest} from 'pwa/marketplace-api.js'
 import {loadOrderSource,mergeOrderRows,orderPeriod,orderRequest} from 'pwa/marketplace-orders.js'
@@ -15,9 +16,11 @@ const redraw=name=>document.querySelector('[data-analytics-report-panel="'+name+
 export function historyLoader({db,keys,commit,commitAds,commitDay,commitWbDays,sales}){
   async function orders({source,from,to,background,ordersOnly=false,narrow=false},signal){
     const period=orderPeriod(from,to)
+    const scoped=orderScope(keys)
+    period.credentials=scoped
     period.ordersOnly=ordersOnly
     if(source==='wb-fbw')period.known=new Set(db.orderSnapshots.find(s=>s.source===source)?.rows.map(row=>row.id))
-    const request=(op,body)=>orderRequest(op,keys,body,fetchWith(signal))
+    const request=(op,body)=>orderRequest(op,scoped,body,fetchWith(signal))
     // A failed optional sales report must not discard a valid WB orders feed.
     if(background)period.salesUnavailable=error=>{
       period.ordersOnly=true
@@ -26,10 +29,12 @@ export function historyLoader({db,keys,commit,commitAds,commitDay,commitWbDays,s
     const rows=await loadOrderSource(source,period,request,undefined,orderPause)
     signal.throwIfAborted()
     const saved=db.orderSnapshots.find(s=>s.source===source)
+    const {at}=liveEvidence(scoped)
+    if(at&&saved?.to>=to&&Date.parse(saved.updatedAt)>at)return
     const {merged}=mergeOrderRows(saved?.rows??[],rows,new Map())
     if(merged.length>100000)throw Error('capacity')
     const entry={...saved,source,rows:merged,from:saved?.from<from?saved.from:from,
-      to:saved?.to>to?saved.to:to,updatedAt:saved?.to>to?saved.updatedAt:new Date().toISOString()}
+      to:saved?.to>to?saved.to:to,updatedAt:saved?.to>to?saved.updatedAt:new Date(at??Date.now()).toISOString()}
     // A narrow widget refresh must not turn a gap in history into zero orders.
     if(saved?.resumeFrom&&from<=saved.resumeFrom&&to>=saved.from){
       entry.from=saved.historyStart<from?saved.historyStart:from
@@ -49,8 +54,11 @@ export function historyLoader({db,keys,commit,commitAds,commitDay,commitWbDays,s
     if(source==='ozon'){
       const call=(op,body)=>marketRequest('ozon',op,keys,body,fetchWith(signal))
       const started=dayKey(new Date())
-      types.value??=parseAccrualTypes(await call('accrualTypes',{}))
-      const day=await fetchAccrualDay(from,call,types.value,{signal})
+      let day=await readLiveOzonDay(keys,from)
+      if(!day){
+        types.value??=parseAccrualTypes(await call('accrualTypes',{}))
+        day=await fetchAccrualDay(from,call,types.value,{signal})
+      }
       if(from===started&&started!==dayKey(new Date()))throw Error('busy')
       signal.throwIfAborted()
       if(!commitDay(keys.ozonClient,day))throw Error('storage')

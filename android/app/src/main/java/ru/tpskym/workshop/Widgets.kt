@@ -162,9 +162,20 @@ private fun file(app:Context,space:String)=AtomicFile(File(app.noBackupFilesDir,
     WidgetFeedback.writeFailed=runCatching{file(app,space).replace(value.toByteArray())}.isFailure
     if(!scoped)app.refreshWidgets()
 }
+private fun summaryFile(app:Workshop,space:String)=AtomicFile(File(app.noBackupFilesDir,"live-widget-$space.json"))
+@Synchronized internal fun saveMacSummary(app:Workshop,space:String,summary:JSONObject){
+    if(space!=app.keys.space)return
+    val data=checkedSummary(summary)?:return
+    val store=summaryFile(app,space)
+    val previous=runCatching{JSONObject(String(store.readFully())).optLong("at")}.getOrDefault(0)
+    if(previous>=data.getLong("at"))return
+    store.replace(data.toString().toByteArray())
+    app.refreshWidgets()
+}
 @Synchronized internal fun Workshop.refreshWidgets(only:Int=0){
     val manager=AppWidgetManager.getInstance(this)
     val data=runCatching{JSONObject(String(file(this,keys.space).readFully()))}.getOrElse{JSONObject()}
+    runCatching { overlayMacSummary(data,JSONObject(String(summaryFile(this,keys.space).readFully())),keys) }
     widgetTypes.forEachIndexed{index,type->
         val ids=manager.getAppWidgetIds(ComponentName(this,type))
         for(id in ids)if(only==0||only==id)manager.updateAppWidget(id,widgetView(this,index,data,id))
@@ -269,6 +280,8 @@ internal fun widgetView(c:Context,index:Int,db:JSONObject,widgetId:Int=0):Remote
     view.setTextViewText(R.id.fresh,if(finance && !current && !loading && connected && feedback.problem.isBlank())"Ждём отчёт за вчера" else updated)
     if(buyouts&&updated.startsWith("Обновлено в "))view.setTextViewText(R.id.fresh,
         "За "+d.optInt("days")+" дн. · сегодня предварительно · "+updated.removePrefix("Обновлено в ").removeSuffix(" МСК"))
+    if(d.optBoolean("live")&&current&&!loading&&updated.startsWith("Обновлено в "))
+        view.setTextViewText(R.id.fresh,"Сервер · "+updated.removePrefix("Обновлено в "))
     if(finance){
         view.setInt(R.id.financeTotal,"setBackgroundResource",if(current && d.optLong("net")<0)R.drawable.badge_loss else R.drawable.badge_4)
         val label=d.optString("costLabel","").takeIf{current && it.isNotBlank()}?:"Себестоимость выкупов"

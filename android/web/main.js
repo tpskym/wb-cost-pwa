@@ -28,7 +28,10 @@ const sales=byId('sales-workspace'), analytics=byId('analytics-workspace'),notic
 function message(text,loading=false){notice.dataset.state=loading?'loading':'error';notice.hidden=!text;notice.textContent=text}
 window.addEventListener('error',()=>message('Не удалось показать отчёт. Перезапустите приложение или обновите Android System WebView.'))
 const keys=JSON.parse(Android.config())
+import {enableLive,readLive,resetLive,peekLive} from 'pwa/live-sync.js'
+import {markLiveWidgets} from './live-widgets.js'
 window.fetch=nativeFetch
+if(Android.liveKey)enableLive()
 window.mobileAds={id:keys.adsId,secret:keys.adsId?'native':''}
 window.adsRequest=adsRequest
 import {installOrderPhoto} from './order-photo.js'
@@ -49,6 +52,7 @@ function refresh(){
   purchases?.draw()
   profit.draw()
   if(weekOnly)showWeek(data.combined)
+  markLiveWidgets(data,keys,peekLive())
   Android.snapshot(JSON.stringify(data))
 }
 Object.assign(window,{widgetResult,widgetSettled:refresh})
@@ -122,6 +126,7 @@ const commitDay=(clientId,day)=>{
         if(day.date===dayKey(new Date()))widgetResult('ozon-today')
         const accounts=db.ozonAnalytics?.accounts??[]
         const previous=accounts.find(a=>a.clientId===clientId)?.days??[]
+        if(day.liveAt&&previous.some(old=>old.date===day.date&&Date.parse(old.updatedAt)>Date.parse(day.updatedAt)))return true
         return commit('ozonAnalytics',{accounts:[...accounts.filter(a=>a.clientId!==clientId),
           {clientId,days:[...previous.filter(d=>d.date!==day.date),day]}]})
       }
@@ -357,6 +362,8 @@ async function backgroundOrders(withFinance,scope,requested,onlyOrders){
   button.disabled=true
   let completed=0
   try{
+    // Do not turn a widget refresh into a 30-day marketplace backfill.
+    const remote=await readLive(keys)
     await Promise.all(sources.map(async source=>{
       const saved=db.orderSnapshots.find(s=>s.source===source)
       let last=scope==='today'?today:saved?.resumeFrom||saved?.to||shiftDay(today,scope==='combined'?-6:-29)
@@ -372,9 +379,10 @@ async function backgroundOrders(withFinance,scope,requested,onlyOrders){
         const date=r.orderedAt.slice(0,10)
         if(date<last)last=date
       }
+      if(remote && (!saved||last<shiftDay(today,-6)))last=shiftDay(today,-6)
       const from=last<first?first:last>today?today:last
       try{
-        await run('sales',{source,from,to:today,background:true,ordersOnly:!!scope||onlyOrders,narrow:scope==='today'||scope==='combined'},AbortSignal.timeout(105000))
+        await run('sales',{source,from,to:today,background:true,ordersOnly:!!scope||onlyOrders,narrow:remote?!!saved:scope==='today'||scope==='combined'},AbortSignal.timeout(105000))
         salesDirty=true
         widgetResult(source)
         completed++
@@ -551,7 +559,7 @@ function testNotice(){
   Android.testNotice(JSON.stringify({sku:item?.sku||'Пример',name:item?.name||'Проверка уведомлений',
     imageUrl:item?.imageUrl,photos:[item?.photos?.wb,item?.photos?.ozon].flat().filter(Boolean),quantity:1}))
 }
-window.mobile={costList,show,catalogue,sync,testNotice,resumeOrders,delivered:(id,ok)=>{alerts.delivered(id,ok);if(ok)orderScreens.update()},...historyQueue}
+window.mobile={invalidateLive:resetLive,costList,show,catalogue,sync,testNotice,resumeOrders,delivered:(id,ok)=>{alerts.delivered(id,ok);if(ok)orderScreens.update()},...historyQueue}
 if(!Android.scopedRefresh?.()&&(!db.catalogueStamp||Date.now()-db.catalogueStamp>86400000))catalogue()
 if(!Android.scopedRefresh?.()&&!Android.inBackground?.()&&(!db.history?.parts.length||db.history.paused)&&(!db.orderSnapshots.length||db.orderSnapshots.some(s=>Date.now()-Date.parse(s.updatedAt)>900000)))sync()
 else refresh()
