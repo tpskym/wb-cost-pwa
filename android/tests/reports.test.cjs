@@ -2433,7 +2433,7 @@ test('Фото заказа · масштаб, перемещение, двой�
  }finally{w.close()}
 })
 
-function liveFixture(errors={}){
+function liveFixture(errors={},setup=()=>{}){
  const {createHash,createCipheriv,randomBytes}=require('node:crypto')
  const {zipSync}=require(fs.existsSync('../daily-finance.js')?'fflate':'../../wb-cost-pwa/node_modules/fflate')
  const at=Date.now()-40000,sec=randomBytes(32).toString('hex')
@@ -2449,6 +2449,7 @@ function liveFixture(errors={}){
  add('ozon-fbs',[row('ozon-fbs',1)])
  add('ozon-fbo')
  add('ozonDays',Array.from({length:7},(_,i)=>({date:day(-i),updatedAt:new Date(at).toISOString(),buyouts:[],refunds:[],items:[]})))
+ setup(parts,at)
  const payload=Buffer.from(JSON.stringify({version:1,at,today:day(),from:day(-6),parts,errors}))
  const data=Buffer.concat([iv,box.update(zipSync({data:payload})),box.final(),box.getAuthTag()]).toString('base64')
  const response={fields:{box:{stringValue:data}}}
@@ -2560,7 +2561,7 @@ test('Пуш · при холодном старте история и ката�
    assert.deepEqual(a.errors,[])
  }finally{a.w.close()}
 })
-function preparedFixture(bridge,entries){
+function preparedFixture(bridge,entries,at=Date.now()){
  const {createHash,createCipheriv,randomBytes}=require('node:crypto')
  const {zipSync}=require(fs.existsSync('../daily-finance.js')?'fflate':'../../wb-cost-pwa/node_modules/fflate')
  const hash=value=>createHash('sha256').update(value).digest()
@@ -2571,7 +2572,7 @@ function preparedFixture(bridge,entries){
    const id=hash('prepared:'+secret+':'+slot).toString('hex')
    const iv=randomBytes(12),box=createCipheriv('aes-256-gcm',hash('box:'+secret),iv)
    box.setAAD(Buffer.from(id))
-   const payload=Buffer.from(JSON.stringify({v:1,name,data,at:Date.now()}))
+   const payload=Buffer.from(JSON.stringify({v:1,name,data,at}))
    const stringValue=Buffer.concat([iv,box.update(zipSync({data:payload})),box.final(),box.getAuthTag()]).toString('base64')
    boxes.set(id,{fields:{box:{stringValue}}})
  }
@@ -2611,6 +2612,133 @@ test('Firebase только GET · история Ozon за старый ден�
      await a.w.mobile.historyStep('fixture')
      assert.equal(a.db.ozonAnalytics.accounts[0].days[0].total,missing?555:1200)
      assert.equal(a.requests.length,2)
+     assert.deepEqual(a.errors,[])
+   }finally{a.w.close()}
+ }
+})
+
+test('Виджет заказов · нет среднего до пятого дня и рейтинга при неполном наборе схем',()=>{
+ for(const short of [true,false]){
+   const db=base()
+   if(short)for(const s of db.orderSnapshots)s.from=day()
+   else db.orderSnapshots.pop()
+   db.orderSnapshots[0].rows.push(row('wb-fbs',1))
+   const a=open(db)
+   try{
+     assert.equal(a.data.all.rolling,null)
+     assert.equal(a.data.all.rank,null)
+     assert.equal(a.data.all.partial,true)
+     assert.equal(a.data.all.days,short?1:0)
+     assert.equal(a.data.all.avg,short?1:null)
+     assert.equal(a.data.combined.orderBars.at(-1),short?1:null)
+     assert.deepEqual(a.errors,[])
+   }finally{a.w.close()}
+ }
+})
+function returnFixture(age,posted=true){
+ const sale=day(-age),refund=day(-1)
+ const item={sku:'333',article:'article',quantity:1,paid:13500}
+ const linked={...item,...(posted?{posting:'test-shipment'}:{})}
+ const fixture=liveFixture({},(parts,at)=>{
+   for(const d of parts.ozonDays.rows){
+     d.buyoutRevenue=d.date===sale?item.paid:0
+     if(d.date===sale)d.buyouts=[linked]
+     if(d.date===refund)d.refunds=[linked]
+   }
+ })
+ const previous={date:sale,updatedAt:new Date(fixture.at-120000).toISOString(),buyoutRevenue:item.paid,buyouts:[item],refunds:[]}
+ fixture.db.ozonAnalytics={accounts:[{clientId:keys.ozonClient,days:[previous]},
+    {clientId:'other',days:[{...previous,buyouts:[]}]}]}
+ const reply=url=>url.host==='firestore.googleapis.com'&&url.pathname.endsWith(fixture.id)?fixture.response:null
+ return {...fixture,sale,refund,reply}
+}
+test('Возврат Ozon · виджет и запуск МП заменяют закрытый день, учитывают один раз и не трогают другой кабинет',async()=>{
+ for(const foreground of [true,false]){
+   const {bridge,db,reply,sale}=returnFixture(3)
+   if(foreground){
+     db.orderSnapshots=base().orderSnapshots
+     bridge.scopedRefresh=bridge.inBackground=()=>false
+   }
+   const a=open(db,reply,bridge)
+   try{
+     if(foreground)await new Promise(resolve=>{a.w.Android.finished=resolve})
+     else await a.w.mobile.sync(true,false,'buyouts')
+     assert.equal(a.data.buyouts.bars.at(-4),0)
+     assert.doesNotMatch(a.data.buyouts.reason,/возвраты/)
+     await a.w.mobile.sync(true,false,'buyouts')
+     assert.equal(a.data.buyouts.bars.at(-4),0)
+     assert.equal(a.db.ozonAnalytics.accounts.find(x=>x.clientId===keys.ozonClient).days.find(d=>d.date===sale).buyouts[0].posting,'test-shipment')
+     assert.equal(a.db.ozonAnalytics.accounts.find(x=>x.clientId==='other').days[0].buyouts.length,0)
+     assert.equal(a.requests.length,1)
+     assert.deepEqual(a.errors,[])
+   }finally{a.w.close()}
+ }
+})
+test('Возврат Ozon · старый выкуп из месяца только по posting, пропуск или другая отправка оставляет предупреждение',async()=>{
+ for(const mode of ['matched','missing','other','unposted']){
+   const {bridge,db,reply,sale,at}=returnFixture(33,mode!=='unposted')
+   const money={amount:'135',currency:'RUB'}
+   const rows=[{date:sale,accrual_id:'1',total_amount:money,posting:{posting_number:mode==='other'?'another':'test-shipment',
+     products:[{sku:'333',quantity:1,offer_id:'article',commission:{sale_price:money}}]}}]
+   const monthly=preparedFixture(bridge,{'orders-accrualTypes':{accrual_types:[]},
+     ['orders-accrualDay-'+sale.slice(0,7)]:{days:mode==='missing'?{}:{[sale]:{at,rows}}}})
+   const a=open(db,(url,body,method)=>reply(url)??monthly(url,body,method),bridge)
+   try{
+     await a.w.mobile.sync(true,false,'buyouts')
+     assert.equal(a.data.buyouts.total,mode==='matched'?1:2)
+     assert.equal(a.data.buyouts.reason,mode==='matched'?'Догрузить историю':'Проверить возвраты')
+     const calls=a.requests.length
+     assert.ok(mode==='unposted'?calls===1:calls<=6)
+     await a.w.mobile.sync(true,false,'buyouts')
+     assert.equal(a.requests.length,calls)
+     assert.deepEqual(a.errors,[])
+   }finally{a.w.close()}
+ }
+})
+test('Виджет рекламы · показывается время отчёта Firebase и признак устаревания',async()=>{
+ const {bridge,db}=liveFixture()
+ const account='demo',campaigns=[{id:'45',title:'Пример',advObjectType:'SKU',paymentType:'CPC'}]
+ const rows=[{campaignId:'45',date:day(),sku:'333',clicks:19,orders:2,views:190,expense:25,sales:250,totalSales:250,toCart:8,modelOrders:0}]
+ const entries={'analytics-index':{account,campaigns},
+   ['analytics-ads-'+day().slice(0,7)]:{[day()]:{account,byCampaign:{45:rows}}}}
+ const at=Date.now()-8*3600000
+ const a=open(db,preparedFixture(bridge,entries,at),bridge)
+ try{
+   await a.w.mobile.sync(true,false,'ads')
+   assert.equal(a.data.ads.stamp,at)
+   assert.equal(a.data.ads.clicks,19)
+   assert.equal(a.data.ads.ratio,10)
+   assert.equal(a.data.ads.partial,true)
+   assert.match(a.data.ads.reason,/старые данные/)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Возврат Ozon · восстановление старого дня возврата без номера и продажи из другого месяца',async()=>{
+ for(const mode of ['linked','empty','stale']){
+   const {bridge,db,response,id,at}=liveFixture()
+   const sale=day(-55),refund=day(-12),item={sku:'333',article:'article',quantity:1,paid:13500}
+   const previous={buyouts:[],refunds:[],updatedAt:new Date(at-60000).toISOString(),buyoutRevenue:0}
+   db.ozonAnalytics={accounts:[{clientId:keys.ozonClient,days:[
+    {...previous,date:sale,buyoutRevenue:13500,buyouts:[item]},{...previous,date:refund,refunds:[item]}]}]}
+   const entries={'orders-accrualTypes':{accrual_types:[]}}
+   for(const date of [sale,refund]){
+     const money={amount:date===refund?'-135':'135',currency:'RUB'}
+     const rows=[{date,accrual_id:'fixture-'+date,total_amount:money,posting:{posting_number:'test-shipment',
+       products:[{sku:'333',quantity:1,offer_id:'article',commission:{sale_price:money}}]}}]
+     entries['orders-accrualDay-'+date.slice(0,7)]={days:{[date]:{at:mode==='stale'?at-120000:at,rows:mode==='empty'?[]:rows}}}
+   }
+   const monthly=preparedFixture(bridge,entries)
+   const a=open(db,(url,body,method)=>url.pathname.endsWith(id)?response:monthly(url,body,method),bridge)
+   try{
+     await a.w.mobile.sync(true,false,'buyouts')
+     assert.equal(a.data.buyouts.total,mode==='linked'?1:2)
+     const d=a.db.ozonAnalytics.accounts[0].days.find(d=>d.date===refund)
+     assert.equal(d.refunds.length,1)
+     assert.equal(d.refunds[0].posting,mode==='linked'?'test-shipment':undefined)
+     const calls=a.requests.length
+     assert.ok(mode==='linked'?calls<=6:calls<=3)
+     await a.w.mobile.sync(true,false,'buyouts')
+     assert.equal(a.requests.length,calls)
      assert.deepEqual(a.errors,[])
    }finally{a.w.close()}
  }

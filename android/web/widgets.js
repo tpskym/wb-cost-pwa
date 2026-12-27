@@ -66,11 +66,15 @@ export function salesMetrics(snapshots,expected){
   // Match sharedOrderPeriod in the report. Keep today's graph when one feed
   // is a day late, but don't include that partial day in the historical mean.
   const through=sources.map(s=>s.to).sort()[0]
-  const covered=through>=start?days.slice(0,1+(Date.parse(through)-Date.parse(start))/86400000):[]
+  const complete=expected.every(id=>sources.some(s=>s.source===id))
+  const covered=complete&&through>=start?days.slice(0,1+(Date.parse(through)-Date.parse(start))/86400000):[]
   const total=covered.length?covered.reduce((a,b)=>a+b,0):null,today=days.at(-1)
   const bars=days.slice(-14)
-  const smooth=bars.map((_,i)=>days.slice(Math.max(0,n-bars.length+i-4),n-bars.length+i+1).reduce((a,b)=>a+b,0)/5)
-  return {day,start,through,days:covered.length,stamp,partial:sources.filter(s=>s.to===day).length<expected.length,...health(expected),total,today,avg:covered.length?Math.round(total*100/covered.length)/100:null,rank:n>1&&through===day?1+days.filter(v=>v>today).length:null,
+  const smooth=bars.map((_,i)=>{
+    const end=n-bars.length+i+1
+    return end<5||end>covered.length?null:days.slice(end-5,end).reduce((a,b)=>a+b,0)/5
+  })
+  return {day,start,through,days:covered.length,stamp,partial:covered.length!==n||n<5,...health(expected),total,today,avg:covered.length?Math.round(total*100/covered.length)/100:null,rank:n>1&&covered.length===n?1+days.filter(v=>v>today).length:null,
     bars,smooth,rolling:smooth.at(-1)}
 }
 
@@ -83,6 +87,10 @@ export function snapshot(db,credentials,now=new Date()){
   const rate=adRatio(ad?.totals)
   const ads={day:db.adsStamp?dayKey(new Date(db.adsStamp)):today,stamp:db.adsStamp??0,partial:!!db.adsPartial,
     ...ad?.totals,...health(['ads']),ratio:rate==null?null:round(rate,2)}
+  if(ads.stamp&&now.getTime()-ads.stamp>2*3600000&&!ads.reason){
+    ads.partial=true
+    ads.reason='Сервер · старые данные'
+  }
   const sales=ids=>salesMetrics(db.orderSnapshots,ids)
   const orders=createdOrders(db,today)
   const ids=[...wb,...ozon]

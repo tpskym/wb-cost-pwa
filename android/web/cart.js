@@ -1,3 +1,4 @@
+import {analyticsAt} from 'pwa/relay.js'
 import {relayEnabled} from 'pwa/relay.js'
 import {marketRequest} from 'pwa/marketplace-api.js'
 import {loadWbFunnelReport,loadWbDailyFunnel} from 'pwa/sales-funnel.js'
@@ -125,7 +126,7 @@ export async function syncCart(db,keys,commit,record,loadCampaigns,markets=['wb'
           const n=values[date]??cached?.days?.[date]
           if(count(n))days[date]=n
         }
-        if(count(values[today]))fetchedToday??=Date.now()
+        if(count(values[today]))fetchedToday??=analyticsAt(market,today)??Date.now()
         const next={days,stamp:fetchedToday||cached?.stamp||0,
           byDate:true,resumeDay:today,resume:{...values}}
         if(!commit('cartWeek',{...db.cartWeek,wb:next}))throw Error('storage')
@@ -142,7 +143,7 @@ export async function syncCart(db,keys,commit,record,loadCampaigns,markets=['wb'
       const updated=Date.now()
       const weekly=market==='wb'&&Object.keys(rows).length===1&&today&&cached?.weeklyStamp&&
         dayKey(new Date(cached.weeklyStamp))===week.at(-1)&&updated-cached.weeklyStamp<sixHours
-      const next={days,stamp:today?(fetchedToday??updated):cached?.stamp||0,weeklyStamp:full?updated:weekly?cached.weeklyStamp:0,
+      const next={days,stamp:today?(fetchedToday??analyticsAt(market,week.at(-1))??updated):cached?.stamp||0,weeklyStamp:full?updated:weekly?cached.weeklyStamp:0,
         byDate:market==='wb'&&!weekly&&!full}
       if(market==='ozon'){
         next.source='seller'
@@ -170,9 +171,13 @@ export function cartSnapshot(db,day,orders,health){
   const cart={day,bars,stamp,campaignMode,today:bars[6],yesterday:bars[5],total:available.length===7?total:null,
     avg:available.length===7?Number((total/7).toFixed(1)):null,peak:available.length===7?Math.max(...available):null,
     partial:available.length!==7||!!(campaignMode&&(db.adsPartial||pending)),...info}
+  if(stamp&&Date.now()-stamp>2*3600000&&!cart.reason){
+    cart.partial=true
+    cart.reason='Сервер · старые данные'
+  }
   // Align by Moscow calendar date, not array index. Never slide yesterday's orders into today.
   const orderBars=week.map(date=>{
-    if(!orders.day||!orders.bars)return null
+    if(!orders.day||!orders.bars||!orders.days||date>orders.through)return null
     const age=(Date.parse(orders.day)-Date.parse(date))/86400000
     return age>=0&&age<orders.bars.length?orders.bars.at(-1-age):null
   })

@@ -1,14 +1,14 @@
-import {relayEnabled} from 'pwa/relay.js'
+import {accrualArchive,relayRead,relayEnabled} from 'pwa/relay.js'
 import {readLiveOzonDay,orderScope,liveEvidence} from 'pwa/live-orders.js'
 import {shiftDay} from 'pwa/ozon-promotion.js'
 import {marketRequest} from 'pwa/marketplace-api.js'
 import {loadOrderSource,mergeOrderRows,orderPeriod,orderRequest} from 'pwa/marketplace-orders.js'
-import {dateRange,fetchAccrualDay,parseAccrualTypes,dayKey} from 'pwa/ozon-analytics.js'
+import {validDay,summarizeAccruals,dateRange,fetchAccrualDay,parseAccrualTypes,dayKey} from 'pwa/ozon-analytics.js'
 import {wbSellerId,requestWbFinanceReport,loadWbAccrualDays} from 'pwa/wb-analytics.js'
 import {loadOzonPerformance} from 'pwa/ozon-performance.js'
 import {campaignSnapshot,groupCampaignProducts} from 'pwa/ozon-promotion.js'
 import {mergeDailyReport} from 'pwa/ozon-promotion-ui.js'
-import {wbBuyouts} from './finance.js'
+import {financeReports,closedOzonDay,wbBuyouts} from './finance.js'
 import {orderPause} from './network.js'
 
 const fetchWith=signal=>(url,options)=>fetch(url,{...options,signal:AbortSignal.any([signal,options.signal].filter(Boolean))})
@@ -141,4 +141,65 @@ export function historyLoader({db,keys,commit,commitAds,commitDay,commitWbDays,s
     }
   }
   return (kind,part,signal,checkpoint)=>({sales:orders,money,finance,ads})[kind](part,signal,checkpoint)
+}
+
+// A legacy refund may itself lack a posting. Refresh its exact accounting
+// date first. Only the server-issued posting can select an earlier sale.
+// The shared finance code validates SKU, quantity, unit price and chronology.
+export async function repairReturns(db,keys,today,commit,signal){
+  const first=shiftDay(today,-89),end=shiftDay(today,-7)
+  const pending=()=>{
+    const reports=financeReports(db,keys,today).ozon
+    return [...reports.values()].filter(d=>d.unmatchedRefunds&&d.date>=first&&d.date<=today)
+      .flatMap(d=>d.refunds.filter(r=>r.posting||d.date<=end).map(r=>[d.date,r.posting,r.sku,r.quantity,r.paid]))
+  }
+  let lines=pending()
+  if(!lines.length)return
+  const key=()=>JSON.stringify([keys.ozonClient,today,lines])
+  const prior=db.refundSearch
+  if(prior?.key===key()&&prior.until>Date.now())return
+  const last=lines.map(r=>r[0]).sort().at(-1)
+  let types,failed=false
+  for(let month=(last<end?last:end).slice(0,7);month>=first.slice(0,7);month=shiftDay(month+'-01',-1).slice(0,7)){
+    const refunds=new Set(lines.filter(([date,id])=>!id&&date.startsWith(month)).map(r=>r[0]))
+    if(!refunds.size&&!lines.some(([date,id])=>id&&date.slice(0,7)>=month))continue
+    try{
+      const data=await accrualArchive(month,signal)
+      const days=Object.entries(data).filter(([date,d])=>validDay(date)&&date.startsWith(month)&&date>=first&&
+        date<=end&&date<=last&&Number.isSafeInteger(d?.at)&&d.at<=Date.now()+300000&&Array.isArray(d.rows))
+      async function summary(date,{rows,at}){
+        types??=parseAccrualTypes(await relayRead({kind:'market',market:'ozon',op:'accrualTypes',body:{}},signal))
+        return summarizeAccruals(date,rows,types,new Date(at).toISOString())
+      }
+      const corrected=[]
+      for(const [date,entry] of days){
+        if(!refunds.has(date))continue
+        const day=await summary(date,entry)
+        if(closedOzonDay(day,date)&&day.refunds.some(r=>r.posting))corrected.push(day)
+      }
+      if(corrected.length){
+        signal.throwIfAborted()
+        if(!commit(corrected))return
+        lines=pending()
+        if(!lines.length)return
+      }
+      const ids=new Set(lines.filter(([date,id])=>id&&date.slice(0,7)>=month).map(r=>r[1]))
+      if(!ids.size)continue
+      const found=[]
+      for(const [date,entry] of days){
+        if(!entry.rows.some(r=>ids.has(String(r.posting?.posting_number??r.posting?.number??'').trim())))continue
+        const day=await summary(date,entry)
+        if(closedOzonDay(day,date)&&day.buyouts.some(r=>ids.has(r.posting)))found.push(day)
+      }
+      signal.throwIfAborted()
+      if(found.length&&!commit(found))return
+      lines=pending()
+      if(!lines.length)return
+    }catch(error){
+      failed=true
+      if(signal.aborted||[401,403,429].includes(error.status))break
+    }
+  }
+  // Persist the retry window across background WebView restarts.
+  if(!signal.aborted)commit([], {key:key(),until:Date.now()+(failed?20:360)*60000})
 }

@@ -8,7 +8,8 @@ import {shiftDay} from 'pwa/ozon-promotion.js'
 import {syncCart,campaignCarts} from './cart.js'
 import {orderAlerts} from './alerts.js'
 import {mountHistory} from './history.js'
-import {historyLoader} from './backfill.js'
+import {analyticsAt} from 'pwa/relay.js'
+import {repairReturns,historyLoader} from './backfill.js'
 import {mountAnalyticsWorkspace} from 'pwa/ozon-analytics-ui.js'
 import {financePage,financePlan} from './finance-history.js'
 import {buyoutHistory,buyoutSources} from 'pwa/buyout-history.js'
@@ -74,7 +75,7 @@ function save(checked){
 }
 function commitAds(next,fresh){
   const before=db.adsStamp,wasPartial=db.adsPartial
-  if(fresh){widgetResult('ads');db.adsStamp=Date.now();db.adsPartial=fresh.partial}
+  if(fresh){widgetResult('ads');db.adsStamp=analyticsAt('ads',dayKey(new Date()))??Date.now();db.adsPartial=fresh.partial}
   if(commit('ozonPromotion',next))return true
   db.adsStamp=before;db.adsPartial=wasPartial
   return false
@@ -127,15 +128,45 @@ const common={database:db,getCredentials:()=>keys,getProducts:()=>db.products,ge
   hydrateProductImages:window.hydrate,onOpenApi:()=>Android.settings(),save}
 const state={promotion:{tab:'daily'}}
 let disposeAnalytics,loadingCatalogue,syncing,syncScope
-const commitDay=(clientId,day)=>{
-        if(day.date===financeDay())widgetResult('ozon-money')
-        if(day.date===dayKey(new Date()))widgetResult('ozon-today')
-        const accounts=db.ozonAnalytics?.accounts??[]
-        const previous=accounts.find(a=>a.clientId===clientId)?.days??[]
-        if(day.liveAt&&previous.some(old=>old.date===day.date&&Date.parse(old.updatedAt)>Date.parse(day.updatedAt)))return true
-        return commit('ozonAnalytics',{accounts:[...accounts.filter(a=>a.clientId!==clientId),
-          {clientId,days:[...previous.filter(d=>d.date!==day.date),day]}]})
+function commitOzonDays(days,retry){
+  if(retry)return commit('refundSearch',retry)
+  const clientId=keys.ozonClient,accounts=db.ozonAnalytics?.accounts??[]
+  const previous=accounts.find(a=>a.clientId===clientId)?.days??[]
+  const merged=new Map(previous.map(d=>[d.date,d]))
+  let changed=false
+  for(const day of days){
+    const old=merged.get(day.date)
+    if(!Array.isArray(day.buyouts)||!Array.isArray(day.refunds)||!Number.isFinite(Date.parse(day.updatedAt)))continue
+    if(old){
+      if((old.buyouts?.length||old.refunds?.length)&&!day.buyouts.length&&!day.refunds.length)continue
+      if(Date.parse(old.updatedAt)>Date.parse(day.updatedAt)){
+        // An older server revision can only add the missing posting to the
+        // exact same accrual. It must not roll back amounts or dates.
+        const items=old.buyouts?.map(row=>{
+          const matches=day.buyouts.filter(r=>r.accrualId&&r.accrualId===row.accrualId&&r.posting&&
+            r.sku===row.sku&&r.paid===row.paid&&r.quantity===row.quantity)
+          return !row.posting&&matches.length===1?{...row,posting:matches[0].posting}:row
+        })
+        if(items?.some((row,i)=>row!==old.buyouts[i])){
+          merged.set(day.date,{...old,buyouts:items})
+          changed=true
+        }
+        continue
       }
+      if(JSON.stringify(old)===JSON.stringify(day))continue
+    }
+    merged.set(day.date,day)
+    changed=true
+  }
+  return !changed||commit('ozonAnalytics',{accounts:[...accounts.filter(a=>a.clientId!==clientId),
+    {clientId,days:[...merged.values()]}]})
+}
+const commitDay=(clientId,day)=>{
+  if(clientId!==keys.ozonClient)return false
+  if(day.date===financeDay())widgetResult('ozon-money')
+  if(day.date===dayKey(new Date()))widgetResult('ozon-today')
+  return commitOzonDays([day])
+}
 const commitWbDays=(seller,dates,loaded)=>{
         const received=new Set(loaded.map(d=>d.date))
         if(received.has(financeDay()))widgetResult('wb-money')
@@ -432,11 +463,21 @@ async function syncFinance(orders,started,yesterday,needed,finance,week){
   if(keys.ozonKey)loads.push((async()=>{
     const signal=AbortSignal.timeout(155000),types={}
     const today=shiftDay(yesterday,1)
-    const dates=week?buyoutHistory(db,keys,today).visible.slice(0,-2)
+    const dates=week&&!firebaseOnly?buyoutHistory(db,keys,today).visible.slice(0,-2)
       .filter(d=>d.ozon==null).map(d=>d.day).reverse():[]
     if(needed('ozon-money'))dates.unshift(yesterday)
     if((week||buyoutCheck)&&needed('ozon-today'))dates.unshift(today)
-    if(week&&!dates.some(d=>d<yesterday))widgetResult('ozon-week')
+    if(firebaseOnly){
+      try{
+        const remote=await readLive(keys)
+        const part=remote?.parts?.ozonDays
+        const rows=(part?.rows??[]).filter(d=>d.date>=shiftDay(today,-6)&&d.date<=today&&d.date>=part.from&&d.date<=part.to)
+        if(dayKey(new Date())!==today)throw Error('busy')
+        if(!commitOzonDays(rows))throw Error('storage')
+        if(week)widgetResult('ozon-week',new Set(rows.map(d=>d.date)).size===7?null:Error('empty'))
+        await repairReturns(db,keys,today,commitOzonDays,signal)
+      }catch(error){widgetResult('ozon-week',error)}
+    }else if(week&&!dates.some(d=>d<yesterday))widgetResult('ozon-week')
     for(const date of dates){
       if(week&&dayKey(new Date())!==today){widgetResult('ozon-today',Error('busy'));return}
       const id=date===today?'ozon-today':date===yesterday?'ozon-money':'ozon-week'
@@ -490,7 +531,7 @@ function sync(worker=false,diagnostic=false,scope=''){
   const moneyIds=[...(keys.wbToken?['wb-money','wb-buyouts']:[]),...(keys.ozonKey?['ozon-money']:[])]
   const withFinance=wantsFinance&&!onlyOrders&&Android.financeWidgets?.()&&
     (!scope||!moneyIds.every(id=>recentWidgetSource(id,started)))
-  const week=liveOnly||scope==='buyouts'||(!scope&&!onlyOrders&&Android.buyoutWidgets?.())
+  const week=liveOnly||(firebaseOnly&&!scope&&!worker)||scope==='buyouts'||(!scope&&!onlyOrders&&Android.buyoutWidgets?.())
   const epoch=(!scope||scope==='buyouts')&&Android.buyoutEpoch?.()
   buyoutCheck=epoch?buyoutCycle(db,keys,today,epoch):null
   const wantsOrders=liveOnly||!scope||['sales','wb','ozon','today','combined'].includes(scope)
@@ -571,4 +612,8 @@ function testNotice(){
 window.mobile={invalidateLive:resetLive,costList,show,catalogue,sync,testNotice,resumeOrders,delivered:(id,ok)=>{alerts.delivered(id,ok);if(ok)orderScreens.update()},...historyQueue}
 if(!Android.scopedRefresh?.()&&(!db.catalogueStamp||Date.now()-db.catalogueStamp>86400000))catalogue()
 if(!Android.scopedRefresh?.()&&!Android.inBackground?.()&&(!db.history?.parts.length||db.history.paused)&&(!db.orderSnapshots.length||db.orderSnapshots.some(s=>Date.now()-Date.parse(s.updatedAt)>900000)))sync()
-else refresh()
+else{
+  refresh()
+  if(firebaseOnly&&keys.ozonKey&&!Android.scopedRefresh?.()&&!Android.inBackground?.()&&
+     (!db.history?.parts.length||db.history.paused))sync(false,false,'buyouts')
+}

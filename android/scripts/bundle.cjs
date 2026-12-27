@@ -12,7 +12,26 @@ function change(input,match,value) {
 // On mobile the operation block only survives completion when a request failed.
 // Preserve diagnostics per source, including failures within a successful order import.
 function compactStatus(name,s){
+  if(name==='relay.js'){
+    // Keep report times and the authenticated monthly reader inside the mobile bundle.
+    s=change(s,' return entry.data',` if(name.startsWith('analytics-'))reportTimes.set(name,entry.at)
+ return entry.data`)
+    s+=`
+const reportTimes=new Map()
+export const analyticsAt=(tag,date)=>reportTimes.get('analytics-'+tag+'-'+date.slice(0,7))
+export async function accrualArchive(month,signal){
+ if(!mobile||!/^\\d{4}-\\d{2}$/.test(month))throw missing()
+ const secret=await identity()
+ const data=await getReport(secret,'orders-accrualDay-'+month)
+ signal.throwIfAborted()
+ if(secret!==await identity()||!data?.days)throw missing()
+ return data.days
+}
+`
+  }
   if(name==='daily-orders.js'){
+    s=change(s,'  if(!items||(m===',`  if(m==='ozon'&&report?.unmatchedRefunds)missing.push('Ozon · проверьте возвраты')
+  if(!items||(m===`)
     s=change(s,'rows.push({...r,m,time:r.orderedAt','rows.push({...r,source,m,time:r.orderedAt')
     s=change(s,"add(body,'small',[labels[r.source],when(r.time)].filter(Boolean).join(' · '))",
       "const meta=add(body,'small','');add(meta,'b',labels[r.source]).className='order-scheme';meta.append(' '+when(r.time))")
