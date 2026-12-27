@@ -1,5 +1,3 @@
-import {enableRelay,desktopDirect,setDesktopDirect} from './relay.js?v=0.2.587';
-import {enableLive} from './live-sync.js?v=0.2.587';
 import {phoneSetupDialog} from './phone-setup.js?v=0.2.577';
 import {performanceCredentials as phoneAds} from './ozon-performance.js?v=0.2.430';
 import {showBackupResult,showCloudResult,bindCloudResult,restoreCloudResult,rememberCloudResult} from './backup-result.js?v=0.2.584';
@@ -35,7 +33,7 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {androidCosts,openCostReport} from './cost-report.js?v=0.2.535';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.573';
-import {mountReleaseHistory} from './release-history.js?v=0.2.587';
+import {mountReleaseHistory} from './release-history.js?v=0.2.588';
 import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,roiDrrLabel,roiDrrPercent,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.543';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
@@ -52,13 +50,11 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.587';
-enableRelay(getMarketplaceCredentials);
-window.addEventListener('workshop:stale',event=>toast('Сохранённые данные сервера за '+new Date(event.detail).toLocaleString('ru-RU')+'. Проверьте обновление на Mac.'));
-enableLive({required:true});
+const APP_VERSION='0.2.588';
+// Desktop clients use seller APIs. Only the Android entry point enables Firebase readers.
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.570';
-import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.572';
+import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.588';
 import {maxBackupDatabaseSize,createFullBackup,parseFullBackup,verifyCreatedBackup,modelRestoreWarning,commitFullRestore,existingModelChoices} from './full-backup.js?v=0.2.582';
 import {migrateProductModels,normalizeZipNames,replacePrintModel,assignPrintModel,selectedPrintModel,groupPrintModels,rehomePrintModels,listFiles,getFile,putFile,putFiles,deleteFile,makeZip,safeFilename,createCardDesignArchive} from './attachments.js?v=0.2.392';
 import {catalogueProductBatches,productLabelPrompt,variantColors,variantSkuPrefix,variantSkuForColor,loadedListingForSku,savedListingDescription,normalizeDescriptionBreaks,productCostsBySku,groups,fields,blankProduct,calculateManual,ensureMarketplaces,validateDB,createTemplate,applyTemplate} from './calc.js?v=0.2.544';
@@ -167,16 +163,6 @@ const backupModeRestoreDescriptions={
  [newSkuBackupMode]:'Обновляет расчёты и фото для списка. Для новых артикулов модели загружаются автоматически, для существующих — по выбору группы или товара.'
 };
 document.addEventListener('click',event=>{
- const sourceButton=event.target.closest?.('[data-change-market-source]');
- if(sourceButton){
-  try{
-   setDesktopDirect(!desktopDirect());
-   sourceButton.textContent=desktopDirect()?'Вернуться к Firebase':'Забирать из маркетплейсов';
-   sourceButton.parentElement.querySelector('[data-source-state]').textContent=desktopDirect()?'Напрямую с WB и Ozon':'Через сервер Mac и Firebase';
-   toast('Источник изменён. Обновите нужный отчёт.');
-  }catch{toast('Не удалось сохранить выбор на этом компьютере.');}
-  return;
- }
  if(event.target.closest?.('[data-setup-android]'))phoneSetupDialog(getMarketplaceCredentials(),phoneAds(window));
  if(event.target.closest?.('[data-pair-android]'))location.href='workshop-server://pair';
  if(event.target.closest?.('[data-open-server]'))location.href='workshop-server://open';
@@ -185,12 +171,6 @@ function renderBackupContent(){
  const mode=selectedBackupMode();
  return `<details class="panel backup-settings backup-disclosure" id="backup-settings">
   <summary>Настройки подключения и устройства</summary>
-  <section class="backup-mode-guide">
-   <h3>Источник данных WB и Ozon</h3>
-   <strong data-source-state aria-live="polite">${desktopDirect()?'Напрямую с WB и Ozon':'Через сервер Mac и Firebase'}</strong>
-   <p>Прямой доступ нужен для проверки и изменения данных на площадках. Он расходует лимиты WB и Ozon и действует только в этом браузере. После работы вернитесь к Firebase.</p>
-   <button type="button" class="queue-button" data-change-market-source>${desktopDirect()?'Вернуться к Firebase':'Забирать из маркетплейсов'}</button>
-  </section>
   <details class="backup-mode-guide">
    <summary>Сервер уведомлений на Mac</summary>
    <p>Оповещения о заказах и выкупах WB и Ozon на Android. Требуется установленное приложение «Мастерская · Сервер». После запуска браузер можно закрыть.</p>

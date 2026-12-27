@@ -58,7 +58,6 @@ test('cost editor sends only the confirmed field to the selected card',async()=>
   assert.fail('Неожиданный запрос '+path);
  };
  try{
- localStorage.setItem('workshop-direct-v1','1'); // This scenario exercises the desktop fallback.
   await import('../app.js');
   const click=(field,market)=>document.querySelector(`[data-card-text-field="${field}"] [data-publish-card-text="${market}"]`).click();
   const dialog=()=>waitFor(()=>document.querySelector('dialog.app-confirm[open]'));

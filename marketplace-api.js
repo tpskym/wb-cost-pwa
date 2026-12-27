@@ -20,7 +20,7 @@ export function ozonPermissionHint(operation,confirmedMissing=false){
  return (confirmedMissing?'Не хватает доступа к методу ':'Проверьте доступ к методу ')+path+'. Нужная роль Ozon: «'+role+'». Откройте Ozon Seller → настройки Seller API → роли ключа, включите «'+role+'» и сохраните. Если создали новый ключ, замените его в приложении и нажмите «Применить ключи». Затем повторите запрос.';
 }
 function needCurrentData(){
- throw Error('Для изменения на площадке нужна свежая проверка. В «Бэкап» → «Настройки подключения и устройства» включите «Забирать из маркетплейсов», обновите данные и повторите действие.')
+ throw Error('Для изменения данных на площадке откройте настольную «Мастерскую».');
 }
 export async function marketRequest(market,operation,credentials,body={},fetcher=fetch){
  if(relayEnabled()){

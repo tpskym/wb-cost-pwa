@@ -48,7 +48,6 @@ test('analytics uses the right seller prices and reports profit per unit and as 
  localStorage.setItem('workshop-marketplace-keys-v1',JSON.stringify({wbToken:'fixture-token',ozonClient:'42',ozonKey:'fixture-ozon'}));
  const originalFetch=globalThis.fetch;
  try{
- localStorage.setItem('workshop-direct-v1','1'); // This scenario exercises the desktop fallback.
   await import('../app.js');
   document.querySelector('[data-analytics-report="price-profit"]').click();
   const report=document.querySelector('[data-analytics-report-panel="price-profit"]');
