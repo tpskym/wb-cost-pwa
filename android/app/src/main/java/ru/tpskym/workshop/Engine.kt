@@ -56,7 +56,6 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
     private val waiters=mutableListOf<ReportRun>()
     @Volatile private var activeScope:String?=null
     @Volatile private var scopedLaunch=false
-    fun invalidateLive(){post { if(ready)eval("window.mobile?.invalidateLive?.()") }}
     private fun eval(code:String){if(!closed) web.evaluateJavascript(code,null)}
     private fun post(fn:()->Unit){handler.post { if(!closed) fn() }}
     init {

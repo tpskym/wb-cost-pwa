@@ -113,12 +113,10 @@ internal object MacLink {
         order.remove("epoch")
         val source=order.getString("source")
         val channel=if(source.endsWith("-buyout"))OrderNotice.purchases else OrderNotice.channel
-        if(source!="test" && sent<OrderNotice.epoch(app,channel))return false
-        val summary=order.remove("summary") as? JSONObject
+        order.remove("summary") // Old senders may still include counters.
         if(source!="test"){
-            val space=o.getString("space")
-            app.engine?.invalidateLive()
-            if(summary!=null)runCatching { saveMacSummary(app,space,summary) }
+            runCatching { app.queueLiveRefresh(o.getString("space")) }
+            if(sent<OrderNotice.epoch(app,channel))return false
         }
         return OrderNotice.show(app,o.getString("space"),order,test=source=="test")
     }

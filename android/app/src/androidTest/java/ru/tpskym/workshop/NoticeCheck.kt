@@ -30,6 +30,43 @@ class NoticeCheck: Instrumentation() {
         super.onCreate(arguments)
         start()
     }
+    private fun fixture(keys:Keys,day:java.time.LocalDate,now:Long,orders:JSONArray=JSONArray()):Pair<String,String>{
+        val parts=JSONObject()
+        fun add(name:String,rows:JSONArray=JSONArray()){
+            parts.put(name,JSONObject().put("at",now).put("from",day.minusDays(6).toString())
+                .put("to",day.toString()).put("rows",rows))
+        }
+        add("wbOrders",JSONArray("""[{"id":39,"article":"demo","createdAt":"${day}T00:00:00+03:00","price":33700,"currencyCode":643}]"""))
+        add("wbStatuses",JSONArray("""[{"id":39,"supplierStatus":"new","wbStatus":"waiting"}]"""))
+        add("wbReportOrders")
+        add("wbReportSales")
+        add("ozon-fbs",orders)
+        add("ozon-fbo")
+        val days=JSONArray()
+        repeat(7){ offset->
+            val sales=if(offset==0)JSONArray("""[{"article":"demo-1","posting":"fixture","quantity":2,"paid":20000,"sellerAmount":20000}]""") else JSONArray()
+            days.put(JSONObject().put("date",day.minusDays(offset.toLong()).toString()).put("updatedAt",Instant.ofEpochMilli(now).toString())
+                .put("buyouts",sales).put("refunds",JSONArray()).put("items",JSONArray()).put("rows",JSONArray()))
+        }
+        add("ozonDays",days)
+        val source=JSONObject().put("version",1).put("today",day.toString()).put("from",day.minusDays(6).toString())
+            .put("at",now).put("parts",parts)
+        val bytes=ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(bytes).use{
+            it.putNextEntry(java.util.zip.ZipEntry("data"))
+            it.write(source.toString().toByteArray())
+            it.closeEntry()
+        }
+        val secret=liveKeyFor(keys)
+        fun sha(text:String)=java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
+        val id=sha("read:"+secret).joinToString(""){"%02x".format(it)}
+        val cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE,javax.crypto.spec.SecretKeySpec(sha("box:"+secret),"AES"))
+        cipher.updateAAD(id.toByteArray())
+        val payload=android.util.Base64.encodeToString(cipher.iv+cipher.doFinal(bytes.toByteArray()),android.util.Base64.NO_WRAP)
+        val response="""{"fields":{"box":{"stringValue":"$payload"}}}"""
+        return id to response
+    }
     override fun onStart(){
         val result=Bundle()
         val ok=runCatching{
@@ -39,33 +76,7 @@ class NoticeCheck: Instrumentation() {
                 val now=System.currentTimeMillis()
                 val day=java.time.LocalDate.now(java.time.ZoneId.of("Europe/Moscow"))
                 val keys=Keys(wb="fixture-$now",client="17",ozon="example")
-                val parts=JSONObject()
-                fun add(name:String,rows:JSONArray=JSONArray()){
-                    parts.put(name,JSONObject().put("at",now).put("from",day.minusDays(6).toString())
-                        .put("to",day.toString()).put("rows",rows))
-                }
-                add("wbOrders",JSONArray("""[{"id":39,"article":"demo","createdAt":"${day}T00:00:00+03:00","price":33700,"currencyCode":643}]"""))
-                add("wbStatuses",JSONArray("""[{"id":39,"supplierStatus":"new","wbStatus":"waiting"}]"""))
-                add("wbReportOrders")
-                add("wbReportSales")
-                add("ozon-fbs")
-                add("ozon-fbo")
-                val source=JSONObject().put("version",1).put("today",day.toString()).put("from",day.minusDays(6).toString())
-                    .put("at",now).put("parts",parts)
-                val bytes=ByteArrayOutputStream()
-                java.util.zip.ZipOutputStream(bytes).use{
-                    it.putNextEntry(java.util.zip.ZipEntry("data"))
-                    it.write(source.toString().toByteArray())
-                    it.closeEntry()
-                }
-                val secret=liveKeyFor(keys)
-                fun sha(text:String)=java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
-                val id=sha("read:"+secret).joinToString(""){"%02x".format(it)}
-                val cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(javax.crypto.Cipher.ENCRYPT_MODE,javax.crypto.spec.SecretKeySpec(sha("box:"+secret),"AES"))
-                cipher.updateAAD(id.toByteArray())
-                val payload=android.util.Base64.encodeToString(cipher.iv+cipher.doFinal(bytes.toByteArray()),android.util.Base64.NO_WRAP)
-                val response="""{"fields":{"box":{"stringValue":"$payload"}}}"""
+                val (id,response)=fixture(keys,day,now)
                 val attempts=java.util.concurrent.atomic.AtomicInteger()
                 val denied=java.util.concurrent.atomic.AtomicBoolean()
                 URL.setURLStreamHandlerFactory{protocol->
@@ -88,7 +99,7 @@ class NoticeCheck: Instrumentation() {
                     }
                 }
                 repeat(2){
-                    val task=ReportRun(scope="sales")
+                    val task=ReportRun(scope=if(it==0)"live" else "sales")
                     runOnMainSync{app.keys=keys; app.reports().sync(task)}
                     check(task.done.await(25,TimeUnit.SECONDS)){"sync timeout"}
                 }
@@ -98,27 +109,16 @@ class NoticeCheck: Instrumentation() {
                 check(data.getJSONObject("wb").getInt("today")==1)
                 check(data.getJSONObject("all").getBoolean("live"))
                 check(data.getJSONObject("all").getLong("stamp")==now)
-                val raw=JSONObject("""{"at":${now+1000},"days":[{"date":"$day","wb":{"orders":5,"buyouts":2},"ozon":{"orders":2,"rawOrders":3,"buyouts":1}},{"date":"${day.minusDays(1)}","wb":{"orders":3},"ozon":{"orders":1}}]}""")
-                check(checkedSummary(raw,now+4000000)==null)
-                saveMacSummary(app,keys.space,raw)
                 val receipt=File(app.noBackupFilesDir,"live-widget-${keys.space}.json")
-                val first=receipt.readText()
-                saveMacSummary(app,keys.space,raw.put("at",now))
-                check(receipt.readText()==first)
-                overlayMacSummary(data,JSONObject(first),keys,day)
-                val created=data.getJSONObject("created")
-                check(created.getInt("total")==7 && created.getInt("wb")==5)
-                check(data.getJSONObject("buyouts").getInt("today")==3)
-                val bars=data.getJSONObject("all").getJSONArray("bars")
-                check(bars.getInt(bars.length()-1)==8 && bars.getInt(bars.length()-2)==4)
-                check(data.getJSONObject("all").getInt("total")==12)
-                check(data.getJSONObject("all").getInt("rank")==1)
+                receipt.writeText("""{"at":${now+1000},"$day":{"wb":{"orders":99}}}""")
+                app.refreshWidgets()
                 check(JSONObject(saved.readText()).getJSONObject("wb").getInt("today")==1)
+                receipt.delete()
                 val host=android.widget.FrameLayout(app)
                 val view=widgetView(app,10,data).apply(app,host)
-                check(view.findViewById<android.widget.TextView>(R.id.c1).text.toString()=="7")
+                check(view.findViewById<android.widget.TextView>(R.id.c1).text.toString()=="1")
                 check(view.findViewById<android.widget.TextView>(R.id.fresh).text.toString().startsWith("Сервер"))
-                result.putString("result","PASS encrypted fixture, one GET, zero marketplace headers, duplicate refresh, push overlay, anti-rollback and RemoteViews")
+                result.putString("result","PASS encrypted fixture, one GET, zero marketplace headers, push refresh, legacy overlay ignored and RemoteViews")
                 return@runCatching
             }
             if(iconsOnly){
@@ -216,6 +216,13 @@ class NoticeCheck: Instrumentation() {
             val startOfDay=today.atStartOfDay(java.time.ZoneId.of("Europe/Moscow")).toInstant()
             val now=maxOf(startOfDay,Instant.now().minusSeconds(10))
             val earlier=maxOf(startOfDay,now.minusSeconds(7200))
+            val keys=Keys(client=System.currentTimeMillis().toString(),ozon="test-only")
+            val orders=JSONArray("""[
+                {"source":"ozon-fbs","id":"one","orderId":"fixture","orderedAt":"$now","status":"Ожидает сборки","sku":"demo-1","name":"Тестовый товар","price":249,"quantity":2,"currency":"RUB"},
+                {"source":"ozon-fbs","id":"two","orderId":"existing","orderedAt":"$earlier","status":"Ожидает сборки","sku":"demo_long_product_for_copy_check_10_20_blue","name":"Шаблон для профильной трубы 15 × 25 мм, набор","price":300,"quantity":1,"currency":"RUB"}
+            ]""")
+            val (documentId,response)=fixture(keys,today,System.currentTimeMillis(),orders)
+            val reads=java.util.concurrent.atomic.AtomicInteger()
             val slowPhoto=java.util.concurrent.atomic.AtomicBoolean(true)
             URL.setURLStreamHandlerFactory{protocol->
                 if(protocol!="https")null else object:URLStreamHandler(){
@@ -228,12 +235,9 @@ class NoticeCheck: Instrumentation() {
                         override fun getResponseCode()=200
                         override fun getInputStream():InputStream {
                             val reply=when(url.path){
-                                "/v4/posting/fbs/list"->"""{"postings":[{"posting_number":"fixture","created_at":"$now","status":"awaiting_packaging","products":[{"offer_id":"demo-1","name":"Тестовый товар","price":"249","quantity":2}]},{"posting_number":"existing","created_at":"$earlier","status":"awaiting_packaging","products":[{"offer_id":"demo_long_product_for_copy_check_10_20_blue","name":"Шаблон для профильной трубы 15 × 25 мм, набор","price":"300","quantity":1}]}],"has_next":false}"""
-                                "/v3/posting/fbo/list"->"""{"postings":[],"has_next":false}"""
-                                "/v1/finance/accrual/types"->"""{"accrual_types":[]}"""
-                                "/v1/finance/accrual/by-day"->{
-                                    if(JSONObject(payload.toString()).getString("date")!=today.toString()) """{"accruals":[],"last_id":""}"""
-                                    else """{"accruals":[{"date":"$today","accrual_id":"test","total_amount":{"currency":"RUB","amount":"170"},"posting":{"posting_number":"fixture","products":[{"offer_id":"demo-1","quantity":2,"commission":{"sale_price":{"currency":"RUB","amount":"200"},"sale_amount":{"currency":"RUB","amount":"0"},"commission":{"currency":"RUB","amount":"-30"}}}]}}],"last_id":""}"""
+                                "/v1/projects/masterskaya-513511/databases/(default)/documents/live/$documentId"->{
+                                    reads.incrementAndGet()
+                                    response
                                 }
                                 "/test.jpg"->{
                                     if(slowPhoto.getAndSet(false))Thread.sleep(2300)
@@ -246,7 +250,6 @@ class NoticeCheck: Instrumentation() {
                     }
                 }
             }
-            val keys=Keys(client=System.currentTimeMillis().toString(),ozon="test-only")
             val file=File(File(app.noBackupFilesDir,keys.space).apply{mkdirs()},"reports.json")
             val stamp=System.currentTimeMillis()
             file.writeText("""{"buyoutWatch":{"epoch":$buyoutEpoch,"days":{"ozon:$today":[]},"queue":[]},"catalogueStamp":$stamp,"alertsSince":${stamp-60000},"products":[{"sku":"demo-1","name":"Тестовый товар","imageUrl":"https://cdn1.ozone.ru/test.jpg"}]}""")
@@ -254,6 +257,7 @@ class NoticeCheck: Instrumentation() {
             val run=ReportRun()
             runOnMainSync{app.keys=keys; app.reports().sync(run)}
             check(run.done.await(35,TimeUnit.SECONDS)){"sync timeout"}
+            check(reads.get()==1){"Expected one initial Firebase read, saw ${reads.get()}"}
             check(nm.activeNotifications.none{it.id==91}){"local push"}
             if(navigationOnly){
                 check(app.packageName.endsWith(".debug"))
@@ -311,7 +315,7 @@ class NoticeCheck: Instrumentation() {
             val packet=event("ozon-fbs")
             check(runCatching{MacLink.receive(app,config,"xxxx"+packet)}.isFailure)
             check(MacLink.receive(app,config,packet))
-            check(JSONObject(File(app.noBackupFilesDir,"live-widget-${keys.space}.json").readText()).getJSONObject(today.toString()).getJSONObject("ozon").getInt("orders")==4)
+            check(!File(app.noBackupFilesDir,"live-widget-${keys.space}.json").exists())
             check(MacLink.receive(app,config,event("ozon-buyout")))
             Thread.sleep(500)
             val notice=nm.activeNotifications.single{it.tag=="ozon-fbs:fixture"}.notification
@@ -335,6 +339,12 @@ class NoticeCheck: Instrumentation() {
             check(JSONObject(file.readText()).getJSONArray("orderOutbox").length()==0){"ack"}
             check(MainActivity.visible==null)
             Thread.sleep(7000) // Allow visual inspection of the system shade before teardown.
+            if(workerOnly){
+                check(reads.get()>=2){"No Firebase refresh after encrypted event"}
+                check(!JSONObject(file.readText()).has("summary"))
+                result.putString("result","PASS encrypted event queued a fresh Firestore read, no legacy summary")
+                return@runCatching
+            }
             val inbox=app.inbox
             val space=keys.space
             val token="ozon-fbs:fixture"

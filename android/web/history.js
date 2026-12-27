@@ -184,9 +184,16 @@ export function mountHistory({db,keys,save,run,busy,notice}){
   if(db.history?.parts.length&&!db.history.id){db.history.id=crypto.randomUUID();save()}
   if(db.history?.id&&Android.historyStopped?.(db.history.id))pauseHistory(db.history.id)
   draw()
-  if(db.history?.parts.length&&!db.history.paused)Android.scheduleHistory(false)
+  // A push or a widget can start the WebView while no screen is open.
+  // Leave the existing WorkManager job alone until the user returns.
+  let deferred=!!Android.scopedRefresh?.()
+  function resumePending(){
+    deferred=false
+    if(db.history?.parts.length&&!db.history.paused)Android.scheduleHistory(false)
+  }
+  if(!deferred)resumePending()
   return {
-    enqueue,pauseHistory,refreshHistoryNotice:()=>showNotice(),
+    enqueue,pauseHistory,refreshHistoryNotice:()=>{if(deferred&&!Android.inBackground?.())resumePending();showNotice()},
     historyStep:id=>step(id).then(delay=>Android.historyDone(id,delay),()=>Android.historyDone(id,-1)),
     interruptHistory:id=>{if(active?.id===id)active.controller.abort()},
     running:kind=>active?.kind===kind,

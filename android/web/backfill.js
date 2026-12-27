@@ -14,13 +14,13 @@ const fetchWith=signal=>(url,options)=>fetch(url,{...options,signal:AbortSignal.
 const redraw=name=>document.querySelector('[data-analytics-report-panel="'+name+'"]')?.mobileDraw?.()
 
 export function historyLoader({db,keys,commit,commitAds,commitDay,commitWbDays,sales}){
-  async function orders({source,from,to,background,ordersOnly=false,narrow=false},signal){
+  async function orders({source,from,to,background,remoteOnly=false,ordersOnly=false,narrow=false},signal){
     const period=orderPeriod(from,to)
     const scoped=orderScope(keys)
     period.credentials=scoped
     period.ordersOnly=ordersOnly
     if(source==='wb-fbw')period.known=new Set(db.orderSnapshots.find(s=>s.source===source)?.rows.map(row=>row.id))
-    const request=(op,body)=>orderRequest(op,scoped,body,fetchWith(signal))
+    const request=(op,body)=>orderRequest(op,scoped,body,remoteOnly?()=>{throw Error('Для обновления нужны данные Firebase')}:fetchWith(signal))
     // A failed optional sales report must not discard a valid WB orders feed.
     if(background)period.salesUnavailable=error=>{
       period.ordersOnly=true
@@ -50,11 +50,12 @@ export function historyLoader({db,keys,commit,commitAds,commitDay,commitWbDays,s
     if(!commit('orderSnapshots',[...db.orderSnapshots.filter(s=>s.source!==source),entry],{source,rows}))throw Error('storage')
     if(!background)sales.mobileDraw?.()
   }
-  async function money({source,from,to,types={},dates:selected},signal){
+  async function money({source,from,to,remoteOnly=false,types={},dates:selected},signal){
     if(source==='ozon'){
       const call=(op,body)=>marketRequest('ozon',op,keys,body,fetchWith(signal))
       const started=dayKey(new Date())
       let day=await readLiveOzonDay(keys,from)
+      if(!day&&remoteOnly)throw Error('Для обновления нужны данные Firebase')
       if(!day){
         types.value??=parseAccrualTypes(await call('accrualTypes',{}))
         day=await fetchAccrualDay(from,call,types.value,{signal})

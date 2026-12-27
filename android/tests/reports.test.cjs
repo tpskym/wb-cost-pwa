@@ -14,12 +14,12 @@ function base(){
     orderSnapshots:['wb-fbs','wb-fbw','ozon-fbs','ozon-fbo'].map(source=>({source,from:day(-47),to:day(),updatedAt:new Date().toISOString(),rows:[]}))}
 }
 function open(db,reply,bridge={}){
-  const dom=new JSDOM(fs.readFileSync(assets+'index.html','utf8'),{url:'https://appassets.androidplatform.net/index.html',runScripts:'outside-only',pretendToBeVisual:true})
+  const dom=new JSDOM(fs.readFileSync(assets+'index.html','utf8'),{url:bridge.liveKey||bridge.nativeOrigin?'https://appassets.androidplatform.net/index.html':'https://mock.invalid/index.html',runScripts:'outside-only',pretendToBeVisual:true})
   const w=dom.window,errors=[],requests=[]
   let widget,stored
   Object.assign(w,{Response,TextDecoder,TextEncoder,AbortSignal,AbortController,structuredClone,scrollTo(){},CSS:{escape:String},
     Android:{...bridge,config:()=>JSON.stringify(keys),read:()=>JSON.stringify(db),save:json=>{stored=JSON.parse(json);return true},
-      scheduleHistory(){},historyDone(id,delay){w.lastDelay=delay},allSales(){w.mobile.show(0)},snapshot:json=>widget=JSON.parse(json),cancel(){},finished(){},settings(){},selected(){},
+      scheduleHistory:bridge.scheduleHistory??(()=>{}),historyDone(id,delay){w.lastDelay=delay},allSales(){w.mobile.show(0)},snapshot:json=>widget=JSON.parse(json),cancel(){},finished(){},settings(){},selected(){},
       request(id,url,method,raw){requests.push(url);const body=reply?.(new URL(url),raw&&JSON.parse(raw))
         setTimeout(()=>w.answer(id,body?.__native??(body?{status:200,body:JSON.stringify(body)}:{failed:true})),0)}}})
   if(bridge.liveKey)Object.defineProperty(w.crypto,'subtle',{value:require('node:crypto').webcrypto.subtle})
@@ -2500,6 +2500,56 @@ test('Сервер Mac · 429, ручной обход отдельно от в�
    await a.w.mobile.sync(true,false,'today')
    assert.equal(a.requests.filter(url=>url.includes('wildberries.ru')).length,before)
    assert.ok(a.db.orderSnapshots.find(s=>s.source==='wb-fbs').rows.some(r=>r.orderId==='80'))
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Пуш · один запрос к Firestore на серию, новые выкупы и заказы без рекламы и истории',async()=>{
+ const {bridge,db,response}=liveFixture()
+ const a=open(db,url=>url.hostname==='firestore.googleapis.com'?response:null,bridge)
+ try{
+   await Promise.all(['live','live','live'].map(scope=>a.w.mobile.sync(true,false,scope)))
+   assert.equal(a.data.all.today,2)
+   assert.equal(a.db.wbBuyouts.preview.items.length,1)
+   assert.equal(a.db.ozonAnalytics.accounts[0].days.length,7)
+   assert.equal(a.requests.length,1)
+   await a.w.mobile.sync(true,false,'live')
+   assert.equal(a.requests.length,2)
+   assert.ok(a.requests.every(url=>url.includes('firestore.googleapis.com')))
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Пуш · нет доступа при первом запуске, пропал мост или нет сети — без запроса к площадкам',async()=>{
+ const {bridge}=liveFixture()
+ for(const env of [bridge,{...bridge,liveKey:undefined,nativeOrigin:true}]){
+   const db=base()
+   db.orderSnapshots[0].rows.push(row('wb-fbs',123))
+   const a=open(db,()=>({__native:{status:403,body:'{}'}}),env)
+   try{
+     await a.w.mobile.sync(true,false,'live')
+     await a.w.mobile.sync(true,false,'buyouts')
+     await a.w.document.querySelector('#orders-refresh').onclick()
+     assert.ok(a.requests.every(url=>url.includes('firestore.googleapis.com')))
+     assert.equal(a.data.wb.today,1)
+     assert.deepEqual(a.errors,[])
+   }finally{a.w.close()}
+ }
+})
+test('Пуш · при холодном старте история и каталог ждут открытия приложения',async()=>{
+ const {bridge,db,response}=liveFixture()
+ const date=day(-25)
+ let background=true,count=0
+ db.history={id:'fixture',kind:'ads',order:'asc',from:date,to:date,done:0,total:1,parts:[{source:'ads',from:date,to:date,days:1}]}
+ delete db.catalogueStamp
+ const a=open(db,()=>response,{...bridge,inBackground:()=>background,scheduleHistory:()=>count++})
+ try{
+   await a.w.mobile.sync(true,false,'live')
+   a.w.mobile.refreshHistoryNotice()
+   assert.equal(count,0)
+   assert.equal(a.requests.length,1)
+   background=false
+   a.w.mobile.refreshHistoryNotice()
+   a.w.mobile.refreshHistoryNotice()
+   assert.equal(count,1)
    assert.deepEqual(a.errors,[])
  }finally{a.w.close()}
 })

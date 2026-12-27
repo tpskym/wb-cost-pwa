@@ -114,7 +114,8 @@ class ReportWorker(context:Context,params:WorkerParameters):Worker(context,param
                     .build())
         }
         try {
-            if(!app.keys.ready || !app.hasWidgets())return Result.success()
+            if(scope=="live" && (retrySpace?:inputData.getString("account"))!=space)return Result.success()
+            if(!app.keys.ready || scope!="live" && !app.hasWidgets())return Result.success()
             if(scope.isEmpty())app.refreshWidgets()
             val cm=app.getSystemService(android.net.ConnectivityManager::class.java)
             // The connectivity callback can arrive just before the new route becomes usable.
@@ -162,20 +163,18 @@ private fun file(app:Context,space:String)=AtomicFile(File(app.noBackupFilesDir,
     WidgetFeedback.writeFailed=runCatching{file(app,space).replace(value.toByteArray())}.isFailure
     if(!scoped)app.refreshWidgets()
 }
-private fun summaryFile(app:Workshop,space:String)=AtomicFile(File(app.noBackupFilesDir,"live-widget-$space.json"))
-@Synchronized internal fun saveMacSummary(app:Workshop,space:String,summary:JSONObject){
-    if(space!=app.keys.space)return
-    val data=checkedSummary(summary)?:return
-    val store=summaryFile(app,space)
-    val previous=runCatching{JSONObject(String(store.readFully())).optLong("at")}.getOrDefault(0)
-    if(previous>=data.getLong("at"))return
-    store.replace(data.toString().toByteArray())
-    app.refreshWidgets()
+internal fun Workshop.queueLiveRefresh(space:String) {
+    if(space!=keys.space)return
+    val job=OneTimeWorkRequestBuilder<ReportWorker>()
+        .setInputData(workDataOf("account" to space,"scope" to "live"))
+        .setInitialDelay(2,TimeUnit.SECONDS)
+        .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+        .build()
+    WorkManager.getInstance(this).enqueueUniqueWork("live-$space",ExistingWorkPolicy.REPLACE,job)
 }
 @Synchronized internal fun Workshop.refreshWidgets(only:Int=0){
     val manager=AppWidgetManager.getInstance(this)
     val data=runCatching{JSONObject(String(file(this,keys.space).readFully()))}.getOrElse{JSONObject()}
-    runCatching { overlayMacSummary(data,JSONObject(String(summaryFile(this,keys.space).readFully())),keys) }
     widgetTypes.forEachIndexed{index,type->
         val ids=manager.getAppWidgetIds(ComponentName(this,type))
         for(id in ids)if(only==0||only==id)manager.updateAppWidget(id,widgetView(this,index,data,id))

@@ -83,9 +83,6 @@ export function buyoutWeek(db,keys,today,health){
   const reason=status.reason||(s.review?'Проверить возвраты':missing?'Догрузить историю':s.partial?'Пропуски в архиве':'')
   // The encrypted push replaces only the two most recent days. Preserve the
   // complete and partial history separately for the date ranking and total.
-  const prior=history.slice(0,-2)
-  const priorDays=prior.map(d=>d.total).filter(Number.isFinite)
-  const priorTotal=prior.reduce((sum,d)=>sum+(d.wb??0)+(d.ozon??0),0)
-  return {day:today,bars,priorDays,priorTotal,stamp:days.at(-1).stamp,...status,partial:!!reason,reason,
+  return {day:today,bars,stamp:days.at(-1).stamp,...status,partial:!!reason,reason,
     today:s.today,days:s.covered,rank:s.rank,avg:s.avg,total:s.total,rolling:s.rolling,from:s.first}
 }

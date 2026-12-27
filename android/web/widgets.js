@@ -71,7 +71,7 @@ export function salesMetrics(snapshots,expected){
   const bars=days.slice(-14)
   const smooth=bars.map((_,i)=>days.slice(Math.max(0,n-bars.length+i-4),n-bars.length+i+1).reduce((a,b)=>a+b,0)/5)
   return {day,start,through,days:covered.length,stamp,partial:sources.filter(s=>s.to===day).length<expected.length,...health(expected),total,today,avg:covered.length?Math.round(total*100/covered.length)/100:null,rank:n>1&&through===day?1+days.filter(v=>v>today).length:null,
-    bars,smooth,rolling:smooth.at(-1),priorDays:through===day?days.slice(0,-2):undefined}
+    bars,smooth,rolling:smooth.at(-1)}
 }
 
 export function snapshot(db,credentials,now=new Date()){

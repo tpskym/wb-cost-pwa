@@ -31,7 +31,9 @@ const keys=JSON.parse(Android.config())
 import {enableLive,readLive,resetLive,peekLive} from 'pwa/live-sync.js'
 import {markLiveWidgets} from './live-widgets.js'
 window.fetch=nativeFetch
-if(Android.liveKey)enableLive()
+const firebaseOnly=location.origin==='https://appassets.androidplatform.net'||!!Android.liveKey
+if(firebaseOnly)enableLive({required:true})
+const rejectDirect=()=>{throw Error('Для обновления нужны данные Firebase')}
 window.mobileAds={id:keys.adsId,secret:keys.adsId?'native':''}
 window.adsRequest=adsRequest
 import {installOrderPhoto} from './order-photo.js'
@@ -382,7 +384,7 @@ async function backgroundOrders(withFinance,scope,requested,onlyOrders){
       if(remote && (!saved||last<shiftDay(today,-6)))last=shiftDay(today,-6)
       const from=last<first?first:last>today?today:last
       try{
-        await run('sales',{source,from,to:today,background:true,ordersOnly:!!scope||onlyOrders,narrow:remote?!!saved:scope==='today'||scope==='combined'},AbortSignal.timeout(105000))
+        await run('sales',{source,from,to:today,background:true,remoteOnly:firebaseOnly,ordersOnly:!!scope||onlyOrders,narrow:remote?!!saved:scope==='today'||scope==='combined'},AbortSignal.timeout(105000))
         salesDirty=true
         widgetResult(source)
         completed++
@@ -403,6 +405,7 @@ async function pollOrders(){
     if(Date.now()>until)throw Error('Загрузка ещё не завершена')
     await new Promise(resolve=>setTimeout(resolve,300))
   }
+  if(firebaseOnly)return backgroundOrders(false,"",undefined,false)
   return button.onclick(true)
 }
 // Monthly history is filled only by the explicit finance queue. All widgets
@@ -434,7 +437,7 @@ async function syncFinance(orders,started,yesterday,needed,finance,week){
       if(week&&dayKey(new Date())!==today){widgetResult('ozon-today',Error('busy'));return}
       const id=date===today?'ozon-today':date===yesterday?'ozon-money':'ozon-week'
       try{
-        await run('money',{source:'ozon',from:date,to:date,types},signal)
+        await run('money',{source:'ozon',from:date,to:date,types,remoteOnly:firebaseOnly},signal)
         buyoutCheck?.ozon(date)
         widgetResult(id)
       }catch(error){
@@ -450,13 +453,13 @@ async function syncFinance(orders,started,yesterday,needed,finance,week){
     const covered=buyoutCheck?buyoutCheck.hasWB():!week||(preview?.day===salesTo&&Date.parse(preview.updatedAt)>started-61000&&
       Array.from({length:6},(_,i)=>shiftDay(yesterday,-i))
         .every(date=>db.wbBuyouts?.days?.some(d=>d.day===date&&Array.isArray(d.items))))
-    if(covered&&Date.parse(recent?.updatedAt)>started-61000&&Array.isArray(recent.items)){
+    if(syncScope!=='live'&&covered&&Date.parse(recent?.updatedAt)>started-61000&&Array.isArray(recent.items)){
       widgetResult('wb-buyouts')
       return
     }
     try{
       const filter={dateFrom:salesFrom,flag:0}
-      const rows=await orderRequest('wbReportSales',keys,filter)
+      const rows=await orderRequest('wbReportSales',keys,filter,firebaseOnly?rejectDirect:undefined)
       if(!Array.isArray(rows)||rows.length>=80000)throw Error('empty')
       window.recordSales(rows,filter)
     }catch(error){widgetResult('wb-buyouts',error)}
@@ -471,6 +474,8 @@ function sync(worker=false,diagnostic=false,scope=''){
   // A worker can arrive during an automatic foreground sync. A different
   // scope needs its own completion callback and its own requests.
   if(syncing)return scope!==syncScope?syncing.then(()=>sync(worker,diagnostic,scope)):syncing
+  const liveOnly=scope==='live'
+  if(liveOnly)resetLive()
   syncScope=scope
   const started=Date.now(),today=dayKey(new Date(started))
   const background=worker&&(diagnostic||Android.inBackground?.())
@@ -481,15 +486,15 @@ function sync(worker=false,diagnostic=false,scope=''){
   const moneyIds=[...(keys.wbToken?['wb-money','wb-buyouts']:[]),...(keys.ozonKey?['ozon-money']:[])]
   const withFinance=wantsFinance&&!onlyOrders&&Android.financeWidgets?.()&&
     (!scope||!moneyIds.every(id=>recentWidgetSource(id,started)))
-  const week=scope==='buyouts'||(!scope&&!onlyOrders&&Android.buyoutWidgets?.())
+  const week=liveOnly||scope==='buyouts'||(!scope&&!onlyOrders&&Android.buyoutWidgets?.())
   const epoch=(!scope||scope==='buyouts')&&Android.buyoutEpoch?.()
   buyoutCheck=epoch?buyoutCycle(db,keys,today,epoch):null
-  const wantsOrders=!scope||['sales','wb','ozon','today','combined'].includes(scope)
+  const wantsOrders=liveOnly||!scope||['sales','wb','ozon','today','combined'].includes(scope)
   const wantsCart=!onlyOrders&&(!scope||scope==='cart'||scope==='combined')
   const wantsAds=!onlyOrders&&(!scope||scope==='ads')
   const orderIds=['wb-fbs','wb-fbw','ozon-fbs','ozon-fbo'].filter(id=>
     id.startsWith('wb')?scope!=='ozon'&&keys.wbToken:scope!=='wb'&&keys.ozonKey)
-  const needed=id=>!scope||!recentWidgetSource(id,started)
+  const needed=id=>liveOnly||!scope||!recentWidgetSource(id,started)
   const relevant=[...(wantsOrders?orderIds:[]),...(wantsCart?['wb-cart','ozon-cart']:[]),
     ...(wantsAds?['ads']:[]),...(withFinance?moneyIds:[]),
     ...(week?[keys.wbToken&&'wb-buyouts',keys.ozonKey&&'ozon-money',keys.ozonKey&&'ozon-today',keys.ozonKey&&'ozon-week'].filter(Boolean):[])]
@@ -507,7 +512,7 @@ function sync(worker=false,diagnostic=false,scope=''){
   let live
   const ads=()=>live??=(needed('ads')?adsToday():Promise.resolve())
   // Give order notifications the network and WebView first on scheduled runs.
-  const afterOrders=load=>background?orders.catch(()=>{}).then(load):load()
+  const afterOrders=load=>liveOnly?orders.then(load):background?orders.catch(()=>{}).then(load):load()
   const advertising=wantsAds?afterOrders(ads):null
   const cart=wantsCart?afterOrders(()=>syncCart(db,keys,commit,widgetResult,week=>campaignWeek(week,ads()),
     ['wb','ozon'].filter(m=>needed(m+'-cart')))):null
@@ -517,7 +522,7 @@ function sync(worker=false,diagnostic=false,scope=''){
     if(results[1].status==='rejected'&&results[1].reason.message!=='partial')widgetResult('ads',results[1].reason)
     refresh()
     if(buyoutCheck)alerts.buyouts(buyoutCheck.finish())
-    if(wantsOrders||buyoutCheck)return alerts.drain()
+    if(!liveOnly&&(wantsOrders||buyoutCheck))return alerts.drain()
   }).finally(()=>{
     buyoutCheck=null;salesFrom=salesTo=salesDay='';syncing=null
     Android.finished(started,widgetRetrySeconds(relevant),scope)
