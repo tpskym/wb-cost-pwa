@@ -1,4 +1,4 @@
-import {orderScope,serverAvailable,applyLivePhotos,readLiveWB,readLivePostings,liveEvidence,livePostingStates} from './live-orders.js?v=0.2.585';
+import {orderScope,serverAvailable,applyLivePhotos,readLiveWB,readLivePostings,liveEvidence,livePostingStates} from './live-orders.js?v=0.2.586';
 import {printActionIcon} from './print-action-controls.js?v=0.2.392';
 import {openStockLabelDialog} from './product-labels.js?v=0.2.429';
 import {skuCopyButton} from './sku-copy.js?v=0.2.392';

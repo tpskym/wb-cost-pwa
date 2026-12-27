@@ -4,8 +4,17 @@ const base='https://firestore.googleapis.com/v1/projects/masterskaya-513511/data
 const utf8=s=>new TextEncoder().encode(s);
 const digest=async s=>new Uint8Array(await crypto.subtle.digest('SHA-256',utf8(s)));
 const hex=bytes=>Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');
-let enabled=false,current,epoch=0;
-export function enableLive(){enabled=true;}
+let enabled=false,required=false,current,epoch=0;
+// A strict reader must never interpret an outage or first-use 403 as
+// permission to fetch every source from the phone.
+export function enableLive(options={}){
+ if(!required&&options.required){required=true;resetLive();}
+ enabled=true;
+}
+function unavailable(){
+ if(!required)return null;
+ throw Error('Нет данных Firebase. Проверьте соединение и совпадение ключей с сервером Mac.');
+}
 export function resetLive(){current=undefined;epoch++;}
 export function peekLive(){return current?.data;}
 async function identity(keys){
@@ -54,7 +63,7 @@ async function obtain(state,secret){
   if(current!==state)throw Error('Кабинет изменился');
   if(!state.data&&stored)try{state.data=await unpack(JSON.parse(stored),secret,id);}catch{}
   if(!state.data){
-   if(!state.linked&&!stored&&!saved(slot+'-linked'))return null;
+   if(!state.linked&&!stored&&!saved(slot+'-linked'))return unavailable();
    throw Error('Нет связи с сервером Мастерской. Последние данные недоступны.');
   }
   data={...state.data,offline:true};
@@ -64,15 +73,16 @@ async function obtain(state,secret){
  return data;
 }
 export async function readLive(credentials){
- if(!enabled||!globalThis.crypto?.subtle)return null;
+ if(!enabled)return null;
+ if(!globalThis.crypto?.subtle)return unavailable();
  const generation=epoch,secret=await identity(credentials);
- if(!/^[a-f0-9]{64}$/.test(secret))return null;
+ if(!/^[a-f0-9]{64}$/.test(secret)){current=undefined;return unavailable();}
  const id=hex(await digest('read:'+secret));
  if(generation!==epoch)throw Error('Данные сервера изменились. Обновите ещё раз.');
  if(current?.id!==id)current={id};
  const state=current;
  if(state.pending)return state.pending;
- if(state.until>Date.now())return state.data??null;
+ if(state.until>Date.now())return state.data??unavailable();
  state.pending=obtain(state,secret).then(result=>{
   state.until=Date.now()+(result&&!result.offline?60000:30000);
   return result;

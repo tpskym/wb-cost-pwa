@@ -1,4 +1,4 @@
-import {orderScope,applyLivePhotos,liveEvidence,readLiveOzonDay} from './live-orders.js?v=0.2.585'
+import {orderScope,applyLivePhotos,liveEvidence,readLiveOzonDay} from './live-orders.js?v=0.2.586'
 import {priceList,financeReports,closedOzonDay,collectBuyouts} from './daily-finance.js?v=0.2.569'
 import {dayKey,validDay,parseAccrualTypes,fetchAccrualDay} from './ozon-analytics.js?v=0.2.542'
 import {wbSellerId} from './wb-analytics.js?v=0.2.535'

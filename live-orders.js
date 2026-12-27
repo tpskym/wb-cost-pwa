@@ -1,7 +1,7 @@
 // One refresh uses one immutable server snapshot. Neither the scope nor the
 // credentials are stored in the user's database, and a manual bypass is local
 // to this one action (never shared with another screen or a widget).
-import {readLive} from './live-sync.js?v=0.2.585';
+import {readLive} from './live-sync.js?v=0.2.586';
 import {dayKey,validDay} from './ozon-analytics.js?v=0.2.542';
 
 const scopes=new WeakMap();

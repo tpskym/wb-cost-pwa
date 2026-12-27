@@ -56,3 +56,25 @@ test('saved snapshot survives outage, invalid response and older publication, ne
  storage.delete('workshop-live-v1-'+id)
  await assert.rejects(readLive(keys),/Нет связи/)
 })
+test('required reader never returns the unlinked fallback, including after a push and on a new account',async()=>{
+ storage.clear()
+ resetLive()
+ globalThis.fetch=async()=>new Response(null,{status:403})
+ assert.equal(await readLive(keys),null)
+ enableLive({required:true})
+ // Neither the previous optional miss nor a second initialisation may disable strict mode.
+ enableLive()
+ await assert.rejects(readLive(keys),/Firebase/)
+ globalThis.Android={liveKey:()=>''}
+ await assert.rejects(readLive({}),/Firebase/)
+ globalThis.Android={liveKey:()=>secret}
+ globalThis.fetch=async()=>Response.json(box(data))
+ assert.deepEqual(await readLive({}),data)
+ resetLive()
+ globalThis.fetch=async()=>{throw Error('offline')}
+ assert.deepEqual(await readLive({}),{...data,offline:true})
+ globalThis.Android={liveKey:()=>'a'.repeat(64)}
+ await assert.rejects(readLive({}),/Firebase/)
+ assert.equal(peekLive(),undefined)
+ delete globalThis.Android
+})

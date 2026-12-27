@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {createHash,randomBytes,createCipheriv} from 'node:crypto';
 import {zipSync} from 'fflate';
 import {JSDOM} from 'jsdom';
-import {enableLive,resetLive} from '../live-sync.js?v=0.2.585';
-import {orderScope,readLiveOzonDay,liveEvidence,liveStatus} from '../live-orders.js?v=0.2.585';
+import {enableLive,resetLive} from '../live-sync.js?v=0.2.586';
+import {orderScope,readLiveOzonDay,liveEvidence,liveStatus} from '../live-orders.js?v=0.2.586';
 import {orderRequest,orderPeriod,loadOrderSource,mountMarketplaceOrders} from '../marketplace-orders.js';
 import {mountDailyOrders} from '../daily-orders.js';
 import {collectBuyouts} from '../daily-finance.js';
@@ -149,4 +149,25 @@ test('after a long break a normal refresh does not claim missing dates or fetch 
  assert.equal(database.orderSnapshots[0],fresh);
  assert.match(root.querySelector('#orders-progress').textContent,/более свежие/);
  assert.equal(requests.length,2);
+});
+
+test('first phone refresh on a missing Firestore document cannot leak into direct marketplace requests',async t=>{
+ const oldFetch=globalThis.fetch;
+ const oldAndroid=globalThis.Android;
+ t.after(()=>{globalThis.fetch=oldFetch;globalThis.Android=oldAndroid;});
+ let reads=0,unexpected=0;
+ globalThis.Android={liveKey:()=>'b'.repeat(64)};
+ globalThis.fetch=async url=>{
+  if(new URL(url).hostname==='firestore.googleapis.com')reads++;else unexpected++;
+  return new Response(null,{status:403});
+ };
+ enableLive({required:true});
+ const credentials=orderScope(keys);
+ const direct=async()=>{unexpected++;throw Error('unexpected marketplace request');};
+ for(const op of ['wbReportOrders','wbReportSales']){
+  await assert.rejects(orderRequest(op,credentials,{dateFrom:today,flag:1},direct),/Firebase/);
+ }
+ await assert.rejects(readLiveOzonDay(credentials,today),/Firebase/);
+ assert.equal(unexpected,0);
+ assert.equal(reads,1);
 });
