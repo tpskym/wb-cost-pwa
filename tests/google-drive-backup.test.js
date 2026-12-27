@@ -80,3 +80,141 @@ test('Drive retires only the prior unpinned revision after the new upload and si
   assert.equal(calls.includes('DELETE'),['success','denied'].includes(scenario));
  }
 });
+
+const day1='2026-12-01T10:00:00.000Z',day2='2026-12-02T10:00:00.000Z';
+const hash=digit=>digit.repeat(64);
+function modelDrive(){
+ const files=new Map(),calls=[];
+ let id=0,revision=0,pending,now;
+ const state={files,calls,upload(date,zip,content=zip){
+  now=date;
+  return uploadDriveBackup(new Blob(['zip']),'test',{mode:'new-skus',fetcher,fileId:files.has('main')?'main':'',
+   rotation:{now,sha256:hash(zip),content:hash(content)}});
+ }};
+ async function fetcher(url,{method='GET',body}){
+  const {pathname,searchParams}=new URL(url);
+  const path=pathname.split('/files/').pop();
+  calls.push(method+' '+path);
+  if(searchParams.has('q')){
+   if(searchParams.get('q').includes('new-skus-history-v1')){
+    const list=[...files.values()].filter(f=>f.id!=='main');
+    if(list.length>1&&!searchParams.has('pageToken'))return reply({files:list.slice(0,1),nextPageToken:'next'});
+    return reply({files:searchParams.has('pageToken')?list.slice(1):list});
+   }
+   return reply({files:[]});
+  }
+  if(path==='generateIds')return reply({ids:['h'+(++id)]});
+  if(path==='main/copy'){
+   const copy={...files.get('main'),...JSON.parse(body),headRevisionId:'history'+id};
+   state.onCopy?.(copy);
+   files.set(copy.id,copy);
+   return reply(copy);
+  }
+  if(searchParams.get('uploadType')){
+   pending=JSON.parse(body);
+   return reply(null,200,{Location:'https://www.googleapis.com/upload/session'});
+  }
+  if(method==='PUT'){
+   const file={...pending,id:'main',size:String(body.size),modifiedTime:now,headRevisionId:'rev'+(++revision),
+    sha256Checksum:pending.appProperties.sha256,ownedByMe:true,shared:false,trashed:false};
+   state.onPut?.(file);
+   files.set('main',file);
+   return reply(file);
+  }
+  if(path.endsWith('/revisions')){
+   const file=files.get(path.split('/')[0]);
+   return reply({revisions:[{id:file.headRevisionId,keepForever:!!state.historyPinned}]});
+  }
+  if(path.startsWith('main/revisions/'))return method==='DELETE'?reply(null,204):reply({id:path.split('/').pop(),keepForever:!!state.pinned});
+  if(method==='DELETE'){
+   if(state.denied)return reply(null,403);
+   files.delete(path);
+   return reply(null,204);
+  }
+  return files.has(path)?reply(files.get(path)):reply(null,404);
+ }
+ return state;
+}
+
+test('model history keeps stable Drive id and source date, deduplicates content and respects pinned revisions',async()=>{
+ const drive=modelDrive();
+ await drive.upload(day1,'a');
+ drive.pinned=true;
+ const latest=await drive.upload(day2,'b');
+ assert.equal(latest.id,'main');
+ assert.match(latest.cleanup,/закреплена/);
+ assert.equal(drive.calls.some(c=>c.startsWith('DELETE')),false);
+ const old=drive.files.get('h1');
+ assert.equal(old.modifiedTime,day1);
+ assert.equal(old.appProperties.workshopBackup,'new-skus-history-v1');
+ assert.equal(old.appProperties.sourceId,'main');
+ assert.equal(old.sha256Checksum,hash('a'));
+ assert.ok(drive.calls.indexOf('POST main/copy')<drive.calls.indexOf('PATCH main'));
+ drive.calls.length=0;
+ const same=await drive.upload(day2,'c','b');
+ assert.match(same.cleanup,/Без изменений.*2 из 7/);
+ assert.ok(drive.calls.every(c=>c.startsWith('GET')));
+});
+
+test('legacy model ZIP matches by SHA and is archived once on the next change, including retry after interruption',async()=>{
+ const drive=modelDrive();
+ const old=await drive.upload(day1,'a');
+ drive.files.get(old.id).appProperties={workshopBackup:'new-skus-v1'};
+ assert.match((await drive.upload(day1,'a','f')).cleanup,/Без изменений/);
+ drive.onCopy=()=>{drive.files.get('main').shared=true;};
+ await assert.rejects(drive.upload(day2,'b'),/изменён/);
+ drive.files.get('main').shared=false;
+ const latest=await drive.upload(day2,'b');
+ assert.match(latest.cleanup,/2 из 7/);
+ assert.equal(drive.calls.filter(c=>c==='POST main/copy').length,1);
+ assert.equal(drive.files.get('h1').appProperties.content,hash('a'));
+ assert.ok(drive.calls.includes('DELETE main/revisions/rev1'));
+});
+
+test('failed Drive integrity checks never clean up, and a bad history copy blocks replacement',async()=>{
+ for(const stage of ['onCopy','onPut']){
+  for(const patch of [{size:'999'},{sha256Checksum:hash('e')},{shared:true},{ownedByMe:false},{id:'wrong'}]){
+   const drive=modelDrive();
+   await drive.upload(day1,'a');
+   drive.calls.length=0;
+   drive[stage]=file=>Object.assign(file,patch);
+   await assert.rejects(drive.upload(day1,'b'));
+   assert.equal(drive.calls.includes('PATCH main'),stage==='onPut');
+   assert.ok(!drive.calls.some(c=>c.startsWith('DELETE')));
+  }
+ }
+});
+
+test('Drive history deletes only verified expired snapshots, including paginated lists',async()=>{
+ const drive=modelDrive();
+ await drive.upload(day1,'a');
+ await drive.upload(day2,'b');
+ const old=drive.files.get('h1');
+ for(const patch of [{shared:true},{ownedByMe:false},{starred:true},{description:'manual'},{name:'manual.zip'},{modifiedTime:day2},{sha256Checksum:hash('f')},
+  {appProperties:{...old.appProperties,workshopBackup:'full-v1'}},{appProperties:{...old.appProperties,sourceId:'other'}},{}]){
+  const id='manual'+drive.files.size,copy=structuredClone(old);
+  if(Object.keys(patch).length)copy.appProperties.historyId=id;
+  if(patch.appProperties)patch.appProperties.historyId=id;
+  drive.files.set(id,{...copy,id,...patch});
+ }
+ drive.calls.length=0;
+ await drive.upload('2027-03-01T10:00:00.000Z','c');
+ assert.deepEqual(drive.calls.filter(c=>c.startsWith('DELETE')),['DELETE main/revisions/rev2','DELETE h1','DELETE h2']);
+ assert.equal(drive.files.size,11);
+ assert.ok(drive.calls.indexOf('PUT /upload/session')<drive.calls.indexOf('DELETE h1'));
+});
+
+test('Drive rechecks the snapshot before deleting it and reports cleanup separately from upload',async()=>{
+ for(const issue of ['changed','denied','future','pinned']){
+  const drive=modelDrive();
+  await drive.upload(issue==='future'?day2:day1,'a');
+  if(issue==='changed')drive.onPut=()=>{drive.files.get('h1').shared=true;};
+  drive.denied=issue==='denied';
+  drive.historyPinned=issue==='pinned';
+  const file=await drive.upload(day1,'b');
+  assert.match(file.cleanup,/Не удалось/);
+  assert.equal(file.sha256Checksum,hash('b'));
+  assert.ok(drive.files.has('h1'));
+  if(issue!=='denied')assert.ok(!drive.calls.includes('DELETE h1'));
+ }
+});

@@ -24,12 +24,13 @@ function attachmentDate(value){
  if(!Number.isSafeInteger(value)||value<0||value>9999999999999)value=0;
  return new Date(value<10000000000?value*1000:value).toISOString();
 }
-export async function createFullBackup(database,records,{mode=database.backupMode??'full',replaceAll=false,accessEnvelope,onProgress=()=>{},signal}={}){
+export async function createFullBackup(database,records,{mode=database.backupMode??'full',replaceAll=false,accessEnvelope,onSnapshot,onProgress=()=>{},signal}={}){
  if(replaceAll)mode='full';
  if(mode===newSkuBackupMode)records=records.filter(file=>['model','product-image'].includes(file.category));
  const db=validateDB(replaceAll?{...stripBackupSecrets(database),backupMode:"full"}:createBackupSnapshot(database,mode)),owners=new Map(db.products.map(p=>[db.id+':'+p.id,p.id]));
  const files=[],entries=[];
  for(const record of records){if(mode==='costs'&&!['product-image','model','card-design'].includes(record.category))continue;const cache=record.category==='marketplace-image'&&record.owner===db.id+':marketplace-photos'&&typeof record.sku==='string'&&record.sku.trim();if(record.category==='marketplace-image'?!cache:!owners.has(record.owner))throw Error('Файл не принадлежит базе');const path='files/'+String(files.length+1).padStart(6,'0')+'/'+safeFilename(record.name||"file");files.push({path,fileId:record.id,productId:cache?null:owners.get(record.owner),...(cache?{sku:record.sku}:{}),...(record.plateQuantity?{plateQuantity:record.plateQuantity}:{}),name:record.name||"file",category:record.category,createdAt:attachmentDate(record.createdAt),type:record.blob.type,size:record.blob.size});entries.push({name:path,blob:record.blob});}
+ if(mode===newSkuBackupMode)onSnapshot?.({database:db,files,blobs:entries.map(entry=>entry.blob)});
  const access=mode==='full'&&accessEnvelope?accessFilename:undefined;
  if(access)entries.push({name:access,blob:new Blob([JSON.stringify(validateBackupAccess(accessEnvelope))])});
  const manifest={access,format:'workshop-full-backup',version:1,...(replaceAll?{replaceAll:true}:{}),createdAt:new Date().toISOString(),database:'database.json',files};

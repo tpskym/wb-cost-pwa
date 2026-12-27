@@ -4,7 +4,8 @@ import {showBackupResult} from './backup-result.js?v=0.2.576';
 import {installFilePaths} from './file-path.js?v=0.2.573';
 import {installChoiceMenus} from './choice-menu.js?v=0.2.572';
 import {currentDisk} from './photo-batch-ui.js?v=0.2.572';
-import {uploadDiskBackup,diskNameForMode} from './yandex-backup.js?v=0.2.580';
+import {rotationInfo} from './backup-rotation.js?v=0.2.581';
+import {uploadDiskBackup,diskNameForMode} from './yandex-backup.js?v=0.2.581';
 import {mountDailyProfit} from './profit-report.js?v=0.2.546';
 import {mountAnalyticsWorkspace} from './ozon-analytics-ui.js?v=0.2.578';
 import {wbAccrualDays} from './wb-analytics.js?v=0.2.535';
@@ -20,7 +21,7 @@ import {backupModes,backupMode,createBackupSnapshot,applyBackupSnapshot,costsDat
 import {mountExpenses,configuredCostPrices} from './expenses.js?v=0.2.572';
 import {renderWindowsOpenerSettings} from './windows-opener.js?v=0.2.392';
 import {workingDownloads,bindWorkingFolderControls} from './working-downloads.js?v=0.2.429';
-import {findDriveBackup,uploadDriveBackup,downloadDriveBackup} from './google-drive-backup.js?v=0.2.575';
+import {findDriveBackup,uploadDriveBackup,downloadDriveBackup} from './google-drive-backup.js?v=0.2.581';
 import {createDatabaseStorage,mountStorageUsage} from './database-storage.js?v=0.2.579';
 import {renderGoogleDriveSetup,validGoogleClientId,renderAppAccessGuide,renderGoogleDriveError} from './google-drive-setup.js?v=0.2.392';
 import {ensureProductImage,productImageSources} from './product-images.js?v=0.2.392';
@@ -32,7 +33,7 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {androidCosts,openCostReport} from './cost-report.js?v=0.2.535';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.573';
-import {mountReleaseHistory} from './release-history.js?v=0.2.580';
+import {mountReleaseHistory} from './release-history.js?v=0.2.581';
 import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,roiDrrLabel,roiDrrPercent,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.543';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
@@ -49,11 +50,11 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.580';
+const APP_VERSION='0.2.581';
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.570';
 import {mountMarketplaceUI,getMarketplaceCredentials,activateMarketplaceSettings} from './marketplace-ui.js?v=0.2.572';
-import {maxBackupDatabaseSize,createFullBackup,parseFullBackup,commitFullRestore,existingModelChoices} from './full-backup.js?v=0.2.576';
+import {maxBackupDatabaseSize,createFullBackup,parseFullBackup,commitFullRestore,existingModelChoices} from './full-backup.js?v=0.2.581';
 import {migrateProductModels,normalizeZipNames,replacePrintModel,assignPrintModel,selectedPrintModel,groupPrintModels,rehomePrintModels,listFiles,getFile,putFile,putFiles,deleteFile,makeZip,safeFilename,createCardDesignArchive} from './attachments.js?v=0.2.392';
 import {catalogueProductBatches,productLabelPrompt,variantColors,variantSkuPrefix,variantSkuForColor,loadedListingForSku,savedListingDescription,normalizeDescriptionBreaks,productCostsBySku,groups,fields,blankProduct,calculateManual,ensureMarketplaces,validateDB,createTemplate,applyTemplate} from './calc.js?v=0.2.544';
 const KEY='workshop-db-v1',CONFIG='workshop-config-v1', $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),rub=n=>n===null?'—':new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',maximumFractionDigits:2}).format(n),pct=n=>n===null?'—':n.toFixed(2).replace('.',',')+'%';
@@ -398,7 +399,7 @@ async function prepareCostsExport(database, records, mode) {
  const selection=await selectCostsTransfer({database,files},{exporting:true});
  return selection&&{database:selection.database,records:selection.files.map(({productId,...record})=>record)};
 }
-async function prepareBackupArchive(mode,{replaceAll=false,onProgress=()=>{},signal}={}){
+async function prepareBackupArchive(mode,{replaceAll=false,onSnapshot,onProgress=()=>{},signal}={}){
  await waitForBackupTask(modelMigration,signal);
  await waitForBackupTask(databaseStorage.flush(),signal);
  signal?.throwIfAborted();
@@ -422,7 +423,7 @@ async function prepareBackupArchive(mode,{replaceAll=false,onProgress=()=>{},sig
    included.push(...(await listFiles(owner)).filter(file=>file.category==='product-image'));
   }catch{unavailablePhotos++;}
  }
- const zip=await createFullBackup(chosen,included,{mode,replaceAll,onProgress,signal});
+ const zip=await createFullBackup(chosen,included,{mode,replaceAll,onSnapshot,onProgress,signal});
  return {zip,count:chosen.products.length,unavailablePhotos};
 }
 async function exportFullArchive({replaceAll=false}={}){
@@ -2277,9 +2278,12 @@ async function driveCreate(){
    const login=await access;
    if(login.error)throw login.error;
   }
-  archive=await prepareBackupArchive(mode,{signal,onProgress:progress.update});
+  let snapshot;
+  archive=await prepareBackupArchive(mode,{signal,onSnapshot:data=>{snapshot=data;},onProgress:progress.update});
   if(!archive){cancelled=true;driveProgress('Выгрузка отменена');return;}
   signal.throwIfAborted();
+  const rotation=snapshot?await rotationInfo(archive.zip,snapshot,{signal,onProgress:progress.update}):undefined;
+  snapshot=null;
   const summary=' · '+backupModes[mode]+' · Товаров в архиве — '+archive.count+'.'+(archive.unavailablePhotos?' Без сохранённого фото: '+archive.unavailablePhotos+'.':'');
   const tasks=[],states=new Map();
   function track(label,upload){
@@ -2302,11 +2306,11 @@ async function driveCreate(){
    const login=await access;
    if(login.error)throw login.error;
    signal.throwIfAborted();
-   const file=await uploadDriveBackup(archive.zip,login.value,{signal,fileId:modeFileId(mode),mode,onProgress:(done,total)=>progress.update({stage:disk?'Выгружаем ZIP в Google Drive · Яндекс Диск — '+states.get('Яндекс Диск'):'Выгружаем ZIP в Google Drive',done,total,unit:'bytes'})});
+   const file=await uploadDriveBackup(archive.zip,login.value,{signal,fileId:modeFileId(mode),mode,rotation,onProgress:(done,total)=>progress.update({stage:disk?'Выгружаем ZIP в Google Drive · Яндекс Диск — '+states.get('Яндекс Диск'):'Выгружаем ZIP в Google Drive',done,total,unit:'bytes'})});
    try{rememberDriveFile(file.id,mode);}catch{return 'Файл сохранён. Не удалось запомнить ссылку на устройстве.';}
    return file.cleanup;
   });
-  if(disk)track('Яндекс Диск',()=>uploadDiskBackup(archive.zip,disk,{mode,signal}));
+  if(disk)track('Яндекс Диск',()=>uploadDiskBackup(archive.zip,disk,{mode,signal,rotation}));
   const results=await Promise.allSettled(tasks);
   signal.throwIfAborted();
   if(google){
@@ -2335,7 +2339,11 @@ function updateCloudControls(){
  button.disabled=(!google&&!disk)||fullBackupBusy||!!googlePending;
  button.textContent=google&&disk?'Выгрузить ZIP в оба облака':'Выгрузить ZIP в '+name;
  $('#cloud-title').textContent=google&&disk?name:'Копия в '+name;
- $('#cloud-description').textContent=(google?'В Google Drive у каждого режима своя копия. Новая заменяет предыдущую только в этом режиме. ':'')+(disk?'На Яндекс Диске обновится «' +diskNameForMode(selectedBackupMode())+'».':'');
+ const rotating=selectedBackupMode()===newSkuBackupMode;
+ $('#cloud-description').textContent=rotating?
+  'На каждом подключённом диске до 7 разных копий. Последняя, по одной за 3 предыдущих дня, 2 прошлые недели и прошлый месяц по Москве. История пополняется при выгрузке. Одинаковые копии не дублируются.'+
+  (disk?' На Яндекс Диске основная копия — «'+diskNameForMode(newSkuBackupMode)+'».':''):
+  (google?'В Google Drive у каждого режима своя копия. Новая заменяет предыдущую только в этом режиме. ':'')+(disk?'На Яндекс Диске обновится «' +diskNameForMode(selectedBackupMode())+'».':'');
  const login=googleStatus==='Не подключено'?'Вход в Google при выгрузке.':googleStatus;
  const ready=[google&&login,disk&&'Токен Яндекс Диска указан.'].filter(Boolean).join(' ');
  $('#cloud-status').textContent=(disk&&cloudStatus)||ready||'Подключите облако для выгрузки.';
