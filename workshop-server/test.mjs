@@ -48,12 +48,13 @@ await send(events[0]);await send(events[1]);assert.equal(calls,3)
 console.log('PASS · WB + Ozon · orders, buyouts, retry, dedup, account, encrypted payload, FCM mock')
 import {spawnSync} from 'node:child_process'
 import {homedir} from 'node:os'
-const installed=homedir()+'/Applications/Мастерская · Сервер.app/Contents/Resources/server.mjs'
+import {fileURLToPath} from 'node:url'
+const installed=process.env.APP_PATH ? process.env.APP_PATH+'/Contents/Resources/server.mjs' : fileURLToPath(new URL('./build/server.mjs',import.meta.url))
 const runInstalled=spawnSync('/opt/homebrew/bin/node',[installed,'check'],{input:JSON.stringify({keys,service,phone:{...phone,account:'wrong'}}),encoding:'utf8',env:{HOME:homedir(),PATH:'/usr/bin:/bin'}})
 assert.equal(runInstalled.status,0)
 assert.match(runInstalled.stdout,/Проверьте ключи/)
 assert.equal(runInstalled.stderr,'')
-console.log('PASS · установленный сервер отклоняет несовпадающий кабинет до начала опроса')
+console.log('PASS · сервер из сборки отклоняет несовпадающий кабинет до начала опроса')
 import {reason,delay,monitoredRead} from './build/server.mjs'
 assert.equal(reason(Error('API WB · HTTP 401. Sensitive text')),'HTTP 401 · проверьте ключ')
 assert.equal(reason(Error('unknown sensitive text')),'ошибка обработки данных')
@@ -287,11 +288,8 @@ console.log('PASS · SKU only, matching by source, exact product, original amoun
  assert.equal(current.parts.wbOrders.rows[0].rid,'fbs')
  assert.ok(!JSON.stringify(current).includes('discard_me'))
  assert.ok(notes.some(([key,ok,msg])=>key==='live'&&ok&&msg.includes('444')))
- const {pushSummary}=await import('./build/server.mjs')
- const first=pushSummary(current,data,keys).days[0]
- assert.deepEqual(first.wb,{orders:2,amount:329,buyouts:1,paid:129})
- assert.equal(first.ozon.orders,1)
- assert.equal(first.ozon.amount,29)
+ assert.equal(current.parts['ozon-fbs'].rows.length,2)
+ assert.equal(current.parts['ozon-fbs'].rows.reduce((total,row)=>total+row.quantity*row.price,0),29)
  previous=current
  for(const t of ['07:02','07:04','07:06','07:08'])await poll(t)
  assert.deepEqual([fbs,oz,stats,fbw],[5,5,1,1])
@@ -321,8 +319,8 @@ console.log('PASS · SKU only, matching by source, exact product, original amoun
  const result=await publishLive(keys,current,releaseService,upload)
  assert.equal(result.bytes,savedDoc.fields.box.stringValue.length)
  assert.ok(result.bytes>40)
- assert.deepEqual(restore(events[0]).summary,events[0].summary)
- console.log('PASS · live 7 days, summary, redaction, 2/10/20 min, per-operation 429, prior snapshot, bundled zip + Firestore write/read mock')
+ assert.ok(events.every(e=>!('summary' in e)&&!('summary' in restore(e))))
+ console.log('PASS · live 7 days, redaction, 2/10/20 min, per-operation 429, prior snapshot, bundled zip + Firestore write/read mock')
 }
 {
  const effect=restore({...big,summary:{unused:'x'.repeat(3200)}})
@@ -341,17 +339,30 @@ console.log('PASS · SKU only, matching by source, exact product, original amoun
  live=true
  assert.deepEqual(await failingPoll(),{sent:4,errors:['Данные']})
  assert.equal(seen.length,4)
- assert.ok(seen.every(e=>e.summary.days.length===2))
+ assert.ok(seen.every(e=>!('summary' in e)))
  assert.ok(!JSON.stringify(notes).includes('discard_me'))
  assert.ok(notes.some(([id,ok,label])=>id==='live'&&!ok&&label.includes('HTTP 403')))
  console.log('PASS · oversized summary cannot evict images, cloud failure does not suppress notifications')
 }
-{
- const {pushSummary}=await import('./build/server.mjs')
- const today='2026-12-27',label={source:'ozon-fbs',orderId:'demo-1',orderedAt:'2026-12-26T22:34:12Z',dateLabel:'Начало обработки'}
- const parts={'ozon-fbs':{from:today,to:today,rows:[label,label]},'ozon-fbo':{from:today,to:today,rows:[]}}
- const summary=pushSummary({at:Date.now(),today,parts,errors:{}},{orderSnapshots:[],products:[]},keys)
- assert.equal(summary.days[0].ozon.orders,0)
- assert.equal(summary.days[0].ozon.rawOrders,1)
- console.log('PASS Ozon in_process_at on Moscow date, distinct postings and created count')
+for(const original of events){
+ const preview=Buffer.alloc(64,7).toString('base64')
+ const event={...original,preview}
+ const extra={summary:{days:[1]},snapshot:'discard_me',unexpected:'discard_me',epoch:7}
+ const dirty={...event,...extra,lines:event.lines.map(line=>({...line,...extra}))}
+ const before=structuredClone(dirty)
+ const {sent,...actual}=restore(dirty)
+ const {sent:earlier,...expected}=restore(event)
+ assert.deepEqual(actual,expected)
+ assert.deepEqual(dirty,before)
+ assert.equal(actual.preview,preview)
+ assert.ok(Object.keys(actual).every(k=>['source','id','total','fromReport','orderedAt','dateLabel','positions','units','lines','preview'].includes(k)))
+ assert.ok(actual.lines.every(line=>Object.keys(line).every(k=>['sku','name','price','currency','quantity','imageUrl'].includes(k))))
+ const malformed=restore({...dirty,total:extra,preview:extra,lines:[{...dirty.lines[0],imageUrl:extra,price:extra}]})
+ assert.ok(!JSON.stringify(malformed).includes('discard_me'))
+ dirty.lines[0].sku='changed'
+ dirty.lines[0].price=321
+ const changed=restore(dirty)
+ assert.equal(changed.lines[0].sku,'changed')
+ assert.equal(changed.lines[0].price,321)
 }
+console.log('PASS · event-only encrypted notices, field allowlist, preview and line changes')

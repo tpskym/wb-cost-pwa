@@ -1,4 +1,3 @@
-import {collectBuyouts,financeReports} from 'pwa/daily-finance.js'
 import {dayKey} from 'pwa/ozon-analytics.js'
 import {shiftDay} from 'pwa/ozon-promotion.js'
 
@@ -87,42 +86,4 @@ export function liveWindow(db,today){
   return {version:1,at:Date.now(),from,today,parts,errors}
  }
  return {from,parts,errors,days,saveDay,commit,fail,snapshot}
-}
-function orderDay(row){
- if(!row.orderedAt)return
- const when=Date.parse(/(?:Z|[+-]\d\d:\d\d)$/.test(row.orderedAt)?row.orderedAt:row.orderedAt+'+03:00')
- if(Number.isFinite(when))return dayKey(new Date(when))
-}
-export function pushSummary(snapshot,db,keys){
- const {at,today,parts,errors}=snapshot
- const dates=[today,shiftDay(today,-1)]
- const good=(id,date)=>parts[id]?.from<=date&&parts[id].to>=date&&!(id in errors)
- const oz=financeReports(db,keys,today).ozon
- const wb=collectBuyouts(parts.wbReportSales?.rows??[],today,dates)
- const days=dates.map(date=>{
-  const day={date}
-  for(const market of ['wb','ozon']){
-   const ids=market==='wb'?['wb-fbs','wb-fbw']:['ozon-fbs','ozon-fbo']
-   const value={}
-   if(ids.every(id=>good(id,date))){
-    const all=ids.flatMap(id=>parts[id].rows).filter(r=>orderDay(r)===date)
-    const rows=all.filter(r=>r.dateLabel!=='Начало обработки')
-    // Same unit as the Android "created" widget, including later cancellations.
-    value.orders=new Set(rows.map(r=>r.source+':'+r.orderId)).size
-    const rawOrders=new Set(all.map(r=>r.source+':'+r.orderId)).size
-    if(rawOrders!==value.orders)value.rawOrders=rawOrders
-    if(rows.every(r=>Number.isFinite(r.price)&&r.currency==='RUB'))
-     value.amount=rows.reduce((n,r)=>n+Math.round(r.price*100)*r.quantity,0)/100
-   }
-   const items=market==='wb'?(good('wbReportSales',date)&&wb?.days.find(d=>d.day===date)?.items)
-    :(good('ozonDays',date)&&!oz.get(date)?.needsRefunds&&oz.get(date)?.buyouts)
-   if(Array.isArray(items)&&items.every(i=>Number.isSafeInteger(i.quantity)&&i.quantity>0)){
-    value.buyouts=items.reduce((n,i)=>n+i.quantity,0)
-    if(items.every(i=>Number.isSafeInteger(i.paid)))value.paid=items.reduce((n,i)=>n+i.paid,0)/100
-   }
-   if(Object.keys(value).length)day[market]=value
-  }
-  return day
- })
- return {at,days}
 }

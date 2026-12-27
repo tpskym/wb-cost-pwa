@@ -1,7 +1,7 @@
 import {publishLive} from './live.mjs'
 export {publishLive}
-import {liveWindow,nextStatistics,pushSummary} from './snapshot.mjs'
-export {nextStatistics,pushSummary} from './snapshot.mjs'
+import {liveWindow,nextStatistics} from './snapshot.mjs'
+export {nextStatistics} from './snapshot.mjs'
 import {reason,monitoredRead} from './diagnostics.mjs'
 export {reason,monitoredRead,delay} from './diagnostics.mjs'
 import {orderAlerts} from '../android/web/alerts.js'
@@ -58,35 +58,37 @@ export async function thumbnail(address,request=transport,helper=process.env.WOR
   return
  }
 }
+// Only single-event fields belong in FCM, even when the source schema grows.
+function noticeFields(row,fields){
+ const out={}
+ for(const key of fields){
+  const value=row[key]
+  if(value===null||typeof value==='string'||typeof value==='boolean'||Number.isFinite(value))out[key]=value
+ }
+ return out
+}
 export function packet(phone,event,observe=()=>{}){
  const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',Buffer.from(phone.key,'base64'),iv)
- const data={...event,sent:Date.now(),positions:event.lines.length,units:event.lines.reduce((n,r)=>n+Number(r.quantity),0)}
- delete data.epoch;delete data.preview;delete data.summary
+ const data={...noticeFields(event,['source','id','total','fromReport','orderedAt','dateLabel']),sent:Date.now(),positions:event.lines.length,units:event.lines.reduce((n,r)=>n+Number(r.quantity),0)}
  for(const n of [12,4,1]){
-  data.lines=event.lines.slice(0,n).map(({sku,name,price,currency,quantity,imageUrl})=>({sku,name:String(name||sku).slice(0,100),price,currency,quantity,imageUrl:imageUrl?.length<=1024?imageUrl:undefined}))
+  data.lines=event.lines.slice(0,n).map(row=>{
+   const line=noticeFields(row,['sku','name','price','currency','quantity'])
+   line.name=String(line.name||line.sku||'').slice(0,100)
+   if(typeof row.imageUrl==='string'&&row.imageUrl.length<=1024)line.imageUrl=row.imageUrl
+   return line
+  })
   if(Buffer.byteLength(json(data))<2700)break
  }
  if(Buffer.byteLength(json(data))>2800)delete data.lines[0]?.imageUrl
  if(Buffer.byteLength(json(data))>2800)throw Error('size')
  // Prefer the image over redundant URLs, without dropping any order lines.
- if(event.preview){
+ if(typeof event.preview==='string'&&event.preview.length>0&&event.preview.length<=1788){
   const copy=data.lines.map(line=>({...line}))
   for(let i=copy.length;i>=0;i--){
    if(i<copy.length)delete copy[i].imageUrl
    if(Buffer.byteLength(json({...data,lines:copy,preview:event.preview}))<=2800){
     data.lines=copy;data.preview=event.preview;break
    }
-  }
- }
- // The optional widget summary must never displace a line, thumbnail or the only image URL.
- if(event.summary){
-  const copy=data.lines.map(line=>({...line}))
-  for(let i=copy.length;i>=0;i--){
-   if(i<copy.length)delete copy[i].imageUrl
-   if(Buffer.byteLength(json({...data,lines:copy,summary:event.summary}))<=2800){
-    data.lines=copy;data.summary=event.summary;break
-   }
-   if(!data.preview)break
   }
  }
  observe(data.preview?'preview':data.lines.some(line=>line.imageUrl)?'link':'none')
@@ -310,8 +312,6 @@ export async function cycle(db,keys,save,send,read=orderRequest,api=marketReques
  await alerts.drain()
  db.live=live.snapshot(events)
  save(json(db))
- let summary
- try{summary=pushSummary(db.live,db,keys)}catch{report('server',false,'Сводка недоступна')}
  if(publish)try{
   const result=await publish(db.live)
   report('live',true,'Опубликовано и проверено · '+Number(result.bytes)+' байт')
@@ -322,7 +322,7 @@ export async function cycle(db,keys,save,send,read=orderRequest,api=marketReques
  let sent=0,partial=false
  for(const event of events){
   try{
-   if(await send({...event,summary})===false){
+   if(await send(event)===false){
     partial=true
     if(!errors.includes('Firebase'))errors.push('Firebase')
     continue
