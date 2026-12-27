@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {blankProduct,createTemplate} from '../calc.js';
-import {createFullBackup,parseFullBackup,stageFullRestore,commitFullRestore} from '../full-backup.js';
+import {createFullBackup,parseFullBackup,verifyCreatedBackup,modelRestoreWarning,stageFullRestore,commitFullRestore} from '../full-backup.js';
 import {makeZip,readZip} from '../attachments.js';
 function fixture(){const a=blankProduct(),b=blankProduct();a.name='Белая подставка';a.productGroup='Watch';a.colorCode='001';a.marketplaces={wb:{price:370,payout:137.75,tax:14.8},ozon:{price:400,payout:200,tax:16}};a.labelPdf={name:'Этикетка.pdf',data:'data:application/pdf;base64,JVBERi0='};a.history=[{date:'saved',markets:a.marketplaces}];b.name='Чёрная подставка';const database={schema:1,id:'original',revision:8,products:[a,b],templates:[createTemplate(a,'Шаблон')]};const records=[{id:'one',owner:'original:'+a.id,name:'Модель.3mf',category:'model',createdAt:'2026-10-18T10:00:00Z',blob:new Blob([new Uint8Array([0,255,13,10])],{type:'application/octet-stream'})},{id:'two',owner:'original:'+b.id,name:'Фото.png',category:'source-ozon',createdAt:'2026-10-18T11:00:00Z',blob:new Blob(['original-photo-bytes'],{type:'image/png'})},{id:'three',owner:'original:'+a.id,name:'Фото.png',category:'source-wb',createdAt:'2026-10-18T11:00:00Z',blob:new Blob(['WB-photo'],{type:'image/png'})}];return {database,records};}
 test('full archive restores all products, templates, history, PDFs and exact binary files with correct owners',async()=>{const {database,records}=fixture();const zip=await createFullBackup(database,records),parsed=await parseFullBackup(zip);assert.equal(parsed.database.products.length,2);assert.equal(parsed.database.templates[0].name,'Шаблон');assert.deepEqual(parsed.database.products[0].marketplaces,database.products[0].marketplaces);assert.deepEqual(parsed.database.products[0].history,database.products[0].history);assert.deepEqual(parsed.database.products[0].labelPdf,database.products[0].labelPdf);assert.equal(parsed.files.length,3);for(let i=0;i<records.length;i++){assert.equal(parsed.files[i].name,records[i].name);assert.equal(parsed.files[i].category,records[i].category);assert.equal(parsed.files[i].blob.type,records[i].blob.type);assert.deepEqual(new Uint8Array(await parsed.files[i].blob.arrayBuffer()),new Uint8Array(await records[i].blob.arrayBuffer()));}const staged=stageFullRestore(parsed);assert.notEqual(staged.database.id,database.id);for(let i=0;i<records.length;i++){assert.equal(staged.records[i].owner,staged.database.id+':'+parsed.files[i].productId);assert.notEqual(staged.records[i].id,records[i].id);}assert.equal(parsed.database.id,'original');});
@@ -260,4 +260,58 @@ test('full archives accept a valid database larger than 20 MiB without changing 
  const restored=await parseFullBackup(await makeZip([...entries].map(([name,blob])=>({name,blob}))));
  assert.equal(restored.database.id,database.id);
  assert.equal(restored.files.length,records.length);
+});
+
+for(const mode of ['full','costs','new-skus']){
+ test(mode+' checks the selected inventory and restores exact models including plates',async()=>{
+  const {database,records}=fixture();
+  const product=database.products[0];
+  product.sku='fixture-a';
+  database.products[1].sku='fixture-b';
+  product.printModel={ownerId:product.id,fileId:'one'};
+  const plate=new Uint8Array(2**21+17);plate[plate.length-1]=37;
+  records.push({...records[0],name:'plate.3mf',id:'plate',blob:new Blob([plate]),plateQuantity:3});
+  const zip=await createFullBackup(database,records,{mode});
+  assert.equal(await verifyCreatedBackup(zip,mode,database,records),2);
+  const parsed=await parseFullBackup(zip);
+  const localDatabase={schema:1,id:'empty',products:[{...blankProduct(),sku:'different'}],templates:[]};
+  const restored=stageFullRestore(parsed,mode==='new-skus'?{localDatabase}:{});
+  const files=restored.records.filter(file=>file.category==='model');
+  assert.equal(files.length,2);
+  for(const record of records.filter(r=>r.category==='model')){
+   const actual=files.find(f=>f.name===record.name);
+   assert.equal(actual.plateQuantity,record.plateQuantity);
+   assert.deepEqual(await actual.blob.arrayBuffer(),await record.blob.arrayBuffer());
+  }
+  await assert.rejects(verifyCreatedBackup(zip,mode==='full'?'costs':'full',database,records),/Режим/);
+  const other=[...records];
+  other[0]={...records[0],blob:new Blob([new Uint8Array([0,254,13,10])])};
+  await assert.rejects(verifyCreatedBackup(zip,mode,database,other),/отличается от оригинала/);
+  await assert.rejects(verifyCreatedBackup(zip,mode,database,records.slice(0,-1)),/Количество моделей/);
+  await assert.rejects(verifyCreatedBackup(zip.slice(0,-10),mode,database,records));
+  await assert.rejects(verifyCreatedBackup(zip,mode,database,records,{signal:AbortSignal.abort()}),{name:'AbortError'});
+ });
+}
+test('missing selected model or zero-length model blocks cloud replacement before upload',async()=>{
+ const {database,records}=fixture();
+ const product=database.products[0];
+ product.printModel={ownerId:product.id,fileId:'one'};
+ for(const mode of ['full','new-skus']){
+  const missing=await createFullBackup(database,[],{mode});
+  await assert.rejects(verifyCreatedBackup(missing,mode,database,[]),/Не найдена модель/);
+  const empty=[{...records[0],blob:new Blob([])}];
+  const zip=await createFullBackup(database,empty,{mode});
+  await assert.rejects(verifyCreatedBackup(zip,mode,database,empty),/пустая модель/);
+ }
+});
+test('model transfer warns about automatic recovery when an article is blank or ambiguous',()=>{
+ const {database,records}=fixture();
+ const [a,b]=database.products;
+ a.sku='';
+ assert.match(modelRestoreWarning('new-skus',database,records),/полный бэкап/);
+ a.sku='code';b.sku=' CODE ';
+ assert.match(modelRestoreWarning('new-skus',database,records),/повторяющиеся/);
+ assert.equal(modelRestoreWarning('full',database,records),'');
+ b.sku='';
+ assert.equal(modelRestoreWarning('new-skus',database,records),'');
 });

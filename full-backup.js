@@ -71,6 +71,65 @@ export async function parseFullBackup(blob,{onProgress=()=>{},signal}={}){
  signal?.throwIfAborted();
  return {database,files,replaceAll,...(accessEnvelope&&{accessEnvelope})};
 }
+// The selective importer needs an unambiguous article to attach a model on another device.
+export function modelRestoreWarning(mode,database,records){
+ if(mode!==newSkuBackupMode)return '';
+ const owners=new Set(planNewSkuImport(database,{products:[]}).filter(row=>row.importModels).map(row=>row.source.id));
+ const missing=database.products.filter(product=>!owners.has(product.id));
+ const modelOwners=new Set(records.filter(file=>file.category==='model').map(file=>file.owner));
+ const count=missing.filter(product=>modelOwners.has(database.id+':'+product.id)).length;
+ return count?'У товаров с моделями есть пустые или повторяющиеся артикулы ('+count+'). Файлы в ZIP сохранены, но для автоматического восстановления всех моделей нужен полный бэкап.':'';
+}
+
+// Read the generated ZIP through the same parser as restore. Compare against
+// the source inventory collected before packing, not just against the ZIP manifest.
+export async function verifyCreatedBackup(zip,mode,database,records,{signal,onProgress=()=>{}}={}){
+ const parsed=await parseFullBackup(zip,{signal,onProgress});
+ const ids=new Set(parsed.database.products.map(product=>product.id));
+ if(backupMode(parsed.database)!==mode||parsed.database.id!==database.id||
+    ids.size!==database.products.length||database.products.some(product=>!ids.has(product.id)))
+  throw Error('Режим или список товаров в ZIP не совпадает с исходными данными.');
+ const models=new Map();
+ for(const file of parsed.files){
+  if(file.category!=='model')continue;
+  if(!file.fileId||models.has(file.fileId)||!file.blob.size)
+   throw Error('В архиве пустая модель или повторяется идентификатор файла. Проверьте модели товаров.');
+  models.set(file.fileId,file);
+ }
+ if(mode!=='costs')for(const product of database.products){
+  const ref=product.printModel;
+  if(!ref)continue;
+  const file=models.get(ref.fileId);
+  if(!file||file.productId!==ref.ownerId||file.plateQuantity)
+   throw Error('Не найдена модель для печати товара «'+(product.sku||product.name||product.id)+'». Проверьте «Файлы товара».');
+ }
+ const expected=records.filter(record=>record.category==='model');
+ if(expected.length!==models.size)throw Error('Количество моделей в ZIP отличается от исходного.');
+ const chunk=2**21;
+ let done=0;
+ const total=expected.reduce((sum,r)=>sum+r.blob.size,0);
+ for(const record of expected){
+  const file=models.get(record.id);
+  if(!file||record.owner!==database.id+':'+file.productId||file.name!==(record.name||'file')||
+     file.blob.size!==record.blob.size||(file.plateQuantity??1)!==(record.plateQuantity??1))
+   throw Error('Не совпадает описание модели «'+record.name+'» в архиве.');
+  models.delete(record.id);
+  for(let offset=0;offset<record.blob.size;offset+=chunk){
+   signal?.throwIfAborted();
+   const [source,copy]=await Promise.all([record.blob,file.blob].map(async blob=>
+    new Uint8Array(await blob.slice(offset,offset+chunk).arrayBuffer())));
+   signal?.throwIfAborted();
+   if(source.length!==copy.length||source.length!==Math.min(chunk,record.blob.size-offset))
+    throw Error('Не удалось полностью прочитать модель «'+record.name+'».');
+   for(let i=0;i<source.length;i++)if(source[i]!==copy[i])
+    throw Error('Содержимое модели «'+record.name+'» в ZIP отличается от оригинала.');
+   done+=source.length;
+   onProgress({stage:'Сверяем модели с оригиналами',done,total,unit:'bytes'});
+  }
+ }
+ signal?.throwIfAborted();
+ return expected.length;
+}
 export function stageFullRestore(parsed,{localDatabase,modelUpdates}={}){
  if(backupMode(parsed.database)===newSkuBackupMode){
   if(!localDatabase)throw Error('Для переноса новых артикулов нужна текущая база.');

@@ -1,4 +1,4 @@
-import {retainedHistory,rotationSummary} from './backup-rotation.js?v=0.2.581';
+import {retainedHistory,rotationSummary} from './backup-rotation.js?v=0.2.582';
 import {waitForBackupTask} from './backup-cancel.js?v=0.2.392';
 const API='https://www.googleapis.com/drive/v3/files';
 const UPLOAD='https://www.googleapis.com/upload/drive/v3/files';
@@ -48,44 +48,51 @@ export async function findDriveBackup(token,{fetcher=fetch,fileId='',signal,mode
   throw Error('Файл Google Drive не соответствует выбранному режиму резервного копирования.');
  return file;
 }
-// Only the revision observed before this upload is eligible. Never delete a file or a pinned version.
-async function retirePrevious(existing,file,headers,fetcher,signal,warningsOnly=false){
- if(!existing)return;
+// Only retire the observed unpinned revision of this exact file.
+async function retirePrevious(existing,latest,{headers,fetcher,signal,mode}){
  const old=existing.headRevisionId;
- if(!old||!file.headRevisionId||file.headRevisionId===old)return 'Смена версии не подтверждена. Предыдущая версия не удалялась.';
- const url=API+'/'+encodeURIComponent(file.id)+'/revisions/'+encodeURIComponent(old);
- try{
-  const response=await fetcher(url+'?fields=id,keepForever',{headers,signal});
-  if(response.status===404)return;
-  const revision=await (await check(response)).json();
-  if(revision.id!==old)throw Error();
-  if(revision.keepForever)return 'Предыдущая версия закреплена в Google Drive и оставлена на диске.';
-  const deleted=await fetcher(url,{method:'DELETE',headers,signal});
-  if(!deleted.ok&&deleted.status!==404)throw Error();
-  if(!warningsOnly)return 'Предыдущая версия удалена.';
- }catch{return 'Не удалось подтвердить удаление предыдущей версии.';}
+ const url=API+'/'+encodeURIComponent(latest.id)+'/revisions/'+encodeURIComponent(old);
+ const response=await fetcher(url+'?fields=id,keepForever',{headers,signal,cache:'no-store'});
+ if(response.status===404)return;
+ const revision=await (await check(response)).json();
+ if(revision.id!==old||typeof revision.keepForever!=='boolean')throw Error('Не удалось проверить предыдущую версию.');
+ if(revision.keepForever)return 'Предыдущая версия закреплена в Google Drive и оставлена на диске.';
+ signal?.throwIfAborted();
+ const etag=response.headers.get('ETag');
+ const deleted=await fetcher(url,{method:'DELETE',headers:etag?{...headers,'If-Match':etag}:headers,signal});
+ if(!deleted.ok&&deleted.status!==404)throw Error('Не удалось удалить предыдущую версию.');
+ if(mode!=='new-skus')return 'Предыдущая версия удалена.';
 }
 const historyTag='new-skus-history-v1';
-const [modelsTag,modelsName]=driveModes['new-skus'];
+const safetyTag=mode=>mode==='new-skus'?historyTag:mode+'-safety-v1';
 const validHash=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 const validId=value=>typeof value==='string'&&/^[a-zA-Z0-9_-]{1,110}$/.test(value);
-const historyName=date=>modelsName.slice(0,-4)+' — '+date.replaceAll(':','-')+'.zip';
+function snapshotName(mode,date){
+ const suffix=mode==='new-skus'?'':' — до замены';
+ return driveMode(mode)[1].slice(0,-4)+suffix+' — '+date.replaceAll(':','-')+'.zip';
+}
 
-function modelEntry(file,sourceId){
+function driveEntry(file,mode,sourceId){
+ const [tag,name]=driveMode(mode);
  const meta=file?.appProperties,date=file?.modifiedTime,size=Number(file?.size),sha256=file?.sha256Checksum;
  if(!validId(file?.id)||file.trashed!==false||file.ownedByMe!==true||file.shared!==false||
     file.mimeType!=='application/zip'||!Number.isSafeInteger(size)||size<=0||
-    !validHash(sha256)||!Number.isFinite(Date.parse(date))||!file.headRevisionId)return null;
+    !validHash(sha256)||!Number.isFinite(Date.parse(date))||!validId(file.headRevisionId)||
+    typeof file.version!=='string'||!/^\d+$/.test(file.version))return null;
+ if(meta?.modelCount!==undefined&&(typeof meta.modelCount!=='string'||!/^(0|[1-9]\d*)$/.test(meta.modelCount)))return null;
  if(sourceId){
   // Bind each snapshot to its generated id as well as the current file. A user copy can inherit appProperties.
-  if(file.starred||file.description||meta?.workshopBackup!==historyTag||meta.sourceId!==sourceId||file.id===sourceId||meta.historyId!==file.id||
-     meta.date!==date||file.name!==historyName(date)||meta.size!==String(size)||meta.sha256!==sha256||!validHash(meta.content))return null;
+  if(file.starred!==false||file.description||meta?.workshopBackup!==safetyTag(mode)||meta.sourceId!==sourceId||file.id===sourceId||meta.historyId!==file.id||
+     meta.date!==date||file.name!==snapshotName(mode,date)||meta.size!==String(size)||meta.sha256!==sha256||
+     mode==='new-skus'&&!validHash(meta.content))return null;
  }else{
-  if(meta?.workshopBackup!==modelsTag||file.name!==modelsName)return null;
-  // Pre-rotation files have only the mode tag.
-  if(('content' in meta||'sha256' in meta)&&(!validHash(meta.content)||meta.sha256!==sha256))return null;
+  if(meta?.workshopBackup!==tag||file.name!==name)return null;
+  // Legacy files have only the mode tag. Never accept a partially missing integrity label.
+  if(('content' in meta||'sha256' in meta||'modelCount' in meta)&&
+     (meta.sha256!==sha256||mode==='new-skus'&&!validHash(meta.content)))return null;
  }
- return {id:file.id,date,size,sha256,content:meta.content||sha256,revision:file.headRevisionId,version:file.version};
+ return {id:file.id,date,size,sha256,content:meta.content||sha256,modelCount:meta.modelCount,
+  revision:file.headRevisionId,version:file.version};
 }
 
 async function listModelHistory(sourceId,{headers,fetcher,signal}){
@@ -96,7 +103,7 @@ async function listModelHistory(sourceId,{headers,fetcher,signal}){
   const result=await (await check(await fetcher(API+'?'+params,{headers,signal}),'Поиск предыдущих копий')).json();
   if(result.incompleteSearch||!Array.isArray(result.files)||pages.has(result.nextPageToken))throw Error('Google Drive вернул неполную историю копий.');
   for(const file of result.files){
-   const entry=modelEntry(file,sourceId);
+   const entry=driveEntry(file,'new-skus',sourceId);
    if(entry)history.set(entry.id,entry);
   }
   if(!result.nextPageToken)break;
@@ -106,100 +113,157 @@ async function listModelHistory(sourceId,{headers,fetcher,signal}){
  return [...history.values()];
 }
 
-async function copyModelBackup(previous,{headers,fetcher,signal}){
+async function copyBackup(previous,{headers,fetcher,signal,mode}){
  const generated=await (await check(await fetcher(API+'/generateIds?count=1',{headers,signal}),'Получение ID копии')).json();
  const id=generated.ids?.[0],{date,sha256,size,content}=previous;
  if(!validId(id)||id===previous.id)throw Error('Google Drive не выдал новый ID копии.');
- const appProperties={workshopBackup:historyTag,historyId:id,sourceId:previous.id,date,sha256,size:String(size),content};
+ const appProperties={workshopBackup:safetyTag(mode),historyId:id,sourceId:previous.id,date,sha256,size:String(size),modelCount:previous.modelCount};
+ if(mode==='new-skus')appProperties.content=content;
  const response=await fetcher(API+'/'+previous.id+'/copy?fields='+driveFields,{method:'POST',signal,
   headers:{...headers,'Content-Type':'application/json; charset=UTF-8'},
-  body:JSON.stringify({id,name:historyName(date),modifiedTime:date,description:'',starred:false,parents:['root'],appProperties})});
- const copy=modelEntry(await (await check(response,'Сохранение предыдущей копии')).json(),previous.id);
- if(!copy||copy.id!==id||copy.size!==size||copy.sha256!==sha256||copy.date!==date||copy.content!==content)
+  body:JSON.stringify({id,name:snapshotName(mode,date),modifiedTime:date,description:'',starred:false,parents:['root'],appProperties})});
+ const copy=driveEntry(await (await check(response,'Сохранение предыдущей копии')).json(),mode,previous.id);
+ if(!copy||copy.id!==id||copy.size!==size||copy.sha256!==sha256||copy.date!==date||copy.content!==content||copy.modelCount!==previous.modelCount)
   throw Error('Google Drive не подтвердил размер, SHA-256 или свойства предыдущей копии. Текущий файл не заменён.');
  return copy;
 }
 
-async function verifyModelEntry(entry,sourceId,{headers,fetcher,signal}){
- const response=await check(await fetcher(API+'/'+entry.id+'?fields='+driveFields,{headers,signal}),'Проверка версии копии');
- const current=modelEntry(await response.json(),sourceId);
+async function verifyEntry(entry,sourceId,{headers,fetcher,signal,mode}){
+ const response=await check(await fetcher(API+'/'+entry.id+'?fields='+driveFields,{headers,signal,cache:'no-store'}),'Проверка версии копии');
+ const current=driveEntry(await response.json(),mode,sourceId);
  if(!current||Object.keys(entry).some(key=>entry[key]!==current[key]))throw Error('Файл Google Drive изменён во время копирования.');
  return response.headers.get('ETag');
 }
 
-async function cleanModelHistory(latest,history,now,request,{unchanged=false,existing,file,snapshot}={}){
- const remaining=new Set(history),{headers,fetcher,signal}=request;
+function recoveryHint(mode,snapshot){
+ return 'Предыдущую копию ищите в корне «Моего диска» Google Drive по имени «'+snapshotName(mode,snapshot.date)+'».';
+}
+
+async function cleanPrevious(latest,history,now,request,{existing,snapshot}){
+ const remaining=new Set(history),{headers,fetcher,signal,mode}=request;
+ const rotate=mode==='new-skus';
  let warning='';
  try{
-  const keep=retainedHistory(latest,history,now);
+  const keep=rotate?retainedHistory(latest,history,now):new Set();
   if(existing){
-   await verifyModelEntry(latest,null,request);
-   await verifyModelEntry(snapshot,latest.id,request);
-   warning=await retirePrevious(existing,file,headers,fetcher,signal,true);
+   await verifyEntry(snapshot,latest.id,request);
+   await verifyEntry(latest,null,request);
+   warning=await retirePrevious(existing,latest,request);
   }
   for(const entry of history){
    if(keep.has(entry))continue;
    signal?.throwIfAborted();
-   await verifyModelEntry(latest,null,request);
    // Deleting a file also deletes all of its revisions. Leave pinned or manually versioned copies alone.
-   const versions=await (await check(await fetcher(API+'/'+entry.id+'/revisions?fields=nextPageToken,revisions(id,keepForever)',{headers,signal}))).json();
+   const versions=await (await check(await fetcher(API+'/'+entry.id+'/revisions?fields=nextPageToken,revisions(id,keepForever)',{headers,signal,cache:'no-store'}))).json();
    if(versions.nextPageToken||versions.revisions?.length!==1||versions.revisions[0].id!==entry.revision||
       versions.revisions[0].keepForever!==false)throw Error('Версия архива защищена или изменена.');
-   const etag=await verifyModelEntry(entry,latest.id,request);
+   await verifyEntry(latest,null,request);
+   const etag=await verifyEntry(entry,latest.id,request);
+   signal?.throwIfAborted();
    await check(await fetcher(API+'/'+entry.id,{method:'DELETE',signal,headers:etag?{...headers,'If-Match':etag}:headers}));
    remaining.delete(entry);
   }
  }catch{
-  warning=[warning,'Не удалось подтвердить очистку истории Google Drive.'].filter(Boolean).join(' ');
+  warning=[warning,'Не удалось подтвердить очистку истории Google Drive.',snapshot&&recoveryHint(mode,snapshot)].filter(Boolean).join(' ');
  }
- return rotationSummary(latest,[...remaining],{unchanged,warning});
+ return rotate?rotationSummary(latest,[...remaining],{warning}):warning;
 }
 
 export async function uploadDriveBackup(blob,token,{fetcher=fetch,onProgress=()=>{},fileId='',signal,mode='full',rotation}={}){
  signal?.throwIfAborted();
  const [tag,name]=driveMode(mode);
  const headers=auth(token),existing=await findDriveBackup(token,{fetcher,fileId,signal,mode});
- const request={headers,fetcher,signal},rotate=mode==='new-skus'&&rotation;
- const appProperties={workshopBackup:tag};
+ const request={headers,fetcher,signal,mode},rotate=mode==='new-skus';
+ const {content,sha256,now,modelCount}=rotation||{};
+ if(!blob.size||!validHash(sha256)||rotate&&!validHash(content)||!Number.isFinite(Date.parse(now))||
+    !Number.isSafeInteger(modelCount)||modelCount<0)throw Error('Не удалось проверить SHA-256 или параметры архива.');
+ const appProperties={workshopBackup:tag,sha256,modelCount:String(modelCount)};
+ if(rotate)appProperties.content=content;
  let history=[],snapshot;
- if(rotate){
-  const {content,sha256,now}=rotation;
-  if(!blob.size||!validHash(sha256)||!validHash(content)||!Number.isFinite(Date.parse(now)))throw Error('Не удалось проверить параметры архива с моделями.');
-  Object.assign(appProperties,{content,sha256});
-  if(existing){
-   const previous=modelEntry(existing);
-   if(!previous)throw Error('Не удалось подтвердить владельца, закрытый доступ, имя или SHA-256 текущей копии Google Drive. Файл не заменён.');
+ if(existing){
+  const previous=driveEntry(existing,mode);
+  if(!previous)throw Error('Не удалось подтвердить владельца, закрытый доступ, имя или SHA-256 текущей копии Google Drive. Файл не заменён.');
+  if(rotate){
    history=await listModelHistory(previous.id,request);
    if(previous.content===content||previous.sha256===sha256){
+    if(previous.modelCount!==undefined&&previous.modelCount!==appProperties.modelCount)
+     throw Error('Количество моделей не совпадает с меткой Google Drive. Предыдущая копия сохранена.');
+    await verifyEntry(previous,null,request);
     onProgress(blob.size,blob.size);
-    return {...existing,cleanup:await cleanModelHistory(previous,history,now,request,{unchanged:true})};
+    return {...existing,cleanup:rotationSummary(previous,history,{unchanged:true})};
    }
    snapshot=history.find(entry=>entry.sha256===previous.sha256&&entry.size===previous.size&&entry.date===previous.date&&entry.content===previous.content);
-   if(snapshot)await verifyModelEntry(snapshot,previous.id,request);
-   else{snapshot=await copyModelBackup(previous,request);history.push(snapshot);}
-   await verifyModelEntry(previous,null,request);
   }
+  if(mode!=='costs'&&modelCount===0&&previous.modelCount!=='0')
+   throw Error('Новый архив без моделей. Предыдущая копия Google Drive сохранена.');
+  if(!snapshot){snapshot=await copyBackup(previous,request);history.push(snapshot);}
+  await verifyEntry(snapshot,previous.id,request);
+  await verifyEntry(previous,null,request);
  }
  signal?.throwIfAborted();
- const fields=rotate?driveFields:'id,name,size,modifiedTime,headRevisionId';
- const started=await check(await fetcher(UPLOAD+(existing?'/'+encodeURIComponent(existing.id):'')+'?uploadType=resumable&fields='+fields,{signal,method:existing?'PATCH':'POST',headers:{...headers,'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':'application/zip','X-Upload-Content-Length':String(blob.size)},body:JSON.stringify({name,mimeType:'application/zip',appProperties})}),'Начало выгрузки');
- const session=started.headers.get('Location');if(!session)throw Error('Google Drive не вернул адрес загрузки');
- const url=new URL(session);if(url.origin!=='https://www.googleapis.com')throw Error('Некорректный адрес загрузки Google Drive');
- const chunkSize=8*1024*1024;let offset=0;onProgress(0,blob.size);
- while(offset<blob.size){signal?.throwIfAborted();const end=Math.min(offset+chunkSize,blob.size);const response=await fetcher(session,{signal,method:'PUT',headers:{...headers,'Content-Type':'application/zip','Content-Range':`bytes ${offset}-${end-1}/${blob.size}`},body:blob.slice(offset,end)});
- if(response.status===308){const range=response.headers.get('Range'),next=range?Number(range.match(/-(\d+)$/)?.[1])+1:0;if(!Number.isSafeInteger(next)||next<=offset||next>end)throw Error('Google Drive не подтвердил передачу части файла');offset=next;onProgress(offset,blob.size);continue;}
- await check(response,'Передача архива');if(end!==blob.size)throw Error('Google Drive завершил загрузку раньше времени');const file=await response.json();if(!file.id||existing&&file.id!==existing.id||Number(file.size)!==blob.size)throw Error('Google Drive не подтвердил сохранение файла');onProgress(blob.size,blob.size);
- if(rotate){
-  const latest=modelEntry(file);
-  if(!latest||latest.sha256!==rotation.sha256||file.appProperties.content!==rotation.content||latest.revision===existing?.headRevisionId)
-   throw Error('Google Drive не подтвердил SHA-256 или новую версию архива. Предыдущие копии оставлены.');
-  return {...file,cleanup:await cleanModelHistory(latest,history,rotation.now,request,{existing,file,snapshot})};
+ let file,latest,commitStarted=false;
+ try{
+  file=await writeBackup(blob,existing,{name,mimeType:'application/zip',appProperties},request,onProgress,async()=>{
+   if(existing){
+    await verifyEntry(snapshot,existing.id,request);
+    await verifyEntry(driveEntry(existing,mode),null,request);
+   }
+   signal?.throwIfAborted();
+   commitStarted=true;
+  });
+  latest=driveEntry(file,mode);
+  if(!latest||existing&&file.id!==existing.id||latest.size!==blob.size||latest.sha256!==sha256||
+     file.appProperties.sha256!==sha256||latest.modelCount!==appProperties.modelCount||
+     rotate&&file.appProperties.content!==content||latest.revision===existing?.headRevisionId||
+     existing&&BigInt(latest.version)<=BigInt(existing.version))
+   throw Error('Google Drive не подтвердил размер, SHA-256 или новую версию архива.');
+  await verifyEntry(latest,null,request);
+  signal?.throwIfAborted();
+ }catch(error){
+  if(snapshot&&error instanceof Error&&error.name!=='AbortError'){
+   const hint=commitStarted?recoveryHint(mode,snapshot):'Замена остановлена до отправки последней части. Проверьте основной файл «'+name+'» в Google Drive.';
+   throw Object.assign(new Error(error.message+' '+hint,{cause:error}),error);
+  }
+  throw error;
  }
- const cleanup=await retirePrevious(existing,file,headers,fetcher,signal);
- return {...file,cleanup};
+ onProgress(blob.size,blob.size);
+ return {...file,cleanup:await cleanPrevious(latest,history,now,request,{existing,snapshot})};
+}
+
+async function writeBackup(blob,existing,metadata,request,onProgress,beforeCommit){
+ const {headers,fetcher,signal}=request;
+ const started=await check(await fetcher(UPLOAD+(existing?'/'+encodeURIComponent(existing.id):'')+'?uploadType=resumable&fields='+driveFields,{
+  signal,method:existing?'PATCH':'POST',headers:{...headers,'Content-Type':'application/json; charset=UTF-8',
+   'X-Upload-Content-Type':'application/zip','X-Upload-Content-Length':String(blob.size)},body:JSON.stringify(metadata)
+ }),'Начало выгрузки');
+ const session=started.headers.get('Location');
+ if(!session)throw Error('Google Drive не вернул адрес загрузки');
+ const url=new URL(session);
+ if(url.origin!=='https://www.googleapis.com')throw Error('Некорректный адрес загрузки Google Drive');
+ const chunkSize=8*1024*1024;
+ let offset=0;
+ onProgress(0,blob.size);
+ while(offset<blob.size){
+  signal?.throwIfAborted();
+  const end=Math.min(offset+chunkSize,blob.size);
+  // A resumable upload may take hours. Check the original again just before the final chunk.
+  if(end===blob.size)await beforeCommit();
+  const response=await fetcher(session,{signal,method:'PUT',headers:{...headers,'Content-Type':'application/zip',
+   'Content-Range':`bytes ${offset}-${end-1}/${blob.size}`},body:blob.slice(offset,end)});
+  if(response.status===308){
+   const range=response.headers.get('Range'),next=range?Number(range.match(/^bytes=0-(\d+)$/)?.[1])+1:0;
+   if(!Number.isSafeInteger(next)||next<=offset||next>end||next===blob.size)throw Error('Google Drive не подтвердил передачу части файла');
+   offset=next;
+   onProgress(offset,blob.size);
+   continue;
+  }
+  await check(response,'Передача архива');
+  if(end!==blob.size)throw Error('Google Drive завершил загрузку раньше времени');
+  return response.json();
  }
  throw Error('Пустой архив нельзя загрузить');
 }
+
 export async function downloadDriveBackup(file,token,{fetcher=fetch,onProgress=()=>{},signal}={}){
  signal?.throwIfAborted();
  const controller=new AbortController();

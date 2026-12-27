@@ -102,8 +102,8 @@ globalThis.fetch=async(url,options={})=>{
  if(url.includes('/revisions/'))return new Response(null,{status:404});
  if(url.includes('/generateIds?'))return Response.json({ids:['history'+revision]});
  if(url.includes('/copy?')){
-  const old=slots.get('new-skus-v1'),metadata=JSON.parse(options.body);
-  const copy={...old.cloud,...metadata,headRevisionId:'history-'+revision};
+  const old=slots.get(new URL(url).pathname.split('/').at(-2)),metadata=JSON.parse(options.body);
+  const copy={...old.cloud,...metadata,version:'1',starred:false,headRevisionId:'history-'+revision};
   slots.set(copy.id,{cloud:copy,binary:old.binary});
   return Response.json(copy);
  }
@@ -118,7 +118,7 @@ globalThis.fetch=async(url,options={})=>{
  }
  if(options.method==='PUT'){
   binary=options.body;
-  cloud={...pending,sha256Checksum:await digest(binary),headRevisionId:'r'+(++revision),ownedByMe:true,shared:false,trashed:false,id:pending.appProperties.workshopBackup,size:String(binary.size),modifiedTime:new Date().toISOString()};
+  cloud={...pending,sha256Checksum:await digest(binary),headRevisionId:'r'+(++revision),version:String(revision),starred:false,ownedByMe:true,shared:false,trashed:false,id:pending.appProperties.workshopBackup,size:String(binary.size),modifiedTime:new Date().toISOString()};
   slots.set(cloud.id,{cloud,binary});return Response.json(cloud);
  }
  if(url.startsWith('https://www.googleapis.com/drive/v3/files?')){
@@ -178,6 +178,7 @@ assert.equal(localDownloads,0);
 const {saveDisk,forgetDisk}=await import('../photo-batch-ui.js?v=0.2.572');
 const googleFetch=globalThis.fetch;
 let diskZip,diskPath,diskFile,failed='';
+const liveFiles=new Map();
 saveDisk('synthetic-disk',false);
 try{
  globalThis.fetch=async(url,options)=>{
@@ -185,7 +186,20 @@ try{
    const path=new URL(url).searchParams.get('path');
    if(failed==='disk')return new Response(null,{status:401});
    if(url.includes('/upload?')){diskPath=path;return Response.json({href:'https://upload.disk.yandex.net/fixture'});}
-   if(diskFile?.path==='disk:'+path){
+   if(url.includes('/move?')){
+    const from=new URL(url).searchParams.get('from');
+    assert.match(from,/^\/workshop-.*\.tmp$/);
+    assert.equal(diskFile.path,'disk:'+from);
+    assert.equal(liveFiles.has(path),false);
+    diskPath=path;
+    diskFile.path='disk:'+path;
+    diskFile.name=path.slice(1);
+    liveFiles.delete(from);
+    liveFiles.set(path,diskFile);
+    return new Response(null,{status:201});
+   }
+   if(liveFiles.has(path)){
+    diskFile=liveFiles.get(path);
     if(options.method==='PATCH')Object.assign(diskFile,JSON.parse(options.body));
     return Response.json(diskFile);
    }
@@ -194,6 +208,7 @@ try{
   if(url==='https://upload.disk.yandex.net/fixture'){
    diskZip=options.body;
    diskFile={type:'file',resource_id:'fixture',path:'disk:'+diskPath,name:diskPath.slice(1),modified:new Date().toISOString(),size:diskZip.size,sha256:await digest(diskZip)};
+   liveFiles.set(diskPath,diskFile);
    return new Response(null,{status:201});
   }
   return failed==='google'?new Response(null,{status:503}):googleFetch(url,options);
@@ -207,6 +222,7 @@ try{
   const result=document.querySelector('.backup-result');
   assert.ok(result?.open);
   assert.equal(result.querySelectorAll('[data-result=error]').length,failed?1:0,result.textContent);
+  for(const row of result.querySelectorAll('[data-result=saved]'))assert.match(row.textContent,/SHA-256.*Моделей — [1-9]/);
   if(document.querySelector('[data-backup-mode]:checked').value==='new-skus')
    for(const row of result.querySelectorAll('[data-result=saved]'))assert.match(row.textContent,/МСК.*Сохранено копий — 1 из 7/);
   assert.match(result.textContent,failed?/частично/:/Копия сохранена/);
@@ -220,7 +236,7 @@ try{
  assert.match(status(),/Google Drive — сохранено.*Яндекс Диск — сохранено/);
  assert.deepEqual(await diskZip.arrayBuffer(),await binary.arrayBuffer());
  assert.equal((await parseFullBackup(diskZip)).database.backupMode,'full');
- const fullPath=diskPath,fullZip=slots.get('full-v1').binary;
+ const fullPath=diskPath,fullZip=slots.get('full-v1').binary,fullDiskHash=liveFiles.get(fullPath).sha256;
  // Model a legacy copy without the fingerprint, so both destinations receive the new ZIP.
  const legacy=slots.get('new-skus-v1').cloud;
  legacy.appProperties={workshopBackup:'new-skus-v1'};
@@ -231,6 +247,7 @@ try{
  await upload();
  assert.match(status(),/Google Drive — сохранено.*Яндекс Диск — сохранено/);
  assert.notEqual(diskPath,fullPath);
+ assert.equal(liveFiles.get(fullPath).sha256,fullDiskHash);
  assert.equal(slots.get('full-v1').binary,fullZip);
  assert.deepEqual(await diskZip.arrayBuffer(),await slots.get('new-skus-v1').binary.arrayBuffer());
  assert.equal((await parseFullBackup(diskZip)).database.backupMode,'new-skus');

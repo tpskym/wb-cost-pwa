@@ -50,13 +50,16 @@ async function digest(blob,signal,progress){
 
 // Compare the exported data and attachments, ignoring the ZIP creation time and
 // changes to the local database revision unrelated to models or costs.
-export async function rotationInfo(zip,{database,files,blobs},{signal,onProgress=()=>{}}={}){
- const {updatedAt,revision,...data}=database;
- const payload=new Blob([JSON.stringify([data,files]),...blobs]);
- const total=zip.size+payload.size;
+export async function rotationInfo(zip,snapshot,{signal,onProgress=()=>{},modelCount=0}={}){
+ let payload;
+ if(snapshot){
+  const {updatedAt,revision,...data}=snapshot.database;
+  payload=new Blob([JSON.stringify([data,snapshot.files]),...snapshot.blobs]);
+ }
+ const total=zip.size+(payload?.size||0);
  let done=0;
  const progress=n=>onProgress({stage:'Проверяем содержимое и контрольную сумму ZIP',done:done+=n,total,unit:'bytes'});
- const content=await digest(payload,signal,progress);
+ const content=payload?await digest(payload,signal,progress):undefined;
  const sha256=await digest(zip,signal,progress);
- return {content,sha256,now:new Date().toISOString()};
+ return {content,sha256,modelCount,now:new Date().toISOString()};
 }

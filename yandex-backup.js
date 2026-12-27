@@ -1,4 +1,4 @@
-import {retainedHistory,rotationSummary} from './backup-rotation.js?v=0.2.581';
+import {retainedHistory,rotationSummary} from './backup-rotation.js?v=0.2.582';
 
 const historyDir='/Мастерская — история артикулов и моделей';
 const digest=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
@@ -22,7 +22,9 @@ function readEntry(file,path,kind){
   Number.isFinite(Date.parse(p.backupDate));
  // The previous release wrote no properties. A stale marker cannot establish content equality.
  const date=new Date(marked?p.backupDate:file.modified).toISOString();
- return {date,content:marked?p.content:sha256,size,sha256,id,path,marked};
+ const modelCount=marked&&/^(0|[1-9]\d*)$/.test(p.modelCount)&&Number.isSafeInteger(Number(p.modelCount))
+  ?Number(p.modelCount):undefined;
+ return {date,content:marked?p.content:sha256,size,sha256,id,path,marked,modelCount};
 }
 
 function historyEntry(file){
@@ -31,6 +33,7 @@ function historyEntry(file){
   const entry=readEntry(file,path,'models-history-v1');
   const suffix=file.custom_properties?.historySuffix??'';
   if(typeof suffix!=='string'||(suffix!==''&&!/^-[1-9][0-9]{0,8}$/.test(suffix)))return;
+  if(file.custom_properties?.modelCount!==undefined&&entry.modelCount===undefined)return;
   if(entry.marked&&historyPath(entry,suffix)===path)return entry;
  }catch{} // Foreign or incomplete metadata never makes a file eligible for deletion.
 }
@@ -89,6 +92,7 @@ export async function uploadDiskBackup(zip,token,{mode='full',rotation,signal,fe
  }
  async function tag(target,file,entry,kind,suffix=''){
   const props={workshop:kind,sourceId:file.resource_id,backupDate:entry.date,content:entry.content,zipSha:entry.sha256};
+  if(entry.modelCount!==undefined)props.modelCount=String(entry.modelCount);
   if(suffix)props.historySuffix=suffix;
   await mutate('PATCH',{path:target},'',props);
   const updated=verifiedFile(await get(target),target,entry);
@@ -125,12 +129,13 @@ export async function uploadDiskBackup(zip,token,{mode='full',rotation,signal,fe
    const copy=verifiedFile(await get(target),target,entry);
    saved=await tag(target,copy,entry,'models-history-v1',suffix);
   }
-  await confirmLatest(entry);
   return saved;
  }
  async function confirmLatest(entry){
   const current=verifiedFile(await get(path),path,entry);
-  if(current.resource_id!==entry.id)throw Error('Текущий архив на Яндекс Диске изменился.');
+  const fresh=readEntry(current,path,kind);
+  if((!fresh.marked&&Object.keys(current.custom_properties||{}).length)||fresh.id!==entry.id||fresh.marked!==entry.marked||fresh.content!==entry.content||
+     fresh.date!==entry.date||fresh.modelCount!==entry.modelCount)throw Error('Текущий архив на Яндекс Диске изменился.');
  }
  async function list(occupied){
   const entries=[];
@@ -159,6 +164,7 @@ export async function uploadDiskBackup(zip,token,{mode='full',rotation,signal,fe
    history=await list();
    if(preserved&&!history.some(e=>e.id===preserved.id&&e.path===preserved.path&&e.content===preserved.content&&e.size===preserved.size))
     throw Error('Копия ещё не появилась в истории.');
+   if(unchanged)return rotationSummary(latest,history,{unchanged});
    const keep=retainedHistory(latest,history,rotation.now);
    for(const entry of history){
     if(keep.has(entry))continue;
@@ -167,7 +173,7 @@ export async function uploadDiskBackup(zip,token,{mode='full',rotation,signal,fe
     const file=await get(entry.path);
     const fresh=historyEntry(file);
     if(fresh?.id!==entry.id||fresh.path!==entry.path||fresh.size!==entry.size||
-       fresh.content!==entry.content||!/^[a-f0-9]{32}$/.test(file.md5))
+       fresh.content!==entry.content||fresh.modelCount!==entry.modelCount||!/^[a-f0-9]{32}$/.test(file.md5))
      throw Error('Файл истории изменился.');
     // Disk checks md5 again on the server. Keep the trash as a recovery option.
     await mutate('DELETE',{path:entry.path,md5:file.md5,permanently:false});
@@ -179,37 +185,96 @@ export async function uploadDiskBackup(zip,token,{mode='full',rotation,signal,fe
   }
   return rotationSummary(latest,history,{unchanged,warning});
  }
- // Never overwrite a shared file with private workshop data.
+ const rotate=mode==='new-skus';
+ const kind=rotate?'models-current-v1':'full-current-v1';
+ if(!digest(rotation?.sha256)||(rotate&&!digest(rotation.content))||
+    !Number.isSafeInteger(zip.size)||zip.size<=0||!Number.isSafeInteger(rotation.modelCount)||
+    rotation.modelCount<0||!Number.isFinite(Date.parse(rotation.now)))
+  throw Error('Не удалось проверить контрольные суммы архива и количество моделей.');
+ const next={size:zip.size,sha256:rotation.sha256,content:rotate?rotation.content:rotation.sha256,
+  date:new Date(rotation.now).toISOString(),modelCount:rotation.modelCount};
  const previous=await get(path);
  if(previous&&(previous.type!=='file'||!privateResource(previous)))throw Error('На Яндекс Диске это имя занято папкой или общедоступным файлом.');
- const rotate=mode==='new-skus'&&rotation;
- let next,preserved;
- if(rotate){
-  if(!digest(rotation.sha256)||!digest(rotation.content))throw Error('Не удалось проверить контрольные суммы архива.');
-  next={size:zip.size,sha256:rotation.sha256,content:rotation.content,date:new Date(rotation.now).toISOString()};
-  if(previous){
-   const last=readEntry(previous,path,'models-current-v1');
-   if(last.sha256===next.sha256&&last.size===next.size){
-    const current=last.marked?last:await tag(path,previous,{...last,content:next.content},'models-current-v1');
-    return finish(current,true);
-   }
-   if(last.marked&&last.content===next.content)return finish(last,true);
-   preserved=await preserve(last);
+ const last=previous&&readEntry(previous,path,kind);
+ if(last){
+  if(!last.marked&&Object.keys(previous.custom_properties||{}).length)
+   throw Error('Метка текущей копии Яндекс Диска изменилась. Проверьте файл.');
+  if(next.modelCount===0&&last.modelCount!==0)
+   throw Error('Архив без моделей не может заменить прежнюю копию Яндекс Диска. Проверьте модели.');
+  const identical=last.sha256===next.sha256&&last.size===next.size;
+  if(identical||(rotate&&last.marked&&last.content===next.content)){
+   if(last.modelCount!==undefined&&last.modelCount!==next.modelCount)
+    throw Error('Количество моделей не совпадает с меткой Яндекс Диска.');
+   const current=identical&&last.modelCount===undefined
+    ?await tag(path,previous,{...next,date:last.date},kind):last;
+   return rotate?finish(current,true):undefined;
   }
  }
- const target=await send(api+'/upload?'+new URLSearchParams({path,overwrite:!!previous}),{headers});
+ // Never send PUT to the live path. Interrupted uploads can leave an unclaimed
+ // temporary file. No cleanup by name: it cannot prove ownership.
+ const temporary='/workshop-'+crypto.randomUUID()+'.tmp';
+ const target=await send(api+'/upload?'+new URLSearchParams({path:temporary,overwrite:false}),{headers});
  check(target);
  const {href}=await target.json();
  let url;try{url=new URL(href);}catch{}
  if(!url||url.protocol!=='https:'||url.port||url.username||url.password||!/^([a-z0-9-]+\.)+yandex\.(net|ru|com)$/.test(url.hostname))
   throw Error('Неизвестный адрес загрузки Яндекс Диска.');
  // Signed upload URL needs neither OAuth nor a public link.
- const result=await send(href,{method:'PUT',body:zip});
- check(result);
- if(result.status===202)throw Error('Яндекс Диск ещё обрабатывает архив. Проверьте файл на Диске.');
- if(rotate){
+ let preserved,reservePath,reserve,moved=false;
+ async function confirmReserve(){
+  const fresh=verifiedFile(await get(reservePath),reservePath,last);
+  if(fresh.resource_id!==reserve.resource_id||fresh.md5!==reserve.md5||!/^[a-f0-9]{32}$/.test(fresh.md5))
+   throw Error('Копия прежнего архива на Яндекс Диске изменилась.');
+ }
+ try{
+  const result=await send(href,{method:'PUT',body:zip});
+  check(result);
+  if(result.status===202)throw Error('Яндекс Диск ещё обрабатывает архив. Проверьте файл на Диске.');
+  const staged=verifiedFile(await get(temporary),temporary,next);
+  if(last){
+   if(rotate)preserved=await preserve(last);
+   else{
+    // Keep both the live path and a recovery ZIP until the new marker is verified.
+    reservePath=path.slice(0,-4)+' — до замены '+crypto.randomUUID()+'.zip';
+    await mutate('POST',{from:path,path:reservePath,overwrite:false},'/copy');
+    reserve=verifiedFile(await get(reservePath),reservePath,last);
+    if(reserve.resource_id===last.id||reserve.resource_id===staged.resource_id)
+     throw Error('Яндекс Диск не подтвердил отдельную копию прежнего архива.');
+   }
+   await confirmLatest(last);
+   if(reserve)await confirmReserve();
+   if(preserved){
+    const fresh=historyEntry(await get(preserved.path));
+    if(fresh?.id!==preserved.id||fresh.path!==preserved.path||fresh.size!==last.size||
+       fresh.content!==last.content||fresh.sha256!==last.sha256)
+     throw Error('Копия в истории Яндекс Диска изменилась.');
+   }
+  }
+  if(verifiedFile(await get(temporary),temporary,next).resource_id!==staged.resource_id)
+   throw Error('Временный файл Яндекс Диска изменился.');
+  // overwrite=false also protects a previously empty destination from a racing writer.
+  await mutate('POST',{from:temporary,path,overwrite:!!last},'/move');
+  moved=true;
   const uploaded=verifiedFile(await get(path),path,next);
-  const latest=await tag(path,uploaded,next,'models-current-v1');
-  return finish(latest,false,preserved);
+  if(uploaded.resource_id!==staged.resource_id)throw Error('Яндекс Диск не подтвердил перенесённый файл.');
+  const latest=await tag(path,uploaded,next,kind);
+  if(rotate)return await finish(latest,false,preserved);
+  if(reserve){
+   await confirmReserve();
+   await confirmLatest(latest);
+   try{
+    await mutate('DELETE',{path:reservePath,md5:reserve.md5,permanently:false});
+   }catch{
+    signal?.throwIfAborted();
+    return 'Новая копия проверена. Перенос резерва в корзину не подтверждён. Проверьте «'+reservePath.slice(1)+'» в корне Яндекс Диска.';
+   }
+  }
+ }catch(error){
+  const recovery=reservePath||preserved?.path;
+  let message=error.message;
+  if(recovery)message+=' Проверьте резерв прежнего архива на Яндекс Диске «'+recovery.slice(1)+'».';
+  if(!moved)message+=' В корне Яндекс Диска мог остаться временный файл '+temporary.slice(1)+'.';
+  if(error.name==='AbortError')throw new DOMException(message,'AbortError');
+  throw Error(message);
  }
 }
