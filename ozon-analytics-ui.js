@@ -1,3 +1,4 @@
+import {readLiveOzonDay} from './live-orders.js?v=0.2.585';
 import {marketRequest} from './marketplace-api.js?v=0.2.392';
 import {mainPhoto} from './marketplace-metrics.js?v=0.2.392';
 import {accrualBreakdownVersion,analyticsGroups,dayKey,dateRange,parseAccrualTypes,fetchAccrualDay,analyticsPeriods,aggregateDays} from './ozon-analytics.js?v=0.2.542';
@@ -598,12 +599,16 @@ export function accrualLoaders({getCredentials,request=marketRequest,requestWb=r
    }
   };
   try{
-   progress('Получаем справочник начислений Ozon…');
-   const types=parseAccrualTypes(await call('accrualTypes',{}));
+   let types;
    for(const date of dates){
     signal.throwIfAborted();
     progress(`Ozon · ${dateLabel(date)} · ${completed} из ${dates.length} дней сохранено`);
-    const day=await fetchAccrualDay(date,call,types,{signal,onPage:page=>progress(`Ozon · ${dateLabel(date)} · страница ${page}`)});
+    const copy=await readLiveOzonDay(credentials,date);
+    if(!copy&&!types){
+     progress('Получаем справочник начислений Ozon…');
+     types=parseAccrualTypes(await call('accrualTypes',{}));
+    }
+    const day=copy??await fetchAccrualDay(date,call,types,{signal,onPage:page=>progress(`Ozon · ${dateLabel(date)} · страница ${page}`)});
     signal.throwIfAborted();
     if(String(getCredentials().ozonClient||'')!==clientId)throw Error('Кабинет Ozon изменился.');
     if(!await commitDay(clientId,day))throw Error('Не удалось сохранить день Ozon.');

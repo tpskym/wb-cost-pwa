@@ -1,3 +1,4 @@
+import {orderScope,serverAvailable,applyLivePhotos,readLiveWB,readLivePostings,liveEvidence,livePostingStates} from './live-orders.js?v=0.2.585';
 import {printActionIcon} from './print-action-controls.js?v=0.2.392';
 import {openStockLabelDialog} from './product-labels.js?v=0.2.429';
 import {skuCopyButton} from './sku-copy.js?v=0.2.392';
@@ -23,6 +24,10 @@ const fetchWithSignal=signal=>(url,options)=>fetch(url,{
 });
 export async function orderRequest(operation,credentials,body={},fetcher=fetch){
  const route=routes[operation];if(!route)throw Error('Недопустимая операция чтения заказов');const [market,method,address,role]=route,key=market==='wb'?credentials.wbToken:credentials.ozonKey;if(!key||(market==='ozon'&&!credentials.ozonClient))throw Error('Введите ключи в «API и доступы». Для '+market.toUpperCase()+' нужен доступ «'+role+'».');
+ if(market==='wb'){
+  const copy=await readLiveWB(operation,credentials,body);
+  if(copy!==null)return copy;
+ }
  if(operation.startsWith('wbReport')){const stamp=lastRequest.get(operation+key)||0;const retryAfterMs=stamp+61000-Date.now();if(retryAfterMs>0)throw Object.assign(Error('Лимит WB: повторите чтение этого отчёта через минуту.'),{status:429,retryAfterMs});lastRequest.set(operation+key,Date.now());}
  const url=new URL(address);
  if(method==='GET')for(const [name,value] of Object.entries(body))url.searchParams.set(name,String(value));
@@ -188,7 +193,9 @@ export async function* readOzonPostingPages(source,period,request,{financialData
 export async function loadOrderSource(source,period,request,onProgress=()=>{},pause=ms=>new Promise(r=>setTimeout(r,ms))){
  if(!orderSources[source])throw Error('Неизвестная схема');let rows=[];
  if(source.startsWith('ozon')){
-  for await(const postings of readOzonPostingPages(source,period,request,{onProgress,pause}))rows.push(...normalizeOzonPostings(postings,source));
+  const copy=await readLivePostings(period.credentials,source,period);
+  if(copy)rows=copy;
+  else for await(const postings of readOzonPostingPages(source,period,request,{onProgress,pause}))rows.push(...normalizeOzonPostings(postings,source));
  }
  else if(source==='wb-fbs'){
   const orders=await readWBFbsOrders(period,request,onProgress,pause),statuses=[];
@@ -206,6 +213,7 @@ export async function loadOrderSource(source,period,request,onProgress=()=>{},pa
   const sales=checkedWBReport(await request('wbReportSales',filter));
   rows=normalizeWBReports(orders,sales);
  }
+ if(period.credentials)applyLivePhotos(period.credentials,source,rows);
  if(rows.some(row=>!row.orderId||row.orderId==='undefined'||!Number.isSafeInteger(row.quantity)||row.quantity<1||(row.price!==null&&(!Number.isFinite(row.price)||row.price<0))))throw Error('Площадка вернула некорректные строки заказов; снимок не заменён');
  const inPeriod=date=>{const stamp=orderTimestamp(date);return stamp>=period.start&&stamp<=period.end;};return [...new Map(rows.filter(row=>inPeriod(row.orderedAt||row.eventAt)).map(row=>[row.id,row])).values()];
 }
@@ -1088,6 +1096,18 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
   panel.replaceChildren(settings,$('#orders-progress'),$('.orders-analytics'));
  }
  const refreshButton=$('#orders-refresh'),status=$('#orders-progress');
+ const fallback=root.ownerDocument.createElement('button');
+ fallback.type='button';
+ fallback.hidden=true;
+ fallback.textContent='Обновить заказы напрямую с площадок';
+ fallback.className='queue-button';
+ fallback.style.minHeight='48px';
+ let bypass=false;
+ fallback.onclick=async()=>{
+  if(refreshController||refreshButton.disabled)return;
+  bypass=true;
+  try{await refreshButton.onclick();}finally{bypass=false;}
+ };
  async function updatePhotos(updates,credentials,signal){
   const catalogueSkus=new Set(products().map(product=>product.sku));
   const fetcher=fetchWithSignal(AbortSignal.any([signal,AbortSignal.timeout(20000)]));
@@ -1124,6 +1144,10 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
    const saved=database.orderSnapshots.find(snapshot=>snapshot.source===id);
    return [id,{saved,...orderRefreshRange(saved,id,firstFrom,to,earliest)}];
   }));
+  for(const plan of plans.values()){
+   const resume=plan.saved?.resumeFrom;
+   if(bypass&&validDay(resume)&&resume<plan.from)plan.from=resume<earliest?earliest:resume;
+  }
   const fbsPlan=plans.get('wb-fbs');
   let fbsPricesFrom=fbsPlan?.from;
   if(fbsPlan?.saved&&validDay(fbsPricesFrom)){
@@ -1134,8 +1158,9 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
     fbsPricesFrom=wbBackfillFrom(fbsPlan.saved.rows,earliest,fbsPricesFrom,row=>row.wbRid&&!Number.isFinite(row.sellerPrice));
    }
   }
-  const wbReportFrom=[fbsPricesFrom,plans.get('wb-fbw')?.from].filter(day=>validDay(day)&&day>=earliest&&day<=to).sort()[0];
-  const credentials=getCredentials(),loaded=[],messages=new Map();
+  let wbReportFrom=[fbsPricesFrom,plans.get('wb-fbw')?.from].filter(day=>validDay(day)&&day>=earliest&&day<=to).sort()[0];
+  const credentials=orderScope(getCredentials(),{direct:bypass}),loaded=[],messages=new Map();
+  fallback.disabled=true;
   let saves=Promise.resolve();
   photoController?.abort();
   refreshController=new AbortController();
@@ -1173,8 +1198,9 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
     const market=id.startsWith('wb-')?'wb':'ozon';
     if(signal.aborted||!root.isConnected)return;
     try{
-     const {saved,from,limited}=plans.get(id);
+     const {saved,from,limited,gap}=plans.get(id);
      const period=orderPeriod(from,to,clickedAt.getTime());
+     if(!requester)period.credentials=credentials;
      const rows=await loadOrderSource(id,period,requestOrderSource,message=>progress(id,message));
      const reviewProgress=message=>progress(id,message);
      let review,wbPrices,priceNote='';
@@ -1190,7 +1216,7 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
        }
       }
      }
-     if(market==='ozon')review=await refreshOpenOzonPostings(id,saved?.rows??[],rows,request,reviewProgress,signal);
+     if(market==='ozon')review=livePostingStates(credentials,id)??await refreshOpenOzonPostings(id,saved?.rows??[],rows,request,reviewProgress,signal);
      const persist=saves.then(async()=>{
       if(signal.aborted||!root.isConnected)return;
       const previous=database.orderSnapshots;
@@ -1199,7 +1225,18 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
       const {merged,refreshed}=mergeOrderRows(saved?.rows??[],rows,photos,review?.states,wbPrices);
       if(merged.length>100000)throw Error('Достигнут предел хранения заказов этой схемы');
       const coveredFrom=!limited&&validDay(saved?.from)&&saved.from<=from?saved.from:from;
-      const snapshot={source:id,from:coveredFrom,to,updatedAt:now().toISOString(),rows:merged};
+      const evidence=liveEvidence(credentials,id==='wb-fbs'?['wbOrders','wbStatuses']:id==='wb-fbw'?['wbReportOrders','wbReportSales']:[id]);
+      if(evidence.at&&Date.parse(saved?.updatedAt)>evidence.at)throw Error('На устройстве уже есть более свежие данные.');
+      const snapshot={source:id,from:coveredFrom,to,updatedAt:evidence.at?new Date(evidence.at).toISOString():now().toISOString(),rows:merged};
+      // A server refresh after a long break can leave a hole in the local
+      // history. Count only the continuous range, retain all older rows.
+      if(gap){
+       snapshot.resumeFrom=gap;
+       snapshot.historyStart=saved?.historyStart||saved?.from||gap;
+       snapshot.from=saved?.resumeFrom&&saved.from<from&&Date.parse(from)-Date.parse(saved.to)<=86400000?saved.from:from;
+      }else if(saved?.resumeFrom&&from<=saved.resumeFrom&&saved.historyStart<snapshot.from){
+       snapshot.from=saved.historyStart;
+      }
       if(id==='wb-fbw')snapshot.wbSellerPricesRefreshed=true;
       if(id==='wb-fbs'){
        snapshot.wbOrderIdsRefreshed=true;
@@ -1232,14 +1269,36 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
    }
   }
   try{
+   // Ordinary refreshes must not trigger an automatic historical API read,
+   // even after a long break. Older rows are merged on explicit request.
+   if(!requester&&firstFrom===monthAgo&&await serverAvailable(credentials)){
+    const week=new Date(Date.parse(to)-6*86400000).toISOString().slice(0,10);
+    for(const plan of plans.values()){
+     if(plan.from<week){plan.from=week;plan.limited=false;}
+     const prior=plan.saved;
+     if(validDay(prior?.resumeFrom)&&prior.resumeFrom<plan.from)plan.gap=prior.resumeFrom;
+     else if(validDay(prior?.to)&&Date.parse(plan.from)-Date.parse(prior.to)>86400000)plan.gap=prior.to;
+    }
+    const starts=['wb-fbs','wb-fbw'].map(id=>plans.get(id)?.from).filter(Boolean);
+    if(starts.length)wbReportFrom=starts.sort()[0];
+   }
    await Promise.all([
     loadSchemes(['wb-fbs']),loadSchemes(['wb-fbw']),loadSchemes(['ozon-fbs','ozon-fbo'])
    ]);
   }finally{
    refreshController=null;
    refreshButton.disabled=false;
+   const evidence=liveEvidence(credentials);
+   fallback.disabled=false;
+   if(evidence.notice)status.textContent=[status.textContent,evidence.notice].filter(Boolean).join('\n');
+   const incomplete=loaded.some(({snapshot})=>snapshot.resumeFrom);
+   if(incomplete)status.textContent+='\nЕсть пропуск в истории. Чтобы заполнить его, обновите заказы напрямую.';
+   if(evidence.notice||evidence.bypass||incomplete){
+    status.after(fallback);
+    fallback.hidden=!evidence.bypass&&!incomplete;
+   }else if(bypass&&loaded.length===sources.length)fallback.hidden=true;
   }
-  if(!requester&&!signal.aborted&&root.isConnected&&loaded.length){
+  if(!requester&&!signal.aborted&&root.isConnected&&loaded.length&&!liveEvidence(credentials).at){
    photoController=new AbortController();
    void updatePhotos(loaded,credentials,photoController.signal).catch(()=>{});
   }

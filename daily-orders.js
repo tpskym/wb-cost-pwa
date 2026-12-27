@@ -1,3 +1,4 @@
+import {orderScope,applyLivePhotos,liveEvidence,readLiveOzonDay} from './live-orders.js?v=0.2.585'
 import {priceList,financeReports,closedOzonDay,collectBuyouts} from './daily-finance.js?v=0.2.569'
 import {dayKey,validDay,parseAccrualTypes,fetchAccrualDay} from './ozon-analytics.js?v=0.2.542'
 import {wbSellerId} from './wb-analytics.js?v=0.2.535'
@@ -69,20 +70,22 @@ async function readDay(source,date,db,keys,signal){
  const request=(op,body)=>{signal.throwIfAborted();return orderRequest(op,keys,body)}
  if(source==='wb')return wbDay(await request('wbReportSales',{dateFrom:date,flag:1}),date)
  if(source==='ozon'){
-  const types=parseAccrualTypes(await call('accrualTypes',{}))
-  const day=await fetchAccrualDay(date,call,types,{signal})
+  const day=await readLiveOzonDay(keys,date)??await fetchAccrualDay(date,call,parseAccrualTypes(await call('accrualTypes',{})),{signal})
   const days=db.ozonAnalytics?.accounts?.find(a=>a.clientId===keys.ozonClient)?.days||[]
   const accounts=[{clientId:keys.ozonClient,days:[...days.filter(d=>d.date!==date),day]}]
   return financeReports({ozonAnalytics:{accounts}},keys,dayKey(new Date())).ozon.get(date)
  }
  const period=orderPeriod(date,date)
+ period.credentials=keys
  let rows
  if(source==='wb-fbw'){
   const raw=await request('wbReportOrders',{dateFrom:date,flag:1})
   if(!Array.isArray(raw))throw Error('WB')
   rows=normalizeWBReports(raw,[])
+  applyLivePhotos(keys,source,rows)
  }else rows=await loadOrderSource(source,period,request)
- return {rows,updatedAt:new Date().toISOString()}
+ const names=source==='wb-fbs'?['wbOrders','wbStatuses']:source==='wb-fbw'?['wbReportOrders']:[source]
+ return {rows,updatedAt:new Date(liveEvidence(keys,names).at??Date.now()).toISOString()}
 }
 
 export function mountDailyOrders({root,database,getCredentials,mobile=false,standalone=false,read=readDay}){
@@ -169,6 +172,7 @@ export function mountDailyOrders({root,database,getCredentials,mobile=false,stan
  }
  function reset(){
   controller?.abort();photos?.abort();controller=null
+  direct.hidden=true
   live=cache.get(date.value)||{}
   message='';render()
  }
@@ -179,9 +183,15 @@ export function mountDailyOrders({root,database,getCredentials,mobile=false,stan
  })
  date.oninput=reset;market.onchange=render;search.oninput=render
  panel.ontoggle=()=>{date.max=today();if(panel.open)render()}
- load.onclick=async()=>{
+ const direct=doc.createElement('button')
+ direct.type='button';direct.className='day-load';direct.hidden=true
+ direct.textContent='Обновить день напрямую с площадок'
+ load.after(direct)
+ direct.onclick=()=>loadDay(true)
+ load.onclick=()=>loadDay(false)
+ async function loadDay(bypass){
   if(controller)return
-  const keys=getCredentials(),day=date.value
+  const keys=orderScope(getCredentials(),{direct:bypass}),day=date.value
   const sources=Object.keys(kind==='orders'?orderSources:{wb:1,ozon:1}).filter(s=>(market.value==='all'||s.startsWith(market.value))&&(s.startsWith('wb')?keys.wbToken:keys.ozonKey&&keys.ozonClient))
   if(!sources.length){message='Подключите площадку в настройках API';render();return}
   photos?.abort()
@@ -198,7 +208,11 @@ export function mountDailyOrders({root,database,getCredentials,mobile=false,stan
   }))
   if(signal.aborted)return
   message=errors.length?'Не обновлено: '+errors.join(', ')+'. Показаны доступные данные.':''
+  const evidence=liveEvidence(keys)
+  direct.hidden=!evidence.bypass
+  if(evidence.notice)message=[message,evidence.notice].filter(Boolean).join(' · ')
   controller=null;render()
+  if(evidence.at)return
   const {rows}=dailyRows(database,keys,day,today(),kind,market.value,live,mobile)
   await Promise.all(['wb','ozon'].map(async m=>{
    const need=rows.filter(r=>r.m===m&&!r.product?.imageUrl&&!r.imageUrl&&live[kind==='orders'?r.source:m])

@@ -9,7 +9,7 @@ function wbKopecks(value){
 // One WB sales response covers both schemes. Group by the Moscow sale date,
 // never by the order or change timestamp. A shorter refresh keeps older days.
 export function collectBuyouts(rows,day,days,saved){
-  const updatedAt=new Date().toISOString()
+  const updatedAt=new Date(rows.liveAt??Date.now()).toISOString()
   const byDay=new Map(days.map(date=>[date,{day:date,updatedAt,items:[]}]))
   const seen=new Set()
   for(const sale of rows){
@@ -28,8 +28,11 @@ export function collectBuyouts(rows,day,days,saved){
       paid:wbKopecks(sale.finishedPrice),sellerAmount:wbKopecks(sale.priceWithDisc)||null})
   }
   for(const old of saved?.days??(saved?.day?[saved]:[])){
-    if(!byDay.has(old.day))byDay.set(old.day,old)
+    if(!byDay.has(old.day)||rows.liveAt&&Date.parse(old.updatedAt)>rows.liveAt)byDay.set(old.day,old)
   }
+  const preview=saved?.preview
+  if(rows.liveAt&&preview&&byDay.has(preview.day)&&Date.parse(preview.updatedAt)>rows.liveAt)
+    byDay.set(preview.day,preview)
   return {day,updatedAt,days:[...byDay.values()],...(saved?.preview?{preview:saved.preview}:{})}
 }
 
