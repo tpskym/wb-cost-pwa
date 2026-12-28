@@ -1,5 +1,5 @@
 import {dayKey} from 'pwa/ozon-analytics.js'
-import {monthRange} from './finance.js'
+import {absentWbDates,absentWbNote,monthRange} from './finance.js'
 import {financeCoverage} from 'pwa/daily-finance.js'
 
 const monthName=new Intl.DateTimeFormat('ru-RU',{month:'long',year:'numeric',timeZone:'Europe/Moscow'})
@@ -63,6 +63,9 @@ export function financePage(db,keys,start,refresh){
         result.reason==='Проверьте себестоимость'?'Проверьте файл себестоимости':
         !count?'Данные ещё не загружены':missing?'Сохранено частично · итог за '+result.covered+' из '+n+' дн.':
         'Данные на телефоне · '+result.covered+' из '+n+' дн.'
+      const absent=absentWbDates(db,keys)
+      const missingDay=range.dates.filter(date=>absent.has(date)).at(-1)
+      if(missingDay&&!active)note.textContent+=' · '+absentWbNote(missingDay)
       button.hidden=!n||!sources.length
       button.disabled=!!job
       button.textContent=active?'В очереди':!count?'Загрузить месяц':missing?'Догрузить пропуски':'Обновить месяц'

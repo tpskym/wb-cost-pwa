@@ -12,6 +12,7 @@ internal fun widgetStatus(
     if(!connected)return "Нет подключения API"
     if(writeFailed)return "Ошибка записи"
     if(problem.isNotEmpty() && stamp<manual)return problem
+    if(reason=="WB · нет отчёта"||reason.startsWith("Сверить возврат ")||reason.startsWith("Архив · возврат "))return reason
     if(reason.isNotBlank())return if(failed)reason else "Частично · $reason"
     if(stamp==0L)return "Ожидаем данные"
     val time=DateTimeFormatter.ofPattern(if(current)"HH:mm" else "dd.MM HH:mm")

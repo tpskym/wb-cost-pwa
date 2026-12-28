@@ -1,6 +1,6 @@
 import {dayKey} from 'pwa/ozon-analytics.js'
 import {profitReport,pendingReason,financeReports,financeUpdates} from 'pwa/daily-finance.js'
-import {monthRange,financeDay} from './finance.js'
+import {absentWbDates,absentWbNote,monthRange,financeDay} from './finance.js'
 import {financePlan} from './finance-history.js'
 
 const rub=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'})
@@ -13,8 +13,8 @@ const label=n=>n==null?'Нет итога':n<0?'Убыток':n>0?'Прибыл�
 const line=(text,value)=>`<div><dt>${text}</dt><dd>${money(value)}</dd></div>`
 
 const marketNet=n=>`<div class="market-net ${n<0?'loss':''}"><span>${label(n)}</span><strong>${money(n)}</strong></div>`
-function card(row,older){
-  const reason=pendingReason(row)
+function card(row,older,absent){
+  const reason=absent.has(row.day)&&row.wbCredit==null?absentWbNote(row.day):pendingReason(row)
   return `<article data-profit-day="${row.day}">
     <h2>${title(dateTitle.format(new Date(row.day)))}</h2>
     <div class="profit-markets">
@@ -93,7 +93,8 @@ export function profitPage(db,keys,start){
     yesterday.onclick=()=>update(true)
     since.onclick=()=>update(false)
     load.hidden=selected<previous.from
-    list.innerHTML=scope?rows.map(row=>card(row,load.hidden)).join(''):''
+    const absent=absentWbDates(db,keys)
+    list.innerHTML=scope?rows.map(row=>card(row,load.hidden,absent)).join(''):''
   }
   return {page,draw}
 }

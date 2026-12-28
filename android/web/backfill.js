@@ -68,9 +68,15 @@ export function historyLoader({db,keys,commit,commitAds,commitDay,commitWbDays,s
       const seller=wbSellerId(keys.wbToken)
       if(!seller)throw Object.assign(Error('access'),{status:403})
       const dates=selected??dateRange(from,to)
-      const days=await loadWbAccrualDays(dates,body=>requestWbFinanceReport(keys.wbToken,body,signal),{signal})
+      let days
+      try{
+        days=await loadWbAccrualDays(dates,body=>requestWbFinanceReport(keys.wbToken,body,signal),{signal})
+      }catch(error){
+        if(!signal.aborted&&error.code==='REPORT_MISSING'&&dates.length===1)commitWbDays(seller,dates,[])
+        throw error
+      }
       signal.throwIfAborted()
-      if(!commitWbDays(seller,days.map(d=>d.date),days))throw Error('storage')
+      if(!commitWbDays(seller,dates,days))throw Error('storage')
     }
     redraw('accruals')
   }
@@ -155,7 +161,7 @@ export async function repairReturns(db,keys,today,commit,signal){
   }
   let lines=pending()
   if(!lines.length)return
-  const key=()=>JSON.stringify([keys.ozonClient,today,lines])
+  const key=()=>JSON.stringify([2,keys.ozonClient,today,lines])
   const prior=db.refundSearch
   if(prior?.key===key()&&prior.until>Date.now())return
   const last=lines.map(r=>r[0]).sort().at(-1)

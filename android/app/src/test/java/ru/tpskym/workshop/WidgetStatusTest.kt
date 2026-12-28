@@ -8,6 +8,13 @@ class WidgetStatusTest {
         manual:Long=30000L, problem:String="",loading:Boolean=false,connected:Boolean=true) =
         widgetStatus(loading,connected,stamp,true,partial,failed,reason,manual,problem)
 
+    @Test fun financeAndRefundLabelsFit(){
+        for(reason in listOf("WB · нет отчёта","Сверить возврат 12.02","Архив · возврат 07.01")){
+            assertEquals(reason,text(partial=true,reason=reason))
+            assertEquals("Обновляем…",text(partial=true,reason=reason,loading=true))
+            assertEquals("Нет сети",text(stamp=1,partial=true,reason=reason,problem="Нет сети"))
+        }
+    }
     @Test fun oneSourceLimited(){
         assertEquals("Частично · WB · лимит",text(partial=true,reason="WB · лимит"))
         assertEquals("Ozon · нет доступа",text(1,true,true,"Ozon · нет доступа"))

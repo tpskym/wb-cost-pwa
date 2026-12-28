@@ -1,3 +1,4 @@
+import {wbSellerId} from 'pwa/wb-analytics.js'
 import {buyoutHistory} from 'pwa/buyout-history.js'
 import {collectBuyouts,dailyReader,taxRate} from 'pwa/daily-finance.js'
 export {financeReports,ozonPaid,closedOzonDay} from 'pwa/daily-finance.js'
@@ -63,10 +64,18 @@ function monthSummary(range,read,status){
     partial:partial||!!reason,reason,failed:!!status.failed}
 }
 
+export function absentWbDates(db,keys){
+  return new Set(db.wbAnalytics?.missing?.[wbSellerId(keys.wbToken)]??[])
+}
+export function absentWbNote(date){
+  return 'В Firebase нет отчёта WB за '+date.split('-').reverse().join('.')
+}
+
 export function financeSnapshots(db,keys,today,health){
   const status=health(['wb-money','ozon-money','wb-buyouts'].filter(id=>id.startsWith('wb')?keys.wbToken:keys.ozonKey))
   const read=dailyReader(db,keys,status)
   const result={finance:read(financeDay(today))}
+  if(result.finance.reason==='Ждём отчёт WB')result.finance.reason='WB · нет отчёта'
   for(const [key,previous] of [['financeCurrent',false],['financePrevious',true]]){
     const range=monthRange(today,previous)
     // An error refreshing yesterday is unrelated to an earlier month.
@@ -80,9 +89,12 @@ export function buyoutWeek(db,keys,today,health){
   const ids=[keys.wbToken&&'wb-buyouts',keys.ozonKey&&'ozon-money',keys.ozonKey&&'ozon-today',keys.ozonKey&&days.slice(0,-2).some(d=>d.ozon==null)&&'ozon-week'].filter(Boolean)
   const status=health(ids)
   const bars=days.map(d=>d.total)
-  const reason=status.reason||(s.review?'Проверить возвраты':missing?'Догрузить историю':s.partial?'Пропуски в архиве':'')
-  // The encrypted push replaces only the two most recent days. Preserve the
-  // complete and partial history separately for the date ranking and total.
+  // The totals cover older days too. Make clear when only the archive
+  // needs review and date the most recent unresolved accounting event.
+  const review=history.filter(d=>d.review).at(-1)?.day
+  const label=review?.slice(5).split('-').reverse().join('.')
+  const alert=review?(review<days[0].day?'Архив · возврат ':'Сверить возврат ')+label:''
+  const reason=status.reason||alert||(missing?'Догрузить историю':s.partial?'Пропуски в архиве':'')
   return {day:today,bars,stamp:days.at(-1).stamp,...status,partial:!!reason,reason,
     today:s.today,days:s.covered,rank:s.rank,avg:s.avg,total:s.total,rolling:s.rolling,from:s.first}
 }

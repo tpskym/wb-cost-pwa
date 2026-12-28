@@ -83,7 +83,19 @@ export async function accrualArchive(month,signal){
   return s
 }
 function adapt(name,s){
-  if(name==='ozon-analytics.js')s=change(s,'buyouts.push({...line,paid:revenue,','buyouts.push({...line,accrualId:id,paid:revenue,')
+  if(name==='prepared-orders.js'){
+    s=change(s,"return {accruals,last_id:''}", "return {accruals,last_id:'',preparedAt:doc.days[body.date].at}")
+  }
+  if(name==='ozon-analytics.js'){
+    s=change(s,'if(!result.last_id)return summarizeAccruals(date,accruals,types);',
+      `if(!result.last_id){
+        const at=result.preparedAt
+        if(at!=null&&(!Number.isSafeInteger(at)||at<0||at>Date.now()+300000))throw Error('Неверное время отчёта Ozon')
+        return summarizeAccruals(date,accruals,types,at==null?undefined:new Date(at).toISOString())
+      }`)
+    s=change(s,'buyouts.push({...line,paid:revenue,','buyouts.push({...line,accrualId:id,paid:revenue,')
+    s=change(s,'refunds.push({...line,quantity:', 'refunds.push({...line,accrualId:id,quantity:')
+  }
   if(name==='marketplace-orders.js'){
     s=change(s,"orderId:String(posting.posting_number),sku:","orderId:String(posting.posting_number),ozonSku:String(product.sku??''),sku:")
     s=change(s,"const sales=checkedWBReport(await request('wbReportSales',filter));", `let sales=[];

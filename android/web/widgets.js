@@ -18,7 +18,8 @@ export function widgetResult(id,error){
   const text=String(error.message||'')
   const status=error.status||Number(text.match(/HTTP (\d{3})/)?.[1])
   let reason='нет ответа',retry=0
-  if(text==='missing')reason='нет ключа'
+  if(id==='wb-money'&&error.code==='REPORT_MISSING')reason='нет отчёта'
+  else if(text==='missing')reason='нет ключа'
   else if(text==='performance')reason='нужен Performance'
   else if(text==='partial')reason='не все кампании'
   else if(text==='empty')reason='нет данных'

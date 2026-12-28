@@ -128,31 +128,37 @@ const common={database:db,getCredentials:()=>keys,getProducts:()=>db.products,ge
   hydrateProductImages:window.hydrate,onOpenApi:()=>Android.settings(),save}
 const state={promotion:{tab:'daily'}}
 let disposeAnalytics,loadingCatalogue,syncing,syncScope
+// Legacy imports were stamped with the phone's clock. A later local time
+// must not block a verified shipment reference from the same accounting day.
+// Never infer a cross-day match here. Revenue, quantities and dates are
+// always taken from the newer day, even when adding a missing shipment.
+function restorePostings(current,reference){
+  if(!Array.isArray(current)||!Array.isArray(reference)||!reference.some(r=>r.posting))return current
+  const same=(a,b)=>a.sku&&a.sku===b.sku&&(!a.article||!b.article||a.article===b.article)&&
+    Number.isSafeInteger(a.quantity)&&a.quantity>0&&a.quantity===b.quantity&&
+    Number.isSafeInteger(a.paid)&&a.paid>=0&&a.paid===b.paid&&
+    (!a.accrualId||!b.accrualId||a.accrualId===b.accrualId)
+  return current.map(row=>{
+    if(row.posting)return row
+    const matches=reference.filter(r=>same(row,r))
+    if(matches.length!==1||!matches[0].posting||current.filter(r=>same(r,matches[0])).length!==1)return row
+    return {...row,posting:matches[0].posting}
+  })
+}
 function commitOzonDays(days,retry){
   if(retry)return commit('refundSearch',retry)
   const clientId=keys.ozonClient,accounts=db.ozonAnalytics?.accounts??[]
   const previous=accounts.find(a=>a.clientId===clientId)?.days??[]
   const merged=new Map(previous.map(d=>[d.date,d]))
   let changed=false
-  for(const day of days){
+  for(let day of days){
     const old=merged.get(day.date)
     if(!Array.isArray(day.buyouts)||!Array.isArray(day.refunds)||!Number.isFinite(Date.parse(day.updatedAt)))continue
     if(old){
       if((old.buyouts?.length||old.refunds?.length)&&!day.buyouts.length&&!day.refunds.length)continue
-      if(Date.parse(old.updatedAt)>Date.parse(day.updatedAt)){
-        // An older server revision can only add the missing posting to the
-        // exact same accrual. It must not roll back amounts or dates.
-        const items=old.buyouts?.map(row=>{
-          const matches=day.buyouts.filter(r=>r.accrualId&&r.accrualId===row.accrualId&&r.posting&&
-            r.sku===row.sku&&r.paid===row.paid&&r.quantity===row.quantity)
-          return !row.posting&&matches.length===1?{...row,posting:matches[0].posting}:row
-        })
-        if(items?.some((row,i)=>row!==old.buyouts[i])){
-          merged.set(day.date,{...old,buyouts:items})
-          changed=true
-        }
-        continue
-      }
+      const [current,reference]=Date.parse(old.updatedAt)>Date.parse(day.updatedAt)?[old,day]:[day,old]
+      day={...current,buyouts:restorePostings(current.buyouts,reference.buyouts),
+        refunds:restorePostings(current.refunds,reference.refunds)}
       if(JSON.stringify(old)===JSON.stringify(day))continue
     }
     merged.set(day.date,day)
@@ -168,10 +174,19 @@ const commitDay=(clientId,day)=>{
   return commitOzonDays([day])
 }
 const commitWbDays=(seller,dates,loaded)=>{
-        const received=new Set(loaded.map(d=>d.date))
-        if(received.has(financeDay()))widgetResult('wb-money')
-        const accounts=db.wbAnalytics?.accounts??{}
-        return commit('wbAnalytics',{accounts:{...accounts,[seller]:[...(accounts[seller]??[]).filter(d=>!received.has(d.date)),...loaded]}})
+  const received=new Set(loaded.map(d=>d.date))
+  if(received.has(financeDay()))widgetResult('wb-money')
+  const accounts=db.wbAnalytics?.accounts??{}
+  const days=[...(accounts[seller]??[]).filter(d=>!received.has(d.date)),...loaded]
+  const missing={...db.wbAnalytics?.missing}
+  if(firebaseOnly){
+    const checked=new Set(dates)
+    const absent=new Set((missing[seller]??[]).filter(d=>!checked.has(d)))
+    for(const date of dates)if(!received.has(date))absent.add(date)
+    for(const day of days)absent.delete(day.date)
+    missing[seller]=[...absent].sort().slice(-800)
+  }
+  return commit('wbAnalytics',{accounts:{...accounts,[seller]:days},missing})
 }
 let lastRoute,routeFade
 function show(tab,report,openDaily=false,month=0){

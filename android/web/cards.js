@@ -432,7 +432,9 @@ export function buyoutChart(root,read,load){
         el('span','oz',d.ozon??'—'),el('b','',d.total??'—'),avg)
       content.append(row)
     }
-    const note=(offset?'По дате выкупа. ':'Сегодня — предварительные данные. ')+(items.some(d=>d.review)?'Проверьте возвраты Ozon. ':'')
+    const review=report.days.filter(d=>d.review).reverse()
+    const issues=review.length?'Проверьте возвраты Ozon за '+review.map(d=>date(d.day)).join(', ')+'. ':''
+    const note=(offset?'По дате выкупа. ':'Сегодня — предварительные данные. ')+issues
     content.append(el('small','',note+(total==null?'Прочерк означает, что данных нет.':'Среднее за 5 дней показано при полной загрузке.')))
     const count=s.total==null?'—':s.total+' шт.'
     const start=report.history[0].day

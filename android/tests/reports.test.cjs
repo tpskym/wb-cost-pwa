@@ -1368,7 +1368,7 @@ test('Финансы · нет ежедневного отчёта WB, поза�
    assert.equal(a.data.finance.wbHeld,null)
    assert.equal(a.data.finance.net,null)
    assert.equal(a.data.finance.cost,2498)
-   assert.equal(a.data.finance.reason,'Ждём отчёт WB')
+   assert.equal(a.data.finance.reason,'WB · нет отчёта')
    assert.equal(a.data.finance.partial,true)
  }finally{a.w.close()}
 })
@@ -2686,7 +2686,7 @@ test('Возврат Ozon · старый выкуп из месяца толь�
    try{
      await a.w.mobile.sync(true,false,'buyouts')
      assert.equal(a.data.buyouts.total,mode==='matched'?1:2)
-     assert.equal(a.data.buyouts.reason,mode==='matched'?'Догрузить историю':'Проверить возвраты')
+     assert.equal(a.data.buyouts.reason,mode==='matched'?'Догрузить историю':'Сверить возврат '+day(-1).slice(5).split('-').reverse().join('.'))
      const calls=a.requests.length
      assert.ok(mode==='unposted'?calls===1:calls<=6)
      await a.w.mobile.sync(true,false,'buyouts')
@@ -2731,15 +2731,111 @@ test('Возврат Ozon · восстановление старого дня 
    const a=open(db,(url,body,method)=>url.pathname.endsWith(id)?response:monthly(url,body,method),bridge)
    try{
      await a.w.mobile.sync(true,false,'buyouts')
-     assert.equal(a.data.buyouts.total,mode==='linked'?1:2)
+     assert.equal(a.data.buyouts.total,mode!=='empty'?1:2)
      const d=a.db.ozonAnalytics.accounts[0].days.find(d=>d.date===refund)
      assert.equal(d.refunds.length,1)
-     assert.equal(d.refunds[0].posting,mode==='linked'?'test-shipment':undefined)
+     assert.equal(d.refunds[0].posting,mode!=='empty'?'test-shipment':undefined)
+     if(mode==='stale')assert.equal(d.updatedAt,previous.updatedAt)
+     if(mode==='linked')assert.equal(d.refunds[0].accrualId,'fixture-'+refund)
      const calls=a.requests.length
-     assert.ok(mode==='linked'?calls<=6:calls<=3)
+     assert.ok(mode!=='empty'?calls<=6:calls<=3)
      await a.w.mobile.sync(true,false,'buyouts')
      assert.equal(a.requests.length,calls)
      assert.deepEqual(a.errors,[])
    }finally{a.w.close()}
  }
+})
+
+test('Сверка недели · новая дата телефона не мешает восстановлению, несовместимые и неоднозначные строки не соединяем',async()=>{
+ for(const mode of ['exact','different','article','quantity','paid','duplicate','known','remoteDuplicate']){
+   const item={sku:'333',article:'article',quantity:1,paid:13500}
+   const sale=day(-3),refund=day(-1)
+   const {bridge,db,response,id,at}=liveFixture({},parts=>{
+     for(const d of parts.ozonDays.rows){
+       d.buyoutRevenue=d.date===sale?item.paid:0
+       if(d.date===sale)d.buyouts=[{...item,posting:'P'}]
+       if(d.date===refund)d.refunds=[{...item,posting:'P',accrualId:'R'}]
+       if(d.date===refund&&mode==='remoteDuplicate')d.refunds.push({...item,posting:'Q',accrualId:'Q'})
+     }
+   })
+   const old={...item,...({different:{accrualId:'X'},article:{article:'other'},quantity:{quantity:2},paid:{paid:13499},known:{posting:'Q'}}[mode]||{})}
+   const updatedAt=new Date(at+18000).toISOString()
+   db.ozonAnalytics={accounts:[{clientId:keys.ozonClient,days:[
+     {date:sale,updatedAt,buyouts:[item],refunds:[],buyoutRevenue:item.paid,total:9042},
+     {date:refund,updatedAt,buyouts:[],refunds:mode==='duplicate'?[old,old]:[old],buyoutRevenue:0,total:-9901}
+   ]}]}
+   const a=open(db,url=>url.pathname.endsWith(id)?response:null,bridge)
+   try{
+     await a.w.mobile.sync(true,false,'buyouts')
+     await a.w.mobile.sync(true,false,'buyouts')
+     const records=a.db.ozonAnalytics.accounts[0].days
+     const stored=records.find(d=>d.date===refund)
+     assert.equal(stored.total,-9901)
+     assert.equal(stored.updatedAt,updatedAt)
+     assert.equal(stored.refunds[0].posting,mode==='exact'?'P':old.posting,mode)
+     assert.equal(records.find(d=>d.date===sale).buyouts[0].posting,'P')
+     assert.equal(a.data.buyouts.bars.at(-4),mode==='exact'?0:1,mode)
+     if(mode==='exact'){
+       assert.doesNotMatch(a.data.buyouts.reason,/возврат/)
+       assert.equal(a.requests.length,1)
+     }else assert.match(a.data.buyouts.reason,/Сверить возврат/)
+     assert.deepEqual(a.errors,[])
+   }finally{a.w.close()}
+ }
+})
+test('Сверка архива · выкуп за неделю восстановлен, старый возврат не скрывается',async()=>{
+ for(const age of [21,95]){
+   const {bridge,db,reply}=returnFixture(3)
+   const date=day(-age),short=date.slice(5).split('-').reverse().join('.')
+   db.ozonAnalytics.accounts[0].days.push({date,updatedAt:new Date().toISOString(),buyouts:[],refunds:[{sku:'222',quantity:1,paid:50}],buyoutRevenue:0})
+   const a=open(db,reply,bridge)
+   try{
+     await a.w.mobile.sync(true,false,'buyouts')
+     assert.equal(a.data.buyouts.bars.at(-4),0)
+     assert.equal(a.data.buyouts.reason,'Архив · возврат '+short)
+     assert.ok(a.data.buyouts.partial)
+     assert.ok(a.w.document.querySelector('#buyout-chart').textContent.includes(short))
+     assert.deepEqual(a.errors,[])
+   }finally{a.w.close()}
+ }
+})
+test('Отчёт WB · отсутствие в Firebase с датой, недоступная сеть и реальный ноль различаются',async()=>{
+ for(const mode of ['absent','empty','network','zero']){
+   const {bridge,db,id,response}=liveFixture({},parts=>parts.ozonDays.rows.forEach(d=>Object.assign(d,{credited:0,held:0,total:0,rows:[]})))
+   const date=day(-1)
+   const reports=mode==='absent'?{}:{['finance-wb-'+date.slice(0,7)]:{
+     from:date,to:date,rows:mode==='zero'?[{dateFrom:date,dateTo:date,reportId:'1',currency:'RUB',retailAmountSum:0,forPaySum:0,bankPaymentSum:0}]:[]}}
+   const monthly=preparedFixture(bridge,reports)
+   bridge.financeWidgets=()=>true
+   const a=open(db,(url,body,method)=>url.pathname.endsWith(id)?response:mode==='network'?null:monthly(url,body,method),bridge)
+   try{
+     await a.w.mobile.sync(true,false,'finance')
+     assert.equal(a.data.finance.wbCredit,mode==='zero'?0:null)
+     a.w.mobile.show(1,'profit')
+     const text=a.w.document.querySelector('.profit-days').textContent
+     const note='В Firebase нет отчёта WB за '+date.split('-').reverse().join('.')
+     if(['absent','empty'].includes(mode)){
+       assert.equal(a.data.finance.reason,'WB · нет отчёта')
+       assert.ok(text.includes(note),mode)
+     }else{
+       assert.ok(!text.includes(note))
+       if(mode==='network')assert.equal(a.data.finance.reason,'WB · нет ответа')
+     }
+     assert.deepEqual(a.errors,[])
+   }finally{a.w.close()}
+ }
+})
+test('Архив Ozon · время из месячного документа сохранено, дата чтения телефона не подменяет его',async()=>{
+ const {bridge,db}=liveFixture()
+ const date=day(-24),at=Date.now()-3*86400000
+ const entries={'orders-accrualTypes':{accrual_types:[]},['orders-accrualDay-'+date.slice(0,7)]:{days:{
+   [date]:{at,rows:[{date,accrual_id:'1',total_amount:{amount:'12',currency:'RUB'}}]}}}}
+ db.history={id:'fixture',kind:'money',order:'asc',from:date,to:date,done:0,total:1,parts:[{source:'ozon',from:date,to:date,days:1}]}
+ const a=open(db,preparedFixture(bridge,entries),bridge)
+ try{
+   await a.w.mobile.historyStep('fixture')
+   assert.equal(a.db.ozonAnalytics.accounts[0].days[0].updatedAt,new Date(at).toISOString())
+   assert.equal(a.requests.length,2)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
 })
