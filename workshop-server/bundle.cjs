@@ -2,6 +2,7 @@ const esbuild=require('../node_modules/esbuild'),path=require('node:path'),fs=re
 esbuild.build({
  entryPoints:['server.mjs'],bundle:true,platform:'node',format:'esm',outfile:'build/server.mjs',
  plugins:[{name:'workshop',setup(build){
+ build.onResolve({filter:/^server:destination$/},()=>({path:path.resolve('destination.mjs')}))
  build.onResolve({filter:/^server:emergency-orders$/},()=>({path:path.resolve('catchup.mjs')}))
  build.onResolve({filter:/^server:wb-daily$/},()=>({path:path.resolve('wb-daily.mjs')}))
  build.onResolve({filter:/^fflate$/},()=>({path:path.resolve('../node_modules/fflate/esm/browser.js')}))
@@ -63,7 +64,8 @@ esbuild.build({
  build.onLoad({filter:/relay-execute[.]js$/},({path})=>{
   const original=fs.readFileSync(path,'utf8')
   const contents=original.replace("scalar(x,'date accrual_id sku quantity')","scalar(x,'date accrual_id sku quantity unit_number accrued_category')")
-  if(contents===original)throw Error('Проверить поля начислений Ozon')
+   .replace('date lastChangeDate nmId barcode warehouseName','regionName date lastChangeDate nmId barcode warehouseName')
+  if(!contents.includes('regionName date')||!contents.includes('unit_number accrued_category'))throw Error('Проверить поля начислений Ozon и регион WB')
   return {contents}
  })
  // Upgrade cached pre-shipment days through the normal bounded history queue.
@@ -72,6 +74,10 @@ esbuild.build({
   // Reuse normal pagination, rate windows and the eight-day cap. Refresh
   // already closed accruals again once the requested holes have been filled.
   for(const [before,after] of [
+   ["const wbFields='date ", "const wbFields='regionName date "],
+   ["financial_data:pick(p.financial_data,'cluster_to')","financial_data:{cluster_to:locationLabel(p.financial_data?.cluster_to)}"],
+   ['rows=received.map(r=>pick(r,wbFields))','rows=received.map(r=>pick({...r,regionName:locationLabel(r.regionName)},wbFields))'],
+   ['    const grouped=new Map()', "    if(op==='wbOrders')await archiveDestinations(rows,months(wbFrom,today),load)\n    const grouped=new Map()"],
    ['previous,statsNext,now=','previous,statsNext,plan,now='],
    [' const errors=[]', ` const errors=[]
  const emergency=emergencyOrders(index,plan,at)`],
@@ -114,17 +120,20 @@ esbuild.build({
    if(!original.includes(before))throw Error('Проверить приоритет истории заказов')
    original=original.replace(before,after)
   }
-  const contents="import {emergencyOrders} from 'server:emergency-orders'\n"+original.replace('prior&&(date===today?', 'prior&&(prior.shipmentVersion===1||!prior.rows.some(r=>r.posting?.products?.some(p=>p.commission)&&!r.posting.posting_number&&!r.posting.number))&&(date===today?')
+  const contents="import {archiveDestinations,locationLabel} from 'server:destination'\nimport {emergencyOrders} from 'server:emergency-orders'\n"+original.replace('prior&&(date===today?', 'prior&&(prior.shipmentVersion===1||!prior.rows.some(r=>r.posting?.products?.some(p=>p.commission)&&!r.posting.posting_number&&!r.posting.number))&&(date===today?')
    .replace('data.days[date]={at,rows}', 'data.days[date]={at,rows,shipmentVersion:1}')
   if(!contents.includes('prior.shipmentVersion')||!contents.includes('shipmentVersion:1'))throw Error('Проверить формат истории Ozon')
   return {contents}
  })
  build.onLoad({filter:/(ozon-analytics|marketplace-orders)\.js$/},({path})=>{
  const s=fs.readFileSync(path,'utf8')
- const contents=s.replace('function mergeOrderRows','export function mergeOrderRows').replace('buyouts.push({...line,paid:revenue,','buyouts.push({...line,accrualId:id,paid:revenue,')
+ const contents=("import {locationLabel} from 'server:destination'\n"+s).replace('function mergeOrderRows','export function mergeOrderRows').replace('buyouts.push({...line,paid:revenue,','buyouts.push({...line,accrualId:id,paid:revenue,')
  .replace('refunds.push({...line,quantity:', 'refunds.push({...line,accrualId:id,quantity:')
- .replace('orderId:String(posting.posting_number),sku:',"orderId:String(posting.posting_number),ozonSku:String(product.sku??''),sku:")
- if(contents===s)throw Error('Проверить формат заказов и выкупов')
+ .replace('readOzonPostingPages(source,period,request,{onProgress,pause})','readOzonPostingPages(source,period,request,{financialData:true,onProgress,pause})')
+ .replace('orderId:String(posting.posting_number),sku:',"orderId:String(posting.posting_number),ozonSku:String(product.sku??''),destination:locationLabel(posting.financial_data?.cluster_to),sku:")
+ if(path.endsWith('marketplace-orders.js')?
+  !contents.includes('destination:locationLabel(')||!contents.includes('financialData:true,onProgress,pause')||!contents.includes('export function mergeOrderRows'):
+  !contents.includes('buyouts.push({...line,accrualId:id,paid:revenue,')||!contents.includes('refunds.push({...line,accrualId:id,quantity:'))throw Error('Проверить формат заказов и выкупов')
  return {contents}
  })
  }}]

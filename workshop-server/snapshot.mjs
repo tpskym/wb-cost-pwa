@@ -1,3 +1,4 @@
+import {assignLiveDestinations,locationLabel} from './destination.mjs'
 import {dayKey} from 'pwa/ozon-analytics.js'
 import {shiftDay} from 'pwa/ozon-promotion.js'
 
@@ -8,20 +9,20 @@ export function nextStatistics(ms){
  const morning=midnight+7*3600000
  return ms<morning?Math.min(morning,ms+1200000):ms+600000
 }
-const report='date lastChangeDate nmId barcode warehouseName warehouseType supplierArticle subject totalPrice discountPercent spp finishedPrice priceWithDisc srid isCancel cancelDate saleID forPay'
+const report='regionName date lastChangeDate nmId barcode warehouseName warehouseType supplierArticle subject totalPrice discountPercent spp finishedPrice priceWithDisc srid isCancel cancelDate saleID forPay'
 const fields={
  wbReportOrders:report,wbReportSales:report,
  wbOrders:'id article createdAt nmId rid convertedPrice price convertedCurrencyCode currencyCode',
  wbStatuses:'id supplierStatus wbStatus',
- normalized:'id source orderId sku ozonSku name orderedAt dateLabel eventAt shipmentAt quantity price sellerPrice currency wbRid status substatus rawStatus warehouseType buyoutByMarketplace',
+ normalized:'destination id source orderId sku ozonSku name orderedAt dateLabel eventAt shipmentAt quantity price sellerPrice currency wbRid status substatus rawStatus warehouseType buyoutByMarketplace',
  day:'date shipmentVersion updatedAt count total credited held buyoutRevenue breakdownVersion',
- item:'sku article posting quantity accrualId paid sellerAmount calculated points'
+ item:'destination sku article posting quantity accrualId paid sellerAmount calculated points'
 }
 const masks=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.split(' ')]))
 function pick(row,keys){
  const selected={}
  for(const key of keys){
-  const value=row[key]
+  const value=key==='regionName'||key==='destination'?locationLabel(row[key]):row[key]
   if(value===null||typeof value==='boolean'||typeof value==='string'||Number.isFinite(value))selected[key]=value
  }
  return selected
@@ -73,6 +74,7 @@ export function liveWindow(db,today){
   commitDays()
  }
  function snapshot(events){
+  assignLiveDestinations(parts,db.orderSnapshots??[])
   for(const event of events)for(const line of event.lines){
    const url=photo(line.imageUrl)
    if(url&&line.sku)images.set(event.source.split('-')[0]+':'+line.sku,url)

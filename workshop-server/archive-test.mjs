@@ -24,14 +24,15 @@ async function fetcher(url,opts){
 try{
  const config={keys,service},store=reportStore(config,undefined,{root,fetcher})
  const name='catalog-ozon-prices'
- const row={sku:'demo',sample:randomBytes(800000).toString('base64')}
+ const row={sku:'demo-archive-private-marker',sample:randomBytes(800000).toString('base64')}
  await store.save(name,row)
  assert(writes>=3)
  assert(store.load(name).sample===row.sample)
  assert.equal(reportStore({...config,keys:{wbToken:'other'}},undefined,{root,fetcher}).load(name),null)
  const prior=readdirSync(root).find(x=>x.endsWith('.cache'))
  const old=readFileSync(root+'/'+prior)
- assert(!old.includes('demo'))
+ // Four-letter fragments occur by chance in megabytes of Base64.
+ assert(!old.includes(row.sku))
  unavailable=true
  await assert.rejects(store.save(name,{sku:'queued'}))
  assert.deepEqual(readFileSync(root+'/'+prior),old)
