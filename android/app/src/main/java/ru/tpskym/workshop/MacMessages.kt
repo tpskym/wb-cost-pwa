@@ -105,11 +105,12 @@ internal object MacLink {
         if(o.optString("space")!=app.keys.space||o.optString("sender").isBlank()||
             message.from!=o.optString("sender"))return false
         val data=message.data
-        if("desktopVersion" in data){
+        if("desktopVersion" in data)return false
+        if(AndroidUpdate.field in data){
             val notice=message.notification?:return false
-            if(notice.channelId!=DesktopUpdate.channel||notice.tag!=DesktopUpdate.tag)return false
-            val version=DesktopUpdate.version(data)?:return false
-            return DesktopUpdate.show(app,version)
+            if(notice.channelId!=AndroidUpdate.channel||notice.tag!=AndroidUpdate.tag)return false
+            val version=AndroidUpdate.version(data)?:return false
+            return AndroidUpdate.show(app,version)
         }
         return receive(app,o,data["box"]?:return false)
     }

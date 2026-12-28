@@ -12,7 +12,7 @@ import org.json.JSONObject
 
 /** Isolated emulator-only smoke test. Never import or write production credentials. */
 class NoticeCheck: Instrumentation() {
-    private var desktopMode:String?=null
+    private var releaseMode:String?=null
     private var campaignsOnly=false
     private var funnelOnly=false
     private var statusPreview=false
@@ -26,7 +26,7 @@ class NoticeCheck: Instrumentation() {
     private var updatesOnly=false
     private var updatesBlocked=false
     override fun onCreate(arguments:Bundle?){
-        desktopMode=arguments?.getString("mode")?.takeIf{it=="desktop"||it=="desktopBlocked"}
+        releaseMode=arguments?.getString("mode")?.takeIf{it=="release"||it=="releaseBlocked"}
         statusPreview=arguments?.getString("mode")=="server"
         funnelOnly=arguments?.getString("mode")=="funnel"
         campaignsOnly=arguments?.getString("mode")=="campaigns"
@@ -243,7 +243,7 @@ class NoticeCheck: Instrumentation() {
         capture("funnelCollapsed")
     }
 
-    private fun checkDesktop(app:Workshop,blocked:Boolean){
+    private fun checkRelease(app:Workshop,blocked:Boolean){
         check(app.packageName.endsWith(".debug"))
         // Instrumentation starts concurrently with Application.onCreate on a cold launch.
         waitForIdleSync()
@@ -259,20 +259,25 @@ class NoticeCheck: Instrumentation() {
             val bundle=Bundle().apply{
                 putString("from","123456789")
                 putString("gcm.n.e","1")
-                putString("gcm.n.tag","desktop-update")
+                putString("gcm.n.tag","android-update")
                 putString("gcm.n.android_channel_id","desktop_updates")
                 putString("gcm.n.title","ignored title")
                 putString("gcm.n.body","ignored body")
-                putString("desktopVersion","0.2.592")
+                putString("androidVersion","1.5.1")
                 edit()
             }
             return MacLink.dispatch(app,config,com.google.firebase.messaging.RemoteMessage(bundle))
         }
-        fun notices()=manager.activeNotifications.filter{it.tag=="desktop-update"}
-        manager.cancel("desktop-update",0)
+        fun notices()=manager.activeNotifications.filter{it.tag=="android-update"}
+        manager.cancel("android-update",0)
         check(!dispatch{putString("from","987654321")})
         check(!dispatch{remove("from")})
-        check(!dispatch{putString("desktopVersion","0.2.592-beta")})
+        check(!dispatch{remove("androidVersion");putString("desktopVersion","0.2.592");putString("gcm.n.tag","desktop-update")})
+        check(!dispatch{putString("desktopVersion","0.2.592")})
+        check(!dispatch{putString("androidVersion","1.5.0-beta")})
+        check(!dispatch{putString("androidVersion",BuildConfig.VERSION_NAME)})
+        check(!dispatch{putString("androidVersion","1.0.0")})
+        check(!dispatch{putString("url","https://example.invalid/")})
         check(!dispatch{putString("box","test")})
         check(!dispatch{putString("gcm.n.android_channel_id",OrderNotice.channel)})
         check(!dispatch{putString("gcm.n.tag","different")})
@@ -286,19 +291,53 @@ class NoticeCheck: Instrumentation() {
             check(!dispatch())
             check(notices().isEmpty())
         }else{
-            check(dispatch{putString("desktopVersion","0.2.591")})
+            check(dispatch{putString("androidVersion","1.5.0")})
             Thread.sleep(400)
-            check(notices().single().notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString().endsWith("0.2.591"))
+            check(notices().single().notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString().endsWith("1.5.0"))
             check(dispatch())
             Thread.sleep(450)
             val item=notices().single()
             val notice=item.notification
             check(item.id==0&&notice.channelId=="desktop_updates"&&notice.smallIcon.resId==R.drawable.workshop)
-            check(notice.extras.getCharSequence(Notification.EXTRA_TITLE).toString()=="Мастерская · обновление 0.2.592")
+            check(notice.extras.getCharSequence(Notification.EXTRA_TITLE).toString()=="Мастерская · Android 1.5.1")
             check(notice.extras.getCharSequence(Notification.EXTRA_TEXT).toString()==
-                "Доступна новая версия для компьютера. Откройте Мастерскую на компьютере, когда будет удобно.")
+                "Доступно обновление приложения. Нажмите, чтобы открыть Мастерскую и проверить версию.")
             check(notice.contentIntent!=null)
-            manager.cancel("desktop-update",0)
+            val hits=java.util.concurrent.atomic.AtomicInteger()
+            val denied=java.util.concurrent.atomic.AtomicBoolean()
+            URL.setURLStreamHandlerFactory{protocol->
+                if(protocol!="https")null else object:URLStreamHandler(){
+                    override fun openConnection(url:URL):URLConnection=object:HttpURLConnection(url){
+                        override fun connect(){}
+                        override fun disconnect(){}
+                        override fun usingProxy()=false
+                        override fun getResponseCode():Int{
+                            if(url.toString()!="https://api.github.com/repos/$repo/releases?per_page=100&page=1"){
+                                denied.set(true)
+                                return 403
+                            }
+                            hits.incrementAndGet()
+                            return 200
+                        }
+                        override fun getInputStream()="[]".byteInputStream()
+                    }
+                }
+            }
+            fun checked(count:Int){
+                val end=android.os.SystemClock.elapsedRealtime()+5000L
+                while((hits.get()<count || Updates.active || app.tab!=2) && android.os.SystemClock.elapsedRealtime()<end)Thread.sleep(50)
+                check(!denied.get()&&hits.get()==count&&app.tab==2){"Unexpected release check, hits=${hits.get()}, tab=${app.tab}"}
+            }
+            // Model a tap delivered by FCM to the launcher, including untrusted extras.
+            runOnMainSync{app.keys=Keys();app.tab=0}
+            startActivitySync(Intent(app,MainActivity::class.java).setAction(Intent.ACTION_MAIN)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("androidVersion","1.5.1")
+                .putExtra("url","https://example.invalid/"))
+            checked(1)
+            runOnMainSync{app.tab=0}
+            notice.contentIntent.send()
+            checked(2)
+            manager.cancel("android-update",0)
         }
         check(app.inbox.revision.value==before&&app.engine==null)
     }
@@ -406,9 +445,9 @@ class NoticeCheck: Instrumentation() {
                 result.putString("result","PASS "+checkBuyoutWidget(app,mode=="buyoutsOffline"))
                 return@runCatching
             }
-            desktopMode?.let{mode->
-                checkDesktop(app,mode=="desktopBlocked")
-                result.putString("result","PASS $mode channel, sender, account, notification, version and order isolation")
+            releaseMode?.let{mode->
+                checkRelease(app,mode=="releaseBlocked")
+                result.putString("result","PASS $mode channel, sender, account, mobile release only, order isolation, blocked=${mode=="releaseBlocked"}")
                 return@runCatching
             }
             if(liveOnly){

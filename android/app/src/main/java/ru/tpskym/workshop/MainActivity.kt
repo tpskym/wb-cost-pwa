@@ -53,7 +53,7 @@ class Workshop: Application() {
         super.onCreate()
         runCatching { vault.read() }.onSuccess { keys=it }.onFailure { vaultError=true }
         OrderNotice.register(this)
-        DesktopUpdate.register(this)
+        AndroidUpdate.register(this)
         MacLink.restore(this)
         schedule()
     }
@@ -129,6 +129,13 @@ class MainActivity: ComponentActivity() {
     private var showUpdates by mutableStateOf(false)
     private fun route(intent:Intent) {
         when(intent.action) {
+            // Foreground and FCM launcher taps both run the normal GitHub check on launch.
+            Intent.ACTION_MAIN -> if(intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY==0 &&
+                AndroidUpdate.newer(intent.getStringExtra(AndroidUpdate.field))){
+                intent.removeExtra(AndroidUpdate.field)
+                showUpdates=true
+                app.navigate(2)
+            }
             Intent.ACTION_SEND,Intent.ACTION_VIEW -> {
                 // A task from an older APK can still target this component.
                 setIntent(Intent(this,MainActivity::class.java))

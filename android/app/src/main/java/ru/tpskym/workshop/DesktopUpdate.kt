@@ -7,28 +7,35 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 
-internal object DesktopUpdate {
+internal object AndroidUpdate {
+    // Keep the channel ID so existing devices retain their notification settings.
     const val channel="desktop_updates"
-    const val tag="desktop-update"
-    private const val body="Доступна новая версия для компьютера. Откройте Мастерскую на компьютере, когда будет удобно."
-    private val format=Regex("""(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}""")
+    const val tag="android-update"
+    const val field="androidVersion"
+    private const val body="Доступно обновление приложения. Нажмите, чтобы открыть Мастерскую и проверить версию."
+
+    fun newer(version:String?):Boolean =
+        version!=null && (Versions.code("android-v$version")?:0L)>BuildConfig.VERSION_CODE
 
     fun version(data:Map<String,String>):String?=
-        data["desktopVersion"]?.takeIf{data.size==1&&format.matches(it)}
+        data[field]?.takeIf{data.size==1 && newer(it)}
 
     fun register(context:Context){
-        context.getSystemService(NotificationManager::class.java).createNotificationChannel(
+        val manager=context.getSystemService(NotificationManager::class.java)
+        manager.cancel("desktop-update",0)
+        manager.createNotificationChannel(
             NotificationChannel(channel,"Обновления Мастерской",NotificationManager.IMPORTANCE_DEFAULT))
     }
 
     fun show(app:Workshop,version:String):Boolean {
         val manager=app.getSystemService(NotificationManager::class.java)
         if(!manager.areNotificationsEnabled()||manager.getNotificationChannel(channel)?.importance==NotificationManager.IMPORTANCE_NONE)return false
-        val open=PendingIntent.getActivity(app,0,Intent(app,MainActivity::class.java).setAction(Intent.ACTION_MAIN),
-            PendingIntent.FLAG_IMMUTABLE)
+        val open=PendingIntent.getActivity(app,82,Intent(app,MainActivity::class.java)
+            .setAction(Intent.ACTION_MAIN).putExtra(field,version),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification=Notification.Builder(app,channel)
             .setSmallIcon(R.drawable.workshop).setColor(app.getColor(R.color.workshop_notification))
-            .setContentTitle("Мастерская · обновление $version")
+            .setContentTitle("Мастерская · Android $version")
             .setContentText(body).setStyle(Notification.BigTextStyle().bigText(body))
             .setContentIntent(open).setAutoCancel(true).build()
         // Match Firebase Messaging's notification ID so the background and foreground share one slot.
