@@ -1,3 +1,5 @@
+import {accountArchive,serverGet,scanCloud,inspectSnapshot,ensureCoverage} from './emergency.mjs'
+import {fetchPrepared,guardReport} from './restore.mjs'
 import {hasDaily} from './wb-daily.mjs'
 import {recoveryPlan,protectHistory} from './catchup.mjs'
 import {financeReports,closedOzonDay} from 'pwa/daily-finance.js'
@@ -49,6 +51,13 @@ function usage(root,rows=files(root)){
 }
 // Each day's sealed snapshot includes the last seven days, so late changes
 // are retained too. The same 731 slots are reused per account.
+export const hasArchive=keys=>accountArchive(keys,'archive',read)
+export async function cloudLive(keys,service,fetcher=fetch){
+ const secret=credentialSecret(keys)
+ const result=await inspectSnapshot(secret,sha('read:'+secret),read,fetcher,service)
+ if(result.data&&result.data.version!==1)throw Error('snapshot version')
+ return result
+}
 export async function archiveLive(keys,snapshot,service,{root='archive',fetcher=fetch,now=Date.now}={}){
  const secret=credentialSecret(keys),date=Date.parse(snapshot.today+'T00:00:00Z')
  if(!Number.isFinite(date)||!Object.keys(snapshot.parts||{}).length||Object.keys(snapshot.errors||{}).length)return false
@@ -59,6 +68,15 @@ export async function archiveLive(keys,snapshot,service,{root='archive',fetcher=
   if(previous.today>snapshot.today||previous.at>=snapshot.at||previous.at+3600000>now()&&previous.today===snapshot.today)return false
   if(previous.today===snapshot.today&&Object.keys(previous.parts).some(k=>!snapshot.parts[k]))return false
  }
+ const remote=await inspectSnapshot(secret,id,read,fetcher,service)
+ if(remote.data?.today>snapshot.today)return false
+ if(remote.data?.today===snapshot.today){
+  if(remote.data.at>=snapshot.at||remote.data.at+3600000>now()){
+   put(file,remote.box,s=>read(secret,id,s))
+   return false
+  }
+  ensureCoverage(remote.data,snapshot)
+ }
  const box=seal(secret,id,snapshot,12582912,780000)
  const bytes=usage(root,rows)
  if(bytes+box.length>limit)throw Error('archive capacity')
@@ -67,7 +85,7 @@ export async function archiveLive(keys,snapshot,service,{root='archive',fetcher=
  const fields={box:{stringValue:box},expires:{timestampValue:new Date(now()+731*day).toISOString()}}
  const result=await request(fetcher,api+':commit',{method:'POST',
   headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-  body:JSON.stringify({writes:[{update:{name,fields}}]})})
+  body:JSON.stringify({writes:[{update:{name,fields},currentDocument:remote.condition}]})})
  if(!result.writeResults?.length)throw Error('archive commit')
  const back=await request(fetcher,api+'/live/'+id)
  if(back?.fields?.box?.stringValue!==box)throw Error('archive verification')
@@ -91,7 +109,41 @@ export function reportStore({keys,service},budget=()=>{},{root='archive',fetcher
   const {id,file}=names(name),old=local(id,root+'/'+id+'.pending')||local(id,file)
   return old?.name===name?old.data:null
  }
- async function publish(entries,ttl){
+ async function get(id){
+  budget('reads',1)
+  const doc=await serverGet(service,fetcher,id)
+  const box=doc?.fields?.box?.stringValue
+  if(typeof box!=='string'||!box.length||box.length>900000)throw Error('report verification')
+  budget('bytes',box.length)
+  return {box,updateTime:doc.updateTime}
+ }
+ const remote=name=>fetchPrepared({...names(name),get,now,sha,names,read:(id,box)=>read(secret,id,box)})
+ function install({entry,box}){
+  const {id,file,size}=names(entry.name)
+  const rows=files(root)
+  if(usage(root,rows)+box.length>limit)throw Error('archive capacity')
+  const cap=box.length>900000?box.length*2+960000:box.length+4096
+  put(size,String(Math.max(cap,fs.existsSync(size)?Number(fs.readFileSync(size,'utf8')):0)))
+  put(file,box,s=>read(secret,id,s))
+  usage(root)
+ }
+ async function restore(name){
+  const {id,file}=names(name)
+  let cached
+  try{cached=local(id,file)}
+  catch(e){
+   if(e.code&&e.code.startsWith('E')&&!e.code.startsWith('ERR_'))throw e
+   fs.renameSync(file,file+'.damaged-'+now())
+  }
+  if(cached?.name===name)return 'local'
+  const result=await remote(name)
+  if(!result.entry)return result.status
+  if(result.entry.name!==name)return 'absent'
+  guardReport(cached,result.entry)
+  install(result)
+  return 'restored'
+ }
+ async function publish(entries,ttl,condition){
   budget('writes',entries.length)
   budget('reads',entries.length)
   budget('bytes',entries.reduce((n,item)=>n+item.box.length,0))
@@ -101,6 +153,8 @@ export function reportStore({keys,service},budget=()=>{},{root='archive',fetcher
   }
   const writes=entries.map(({id,box})=>({update:{name:prefix+'/live/'+id,
    fields:{box:{stringValue:box},expires:{timestampValue:new Date(now()+ttl).toISOString()}}}}))
+  // One transaction keeps even an unknown active bank intact on conflict.
+  writes[writes.length-1].currentDocument=condition
   const result=await request(fetcher,api+':commit',{method:'POST',
    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({writes})})
   if(result?.writeResults?.length!==entries.length)throw Error('report commit')
@@ -113,7 +167,7 @@ export function reportStore({keys,service},budget=()=>{},{root='archive',fetcher
   if(data===undefined||data===null)throw Error('missing report')
   const rows=files(root)
   const {label,id,file,size}=names(name),old=local(id,file),at=now()
-  if(old&&old.name!==name&&old.name.slice(-7)>=name.slice(-7))throw Error('older month')
+  guardReport(old,{name,data,at})
   if(fs.existsSync(root+'/'+id+'.pending'))throw Error('retry previous upload first')
   const bank=old?.bank===1?0:1
   const box=seal(secret,id,{v:1,at,name,bank,data},33554432,7200000)
@@ -130,16 +184,34 @@ export function reportStore({keys,service},budget=()=>{},{root='archive',fetcher
  }
  async function send(name,id,label,file,bank,box,at){
   const ttl=731*day
-  let final=box
-  if(box.length>900000){
+  const pending=root+'/'+id+'.pending'
+  const current=await remote(name)
+  if(current.box!==box){
+   const next=read(secret,id,box)
+   try{guardReport(current.entry,next)}
+   catch(error){
+    // Another verified publisher already advanced this head, or this
+    // machine lost the old partition. Keep both pieces for diagnosis.
+    guardReport(local(id,file),current.entry)
+    install(current)
+    fs.renameSync(pending,pending+'.conflict')
+    throw error
+   }
    const chunks=[]
-   for(let n=0;n<box.length;n+=900000)
-    chunks.push({id:sha(label+':'+bank+':'+chunks.length),box:box.slice(n,n+900000)})
-   await publish(chunks,ttl)
-   final=seal(secret,id,{v:1,at,name,bank,chunks:chunks.length})
+   let final=box
+   if(box.length>900000){
+    if(bank===current.entry?.bank){
+     bank=1-bank
+     box=seal(secret,id,{...next,bank},33554432,7200000)
+     put(pending,box,s=>read(secret,id,s))
+    }
+    for(let n=0;n<box.length;n+=900000)
+     chunks.push({id:sha(label+':'+bank+':'+chunks.length),box:box.slice(n,n+900000)})
+    final=seal(secret,id,{v:1,at,name,bank,chunks:chunks.length})
+   }
+   await publish([...chunks,{id,box:final}],ttl,current.condition)
   }
-  await publish([{id,box:final}],ttl)
-  fs.renameSync(root+'/'+id+'.pending',file)
+  fs.renameSync(pending,file)
   usage(root)
  }
  async function retry(){
@@ -161,7 +233,7 @@ export function reportStore({keys,service},budget=()=>{},{root='archive',fetcher
   const {id,file}=names(name),old=local(id,file)
   return old?.name===name?old.data:null
  }
- return {load,save,retry,verified}
+ return {load,save,retry,verified,restore}
 }
 export async function readPrepared(req,keys,returns,request){
  const value=await executeRead(req,keys,request)
@@ -198,13 +270,19 @@ export async function reportCoverage(today,keys,verified,week){
  }
  return result
 }
-export async function prepareReports(config,budget){
+export async function prepareReports(config,budget=()=>{}){
+ if(config.waiting?.())return {scanning:true}
  const {keys,statsNext}=config
  const returns=returnIndex(config.returns?.())
- const {load,save:store,retry,verified}=reportStore(config,budget)
+ const storage=reportStore(config,budget)
+ const {load,save:store,retry,verified}=storage
  const today=new Date(Date.now()+10800000).toISOString().slice(0,10)
- const errors=await retry(),cool=new Map(),progress={}
  const recovery=config.recovery?.()
+ if(recovery?.emergency){
+  const done=await scanCloud({keys,service:config.service,today,job:recovery,store:storage,decode:read,put,budget})
+  if(!done||config.recovery()?.id!==recovery.id)return {scanning:true}
+ }
+ const errors=await retry(),cool=new Map(),progress={}
  const plan=await recoveryPlan(today,keys,verified,recovery)
  async function save(name,data){
   if(plan&&/^(orders|analytics)-.*-\d{4}-\d{2}$/.test(name))protectHistory(plan,name,load(name),data)
@@ -238,7 +316,21 @@ export async function prepareReports(config,budget){
    errors.push(prefix)
   }
  }
- const tasks=[['orders',prepareOrders],['finance',prepareFinance],['catalog',prepareCatalog]]
+ if(plan?.emergency){
+  config.progress?.({id:recovery.id,days:plan.days})
+  if(plan.days.length===(Date.parse(plan.to)-Date.parse(plan.from))/day+1)return {errors}
+ }
+ // A missing daily statement may take days to appear. Leave room for
+ // independent catalogue and analytics updates without polling them per gap.
+ let background=!plan?.emergency
+ if(plan?.emergency){
+  const file='archive/'+sha('background:'+credentialSecret(keys))+'.clock'
+  const previous=fs.existsSync(file)?Number(fs.readFileSync(file,'utf8')):0
+  background=previous>0&&Date.now()-previous>=3600000
+  if(!previous||background||previous>Date.now())put(file,String(Date.now()))
+ }
+ const tasks=[['orders',prepareOrders],['finance',prepareFinance]]
+ if(background)tasks.push(['catalog',prepareCatalog])
  // A slow catalogue update must not hold up the order history.
  const results=await Promise.allSettled(tasks.map(args=>run(...args)))
  if(plan){
@@ -248,6 +340,6 @@ export async function prepareReports(config,budget){
  for(const result of results)if(result.status==='rejected')throw result.reason
  try{coverage=await reportCoverage(today,keys,verified,config.week)}
  catch{coverage={unavailable:true}}
- await run('analytics',prepareAnalytics,load('catalog-index')?.products||[])
+ if(background)await run('analytics',prepareAnalytics,load('catalog-index')?.products||[])
  return {errors}
 }

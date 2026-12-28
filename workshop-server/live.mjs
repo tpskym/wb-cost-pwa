@@ -40,7 +40,7 @@ export async function authorize(service,fetcher){
  if(!auth.access_token)fail(401)
  return auth.access_token
 }
-export async function publishLive(keys,snapshot,service,fetcher=fetch){
+export async function publishLive(keys,snapshot,service,fetcher=fetch,condition){
  if(!snapshot?.parts||!Object.keys(snapshot.parts).length)fail(400)
  const {id,box}=liveDocument(keys,snapshot)
  const token=await authorize(service,fetcher)
@@ -48,7 +48,7 @@ export async function publishLive(keys,snapshot,service,fetcher=fetch){
  const fields={box:{stringValue:box},expires:{timestampValue:new Date(Date.now()+7*86400000).toISOString()}}
  const result=await request(fetcher,api+':commit',{method:'POST',
   headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-  body:JSON.stringify({writes:[{update:{name,fields}}]})})
+  body:JSON.stringify({writes:[{update:{name,fields},currentDocument:condition}]})})
  if(!result.writeResults?.length)fail(502)
  const read=await request(fetcher,api+'/live/'+id)
  if(read?.fields?.box?.stringValue!==box)fail(502)

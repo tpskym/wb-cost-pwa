@@ -1,10 +1,13 @@
 import {desktopPacket,desktopUpdate,updateStore} from './update.mjs'
-import {observeFeed,eligibleOrder,beginRecovery,markSuccess,recoveryChannel,serverStatus} from './recovery.mjs'
+import {needsEmergency,startEmergency,observeFeed,eligibleOrder,beginRecovery,markSuccess,recoveryChannel,serverStatus} from './recovery.mjs'
 export {recoveryPlan,protectHistory} from './catchup.mjs'
 export {prepareOrders} from 'pwa/prepared-orders.js'
 import {pacedFetch} from './rate.mjs'
 import {fetchReturns,linkAccruals,returnIndex,upgradeWatch} from './returns.mjs'
-import {archiveLive} from './archive.mjs'
+import {ensureCoverage} from "./emergency.mjs"
+export {accountArchive,scanCloud,reportNames,ensureCoverage,historyId} from "./emergency.mjs"
+export {cloudLive} from "./archive.mjs"
+import {hasArchive,cloudLive,archiveLive} from './archive.mjs'
 export {prepareAnalytics} from 'pwa/prepared-analytics.js'
 export {prepareFinance} from 'pwa/prepared-finance.js'
 export {reportCoverage,readPrepared,archiveLive,prepareReports,reportStore} from './archive.mjs'
@@ -408,7 +411,16 @@ async function run(){
   try{fs.writeFileSync(file+'.tmp',s,{mode:0o600});fs.renameSync(file+'.tmp',file);return true}
   catch{throw Error('storage')}
  }
- const db=sample?{}:fs.existsSync(file)?JSON.parse(fs.readFileSync(file)):{alertsSince:Date.now(),orderSnapshots:[],products:[]}
+ let db=sample?{}:null
+ if(!sample&&fs.existsSync(file)){
+  const content=fs.readFileSync(file,'utf8')
+  try{db=JSON.parse(content)}catch{}
+  if(!Array.isArray(db?.orderSnapshots)){
+   fs.renameSync(file,file+'.damaged-'+Date.now())
+   db=null
+  }
+ }
+ db??={alertsSince:Date.now(),orderSnapshots:[],products:[]}
  const group=fanout(phones,db,save,phone=>sender({phone,service:config.service}))
  const previews=new Map()
  let embedded=0,linked=0
@@ -424,10 +436,34 @@ async function run(){
  if(sample){
   await group.send({source:'test',id:randomBytes(8).toString('hex'),lines:[{sku:'TEST',name:'Связь с Mac',quantity:1,price:0,currency:'RUB'}],total:'Тест'},config.selected??null)
  }else{
+  const fresh=needsEmergency(db)
+  const lostArchive=!db.recovery?.emergency&&!hasArchive(config.keys)
+  if(fresh||lostArchive){
+   startEmergency(db,Date.now())
+   db.protectLive=true
+  }
   save(json(db))
-  let published
+  let remote,published
+  const guarded=db.protectLive||db.recovery?.emergency&&!db.recovery.finished
+  if(guarded){
+   db.protectLive=true
+   try{
+    remote=await cloudLive(config.keys,config.service)
+    if(!db.live&&remote.data){
+     const {version,at,from,today,parts,errors}=remote.data
+     db.live={version,at,from,today,parts:structuredClone(parts),errors:{...errors}}
+     save(json(db))
+    }
+   }catch{report('archive',false,'Не удалось проверить Firebase. Общая копия сохранена.')}
+  }
   const publish=async snapshot=>{
-   const result=await publishLive(config.keys,snapshot,config.service)
+   if(guarded){
+    if(!remote)throw Error('unverified head')
+    ensureCoverage(remote.data,snapshot)
+    if(!remote.data&&Object.keys(snapshot.errors).length)throw Error('incomplete first snapshot')
+   }
+   const result=await publishLive(config.keys,snapshot,config.service,fetch,remote?.condition)
+   delete db.protectLive
    db.verifiedAt=snapshot.at
    save(json(db))
    published=snapshot

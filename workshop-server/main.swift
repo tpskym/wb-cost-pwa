@@ -357,11 +357,11 @@ final class Server:NSObject,NSApplicationDelegate {
         UserDefaults.standard.set(timer != nil,forKey:"running")
     }
     func relayStatus(_ code:String){
-        let texts=["partialAds":"Частично · нет Performance","performance":"Нет ключей Performance","partial":"Отчёты · частично","busy":"Отчёты · загрузка…","ready":"Отчёты · обновлены","budget":"Отчёты · дневной предел",
+        let texts=["scanning":"Восстановление · Firebase","partialAds":"Частично · нет Performance","performance":"Нет ключей Performance","partial":"Отчёты · частично","busy":"Отчёты · загрузка…","ready":"Отчёты · обновлены","budget":"Отчёты · дневной предел",
             "limited":"Отчёты · лимит запросов","offline":"Отчёты · ошибка выгрузки",
             "denied":"Отчёты · проверьте доступ","retry":"Отчёты · перезапуск"]
         guard let text=texts[code] else{return}
-        let ok=code=="ready"
+        let ok=code=="ready" || code=="scanning"
         ui.relayLabel.stringValue=text
         ui.relayLabel.toolTip = (code=="performance" || code=="partialAds") ? "В Мастерской нажмите «Поделиться токенами · копировать». Остановите сервер, вставьте доступы в «Настройках» и запустите снова. Другие отчёты обновляются независимо.":nil
         ui.relayLabel.textColor=ok ? .systemGreen:.systemOrange

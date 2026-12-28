@@ -143,7 +143,9 @@ try{
     for(const {update} of writes)cloud.set(update.name,update)
     return Response.json({writeResults:writes.map(()=>({}))})
    }
-   return Response.json(mismatch?{}:cloud.get(url.split('/v1/')[1]))
+   const doc=cloud.get(url.split('/v1/')[1])
+   if(!doc)return new Response('',{status:404})
+   return Response.json(mismatch?{}:{...doc,updateTime:'2026-01-01T00:00:00Z'})
   }
   const config={keys:{ozonKey:keys.ozonKey,ozonClient:keys.ozonClient},
    recovery:()=>({...job,from:yesterday,to:yesterday}),progress:value=>{receipt=value},
@@ -167,4 +169,58 @@ try{
   process.chdir(cwd)
   rmSync(dir,{recursive:true,force:true})
  }
+}finally{Date.now=original}
+
+// Empty installation with a cross-year interval, two marketplace schemes,
+// one missing return and a deferred WB statistics slot.
+try{
+ db.clear()
+ const start='2027-01-15',date0=Date.parse(start+'T12:00:00+03:00')
+ let tick=date0
+ Date.now=()=>tick
+ const job60={id:'emergency',emergency:true,from:'2026-10-12',to:'2027-01-14'}
+ const inspect=()=>recoveryPlan(start,keys,load,job60)
+ let p=await inspect()
+ assert.equal(p.from,'2026-11-16')
+ let broken=true
+ async function pass(plan,stats=180000){
+  calls.length=0
+  const ctx={keys,today:start,call:async req=>{
+   if(req.op==='accrualDay'&&broken&&req.body.date==='2027-01-14'){
+    calls.push(req)
+    throw Error('missing')
+   }
+   return call(req)
+  },load,save,statsNext:()=>tick+stats,plan}
+  await prepareOrders({...ctx,previous:load('orders-index')})
+  await prepareFinance({...ctx,previous:load('finance-index')})
+  for(const [op,max] of Object.entries({ozonFbo:1,ozonFbs:1,wbReportSales:1,wbReportOrders:1,npdSalesReports:1,accrualDay:8}))
+   assert(calls.filter(c=>c.op===op).length<=max,op)
+ }
+ await pass(p,20000)
+ assert(!calls.some(c=>c.op.startsWith('wbReport')))
+ p=await inspect()
+ for(let n=1;n<9;n++){
+  tick+=15*60000
+  await pass(p)
+  if(n<4)assert(!calls.some(c=>c.op==='accrualDay'&&c.body.date===job60.to))
+  if(n>1)assert(!calls.some(c=>c.op.startsWith('wbReport')))
+  p=await inspect()
+ }
+ assert.equal(p.days.length,59)
+ assert.deepEqual([...p.accrual],[job60.to])
+ broken=false
+ tick+=hour
+ await pass(p=await inspect())
+ assert.deepEqual(calls.map(c=>c.op),['accrualDay'])
+ p=await inspect()
+ assert.equal(p.days.length,60)
+ tick+=8*hour
+ await pass(p)
+ assert.equal(calls.length,0)
+ db.delete('orders-ozonFbs-2026-12')
+ await pass(await inspect())
+ assert.deepEqual(calls.map(c=>c.op),['ozonFbs'])
+ assert.equal((await inspect()).days.length,60)
+ console.log('PASS · 60 days across 3 months, hourly retry, verified dates only, no historical re-fetch')
 }finally{Date.now=original}

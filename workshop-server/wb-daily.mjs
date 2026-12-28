@@ -10,11 +10,12 @@ export async function hasDaily(rows,date){
 }
 
 export async function wbDaily({index,request,load,save,now,today,yesterday,focus,last,month,cursor,synced,plan}){
+ if(plan?.emergency&&!plan.finance.length)return
  const latest=await load('finance-wb-'+focus)||{}
  const lastAttempt=index.wbAttempt?.day===yesterday?index.wbAttempt.at:0
  const lastRead=Math.max(lastAttempt,latest.at||0)
  const covered=synced(latest.at)&&latest.from<=yesterday&&latest.to>=yesterday
- const due=(!covered||!await hasDaily(latest.rows||[],yesterday))&&
+ let due=(!plan?.emergency||plan.finance.includes(yesterday))&&(!covered||!await hasDaily(latest.rows||[],yesterday))&&
    (!synced(lastRead)||now-lastRead>=3600000)
  // A retry replaces a historical read for this tick. On the first of a
  // month the history cursor can point to the same month as yesterday.
@@ -22,7 +23,13 @@ export async function wbDaily({index,request,load,save,now,today,yesterday,focus
  // even if the source keeps omitting a day, and never retry it every tick.
  const missing=new Set(plan?.finance.filter(d=>d!==yesterday).map(d=>d.slice(0,7)))
  const attempts=index.wbRecovery||{}
- const gap=!due&&[...missing].find(m=>now-Math.max(attempts[m]||0,m===focus?lastRead:0)>=3600000)
+ const lastAttemptFor=m=>Math.max(attempts[m]||0,m===focus?lastRead:0)
+ const gap=[...missing].filter(m=>now-lastAttemptFor(m)>=3600000)
+  .sort((a,b)=>lastAttemptFor(a)-lastAttemptFor(b))[0]
+ // Night passes can be exactly an hour apart. Never let a delayed
+ // yesterday consume every slot while untried older months are waiting.
+ if(plan?.emergency&&due&&gap&&lastAttemptFor(gap)<lastRead)due=false
+ if(plan?.emergency&&!due&&!gap)return
  const m=due?focus:gap||month(today,1+cursor%24)
  if(!due&&!gap&&(m===focus||missing.has(m)))return
  const name='finance-wb-'+m

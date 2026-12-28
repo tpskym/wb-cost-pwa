@@ -14,18 +14,31 @@ function total(job){return 1+(Date.parse(job.to)-Date.parse(job.from))/day}
 function read(file){
  try{return JSON.parse(fs.readFileSync(file,'utf8'))}catch{return null}
 }
+// The fast worker starts the job before an imported live snapshot can mask
+// an empty installation. Keep alertsSince from boot and never replay a queue.
+export function needsEmergency(db){
+ return !db||(!db.recovery&&!stamp(db.serverClock?.at)&&!stamp(db.live?.at)&&!stamp(db.verifiedAt)&&!!stamp(db.alertsSince))
+}
+export function startEmergency(db,now){
+ const active=db.recovery?.emergency&&!db.recovery.finished?db.recovery:null
+ const from=msk(now-60*day),to=msk(now-day)
+ if(active&&active.to>=to)return active
+ const job=db.recovery={id:randomUUID(),from,to,emergency:true,truncated:false,days:[]}
+ if(active)job.days=dates(job,active.days)
+ return job
+}
 export function recoveryChannel(file){
  const receipt=file+'.progress'
  const recovery=()=>{
   const job=read(file)?.recovery
-  if(job&&!job.finished)return {id:job.id,from:job.from,to:job.to}
+  if(job&&!job.finished)return {id:job.id,from:job.from,to:job.to,...(job.emergency?{emergency:true}:{})}
   return null
  }
- return {recovery,receipt:()=>read(receipt),progress:result=>{
+ return {recovery,waiting:()=>needsEmergency(read(file)),receipt:()=>read(receipt),progress:result=>{
   const job=recovery()
   if(!job||result?.id!==job.id)return
   const prior=read(receipt)
-  const days=dates(job,[...(prior?.id===job.id?dates(job,prior.days):[]),...dates(job,result.days)])
+  const days=dates(job,[...(!job.emergency&&prior?.id===job.id?dates(job,prior.days):[]),...dates(job,result.days)])
   const tmp=receipt+'.'+randomUUID()
   try{
    fs.writeFileSync(tmp,JSON.stringify({id:job.id,days}),{mode:0o600,flag:'wx'})
@@ -34,14 +47,18 @@ export function recoveryChannel(file){
  }}
 }
 export function beginRecovery(db,now,receipt){
+ if(needsEmergency(db))startEmergency(db,now)
  const previous=db.serverClock??db.live?.server??{}
  const last=stamp(previous.at)||stamp(db.live?.at)||stamp(db.verifiedAt)
  const clock=db.serverClock={at:now,wb:stamp(previous.wb),ozon:stamp(previous.ozon)}
  let job=db.recovery
  if(job&&!job.finished&&receipt?.id===job.id){
-  job.days=dates(job,[...job.days,...dates(job,receipt.days)])
+  // Emergency receipts cover the entire range. Recompute the count if a
+  // previously confirmed partition has vanished since the previous pass.
+  job.days=dates(job,job.emergency?receipt.days:[...job.days,...dates(job,receipt.days)])
   if(job.days.length===total(job))job.finished=now
  }
+ if(job?.emergency&&!job.finished&&job.to<msk(now-day))startEmergency(db,now)
  if(last&&now-last>=3600000){
   // The first successful buyout observation per source is a baseline.
   // Never replay the intervening order history as individual notifications.
@@ -62,7 +79,7 @@ export function markSuccess(db,market,now){
 }
 function extend(db,last,now){
  const to=msk(now-day),job=db.recovery
- if(msk(last)>to)return
+ if(msk(last)>to||job?.emergency&&!job.finished)return
  if(job&&job.from<=msk(last)&&job.to>=to)return
  const active=job&&!job.finished?job:null
  const first=active&&job.from<msk(last)?job.from:msk(last)

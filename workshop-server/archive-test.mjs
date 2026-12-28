@@ -17,7 +17,9 @@ async function fetcher(url,opts){
   for(const row of batch){db.set(row.update.name,row.update);writes++}
   return Response.json({writeResults:batch.map(()=>({}))})
  }
- return Response.json(damage?{}:db.get(url.split('/v1/')[1]))
+ const doc=db.get(url.split('/v1/')[1])
+ if(!doc)return new Response('',{status:404})
+ return Response.json(damage?{}:{...doc,updateTime:'2026-01-01T00:00:00Z'})
 }
 try{
  const config={keys,service},store=reportStore(config,undefined,{root,fetcher})

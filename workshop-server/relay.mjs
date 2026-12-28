@@ -40,6 +40,7 @@ export function nextReports(time){
 export async function reportCycle(config,budget,prepare=prepareReports){
  try{
   const result=await prepare(config,budget)
+  if(result?.scanning)return 'scanning'
   if(config.keys?.ozonClient&&(!config.keys.adsId||!config.keys.adsSecret))return result?.errors?.length?'partialAds':'performance'
   return result===false||result?.partial||result?.errors?.length?'partial':'ready'
  }catch(e){

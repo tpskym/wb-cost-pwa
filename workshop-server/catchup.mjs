@@ -12,7 +12,8 @@ export async function recoveryPlan(today,keys,verified,recovery){
  if(!recovery?.id||!validDay(recovery.from)||!validDay(recovery.to))return
  const end=[shiftDay(today,-1),recovery.to].sort()[0]
  if(end<recovery.from)return
- const from=[shiftDay(end,-29),recovery.from].sort()[1]
+ const emergency=recovery.emergency===true
+ const from=[shiftDay(end,emergency?-59:-29),recovery.from].sort()[1]
  const cache=new Map()
  function get(name){
   if(!cache.has(name))cache.set(name,verified(name))
@@ -22,7 +23,7 @@ export async function recoveryPlan(today,keys,verified,recovery){
  if(!wbOn&&!ozonOn)return
  const ops=[...wbOn?wb:[],...ozonOn?ozon:[]]
  const index=get('orders-index')||{},analytics=get('analytics-index')||{}
- const plan={from,to:end,days:[],orders:new Set(),accrual:new Set(),finance:[],funnel:{}}
+ const plan={from,to:end,emergency,days:[],wbMonths:{},orders:new Set(),accrual:new Set(),finance:[],funnel:{}}
  let types
  if(ozonOn&&get('orders-accrualTypes'))types=parseAccrualTypes(get('orders-accrualTypes'))
  for(let date=end;date>=from;date=shiftDay(date,-1)){
@@ -33,6 +34,7 @@ export async function recoveryPlan(today,keys,verified,recovery){
    const doc=get('orders-'+op+'-'+month)
    if(!closed(at,date)||!spans(doc,date)||op==='wbOrders'&&doc.rows.some(r=>
     rowDay(r.order?.createdAt)===date&&(!r.state?.wbStatus||!r.state.supplierStatus||String(r.order.id)!==String(r.state.id)))){
+    if(wb.includes(op))(plan.wbMonths[op]??=new Set()).add(month)
     plan.orders.add(wb.includes(op)?op:op+'-'+month)
     complete=false
    }
@@ -60,14 +62,45 @@ export async function recoveryPlan(today,keys,verified,recovery){
  }
  // Persist the last attempted date even on a failed pass so that one
  // permanently unavailable page cannot hold up every older day.
- const dates=[...plan.accrual]
+ // Avoid re-polling a missing or malformed response every 15 minutes.
+ // The existing per-endpoint 429/5xx rate limiter still takes precedence.
+ const dates=[...plan.accrual].filter(date=>!emergency||!cooling(index,date,Date.now()))
  const next=dates.findIndex(d=>d<index.recoveryCursor)
  if(next>0)dates.push(...dates.splice(0,next))
  // If the previous batch still has a hole, reserve half of the usual slots
  // for routine daily refreshes. A prolonged error must not freeze the archive.
  const retry=plan.accrual.has(index.recoveryCursor)
  plan.batch=new Set(dates.slice(0,retry?4:8))
+ if(emergency)plan.types=!types
  return plan
+}
+
+function cooling(index,key,now){
+ const at=index.emergencyAttempts?.[key]
+ return Number.isSafeInteger(at)&&at<=now&&now-at<3600000
+}
+
+// One Ozon month per scheme and the usual cap of eight accrual dates.
+// Failed months rotate behind untried ones so an old gap cannot starve.
+export function emergencyOrders(index,plan,now){
+ if(!plan?.emergency){
+  delete index.emergencyAttempts
+  return
+ }
+ const checks=Object.fromEntries(Object.entries(index.emergencyAttempts||{}).filter(([k])=>cooling(index,k,now)))
+ const tried=key=>index.emergencyAttempts?.[key]||0
+ const blocked=key=>cooling(index,key,now)
+ for(const key of plan.orders)if(tried(key))checks[key]=tried(key)
+ const next={}
+ for(const op of ozon){
+  const key=[...plan.orders].filter(k=>k.startsWith(op+'-')&&!blocked(k)).sort((a,b)=>tried(a)-tried(b))[0]
+  if(key)next[op]=key
+ }
+ return {
+  ready:key=>!blocked(key),
+  selected:(op,key)=>next[op]===key,
+  mark:key=>{checks[key]=now;index.emergencyAttempts=checks}
+ }
 }
 
 function rowDay(value){

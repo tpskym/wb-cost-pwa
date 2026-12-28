@@ -2,6 +2,7 @@ const esbuild=require('../node_modules/esbuild'),path=require('node:path'),fs=re
 esbuild.build({
  entryPoints:['server.mjs'],bundle:true,platform:'node',format:'esm',outfile:'build/server.mjs',
  plugins:[{name:'workshop',setup(build){
+ build.onResolve({filter:/^server:emergency-orders$/},()=>({path:path.resolve('catchup.mjs')}))
  build.onResolve({filter:/^server:wb-daily$/},()=>({path:path.resolve('wb-daily.mjs')}))
  build.onResolve({filter:/^fflate$/},()=>({path:path.resolve('../node_modules/fflate/esm/browser.js')}))
  build.onResolve({filter:/^pwa\/|\?v=/},a=>({path:path.resolve(a.resolveDir,a.path.replace(/^pwa\//,path.resolve('..')+'/').split('?')[0])}))
@@ -22,6 +23,12 @@ esbuild.build({
     `  try{await wbDaily({index,request,load,save,now,today,yesterday,focus,last,month,cursor,synced,plan})}
   catch(e){if(e.code==='budget')throw e;errors.push('wb-finance')}
 `+contents.slice(end)
+   change(" if(keys.wbToken){", " if(plan?.emergency&&!keys.wbToken)return {errors}\n if(keys.wbToken){")
+   change('  const docMonth=',`  if(plan?.emergency){
+   if(JSON.stringify(previous)!==JSON.stringify(index))await save('finance-index',index)
+   return {errors}
+  }
+  const docMonth=`)
    change('if(index.job||!old?.at&&!synced(index.checked[m]))',`const absent=index.absent??={}
   for(const k of Object.keys(absent))if(k<month(today,24)||absent[k]<=now)delete absent[k]
   if(index.job||!old?.at&&!absent[m]&&!synced(index.checked[m]))`)
@@ -58,21 +65,48 @@ esbuild.build({
   // already closed accruals again once the requested holes have been filled.
   for(const [before,after] of [
    ['previous,statsNext,now=','previous,statsNext,plan,now='],
-   ['if(!due(index[op],6))','if(!plan?.orders.has(op)&&!due(index[op],6))'],
+   [' const errors=[]', ` const errors=[]
+ const emergency=emergencyOrders(index,plan,at)`],
+   ['if(!due(index[op],6))','if(emergency?(!plan.orders.has(op)||!emergency.ready(op)):(!plan?.orders.has(op)&&!due(index[op],6)))'],
+   ['   await attempt(op,async()=>{',`   emergency?.mark(op)
+   const firstMonth=emergency?[...plan.wbMonths[op]].sort()[0]:null
+   const first=firstMonth?([wbFrom,firstMonth+'-01'].sort()[1]):wbFrom
+   await attempt(op,async()=>{`],
+   ['rows=await wbFbs(wbFrom,today,call)',`{
+     if(!emergency)rows=await wbFbs(wbFrom,today,call)
+     else{
+      rows=[]
+      for(const m of months(first,today))if(plan.wbMonths[op].has(m.month))
+       rows.push(...await wbFbs(m.from,m.to,call))
+     }
+    }`],
+   ["dateFrom:wbFrom+'T00:00:00'", "dateFrom:first+'T00:00:00'"],
+   ['for(const range of months(wbFrom,today)){',`for(const range of months(first,today)){
+     if(emergency&&!plan.wbMonths[op].has(range.month))continue`],
    ['if(recent?!due(stamps[range.month],4):stamps[range.month]||backfill--<=0)',
-    "if(!plan?.orders.has(op+'-'+range.month)&&(recent?!due(stamps[range.month],4):stamps[range.month]||backfill--<=0))"],
+    `const slot=op+'-'+range.month
+    if(emergency&&!emergency.selected(op,slot))continue
+    emergency?.mark(slot)
+    if(!emergency&&!plan?.orders.has(slot)&&(recent?!due(stamps[range.month],4):stamps[range.month]||backfill--<=0))`],
+   ["  await attempt('accrualTypes',async()=>{",`  if(!emergency||(plan.types||plan.batch.size)&&(!plan.types||emergency.ready('types')))await attempt('accrualTypes',async()=>{`],
+   ['if(!types||due(index.accrualTypes,24)){',`if(!types||!emergency&&due(index.accrualTypes,24)){
+    emergency?.mark('types')`],
    ['let left=8',`let left=8
    const pendingDays=new Set(plan?.batch)
    if(pendingDays.size)index.recoveryCursor=[...pendingDays].at(-1)
    else delete index.recoveryCursor`],
    ['const prior=data.days[date]',`const prior=data.days[date]
+     if(emergency){
+      if(!pendingDays.has(date)||!emergency.ready(date))continue
+      emergency.mark(date)
+     }
      if(!pendingDays.delete(date)&&(left<=pendingDays.size||plan?.accrual.has(date)))continue`],
    ['if(prior&&(date===today?', 'if(!plan?.accrual.has(date)&&prior&&(date===today?']
   ]){
    if(!original.includes(before))throw Error('Проверить приоритет истории заказов')
    original=original.replace(before,after)
   }
-  const contents=original.replace('prior&&(date===today?', 'prior&&(prior.shipmentVersion===1||!prior.rows.some(r=>r.posting?.products?.some(p=>p.commission)&&!r.posting.posting_number&&!r.posting.number))&&(date===today?')
+  const contents="import {emergencyOrders} from 'server:emergency-orders'\n"+original.replace('prior&&(date===today?', 'prior&&(prior.shipmentVersion===1||!prior.rows.some(r=>r.posting?.products?.some(p=>p.commission)&&!r.posting.posting_number&&!r.posting.number))&&(date===today?')
    .replace('data.days[date]={at,rows}', 'data.days[date]={at,rows,shipmentVersion:1}')
   if(!contents.includes('prior.shipmentVersion')||!contents.includes('shipmentVersion:1'))throw Error('Проверить формат истории Ozon')
   return {contents}
