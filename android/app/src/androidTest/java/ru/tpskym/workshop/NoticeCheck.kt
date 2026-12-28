@@ -18,6 +18,7 @@ class NoticeCheck: Instrumentation() {
     private var funnelOnly=false
     private var statusPreview=false
     private var liveOnly=false
+    private var orderTimes=false
     private var navigationOnly=false
     private var iconsOnly=false
     private var buyoutMode:String?=null
@@ -32,7 +33,8 @@ class NoticeCheck: Instrumentation() {
         statusPreview=arguments?.getString("mode")=="server"
         funnelOnly=arguments?.getString("mode")=="funnel"
         campaignsOnly=arguments?.getString("mode")=="campaigns"
-        liveOnly=campaignsOnly||funnelOnly||statusPreview||arguments?.getString("mode")=="live"
+        orderTimes=arguments?.getString("mode")=="orderTimes"
+        liveOnly=orderTimes||campaignsOnly||funnelOnly||statusPreview||arguments?.getString("mode")=="live"
         navigationOnly=arguments?.getString("mode")=="navigation"
         iconsOnly=arguments?.getString("mode")=="icons"
         buyoutMode=arguments?.getString("mode")?.takeIf{it=="buyoutsOffline"||it=="buyoutsSlow"}
@@ -47,7 +49,7 @@ class NoticeCheck: Instrumentation() {
     private fun fixture(keys:Keys,day:java.time.LocalDate,now:Long,orders:JSONArray=JSONArray(),quantity:Int=2):Pair<String,String>{
         val parts=JSONObject()
         fun add(name:String,rows:JSONArray=JSONArray()){
-            parts.put(name,JSONObject().put("at",now).put("from",day.minusDays(6).toString())
+            parts.put(name,JSONObject().put("at",if(orderTimes)orderTime(name,now) else now).put("from",day.minusDays(6).toString())
                 .put("to",day.toString()).put("rows",rows))
         }
         add("wbOrders",JSONArray("""[{"id":39,"article":"demo","createdAt":"${day}T00:00:00+03:00","price":33700,"currencyCode":643}]"""))
@@ -243,6 +245,63 @@ class NoticeCheck: Instrumentation() {
         js("document.querySelector('[data-funnel-results]').scrollIntoView()")
         Thread.sleep(300)
         capture("funnelCollapsed")
+    }
+
+    // Keep an 18-second gap across a minute boundary, independent of the test clock.
+    private fun orderTime(name:String,now:Long):Long{
+        val fbw=(now/60000-1)*60000+5000
+        return when(name){
+            "wbReportOrders"->fbw
+            "wbReportSales"->fbw-18000
+            "ozon-fbs"->now-180000
+            "ozon-fbo"->now-240000
+            else->now
+        }
+    }
+
+    private fun checkOrderTimes(app:Workshop,now:Long,day:java.time.LocalDate) {
+        startActivitySync(Intent(app,MainActivity::class.java).setAction("workshop.sales").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        runOnMainSync{app.navigate(0,"orders")}
+        Thread.sleep(800)
+        val web=Engine::class.java.getDeclaredField("web").apply{isAccessible=true}.get(app.engine) as android.webkit.WebView
+        fun js(code:String):String{
+            val result=java.util.concurrent.CompletableFuture<String>()
+            runOnMainSync{web.evaluateJavascript(code){result.complete(it)}}
+            return result.get(4,TimeUnit.SECONDS)
+        }
+        val status="document.querySelector('#orders-progress')"
+        val button="document.querySelector('#orders-refresh')"
+        val zone=java.time.ZoneId.of("Europe/Moscow")
+        val fmt=java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(zone)
+        repeat(2){
+            check(js("$button.disabled")=="false")
+            js("document.querySelector('#orders-from').value='${day.minusDays(6)}'; $button.click()")
+            val deadline=android.os.SystemClock.elapsedRealtime()+15000
+            do{Thread.sleep(150)}while(js("$button.disabled")=="true"&&android.os.SystemClock.elapsedRealtime()<deadline)
+            val text=js("$status.textContent")
+            check(js("$status.dataset.feed==='ready' && !$button.disabled")=="true"){
+                "Order status not ready: "+text.take(350)
+            }
+            check(!text.contains("более свежие данные")&&!text.contains("более новые данные")&&text.contains("МСК"))
+            val saved=JSONObject(File(File(app.noBackupFilesDir,app.keys.space),"reports.json").readText())
+                .getJSONArray("orderSnapshots")
+            val fbw=(0 until saved.length()).map{saved.getJSONObject(it)}.single{it.optString("source")=="wb-fbw"}
+            val times=fbw.getJSONObject("sourceTimes")
+            check(times.getLong("wbReportOrders")==orderTime("wbReportOrders",now))
+            check(times.getLong("wbReportSales")==orderTime("wbReportSales",now))
+            check(Instant.parse(fbw.getString("updatedAt")).toEpochMilli()==times.getLong("wbReportOrders"))
+            for((name,label) in listOf("wbOrders" to "WB FBS","wbReportOrders" to "FBW","wbReportSales" to "Выкупы",
+                "ozon-fbs" to "Ozon FBS","ozon-fbo" to "FBO")){
+                val time=fmt.format(Instant.ofEpochMilli(orderTime(name,now)))
+                check(Regex(Regex.escape(label)+"[^·]*"+time).containsMatchIn(text)){"Incorrect $name time: "+text.take(350)}
+            }
+        }
+        js("$status.scrollIntoView({block:'center'})")
+        Thread.sleep(500)
+        check(js("$status.scrollWidth<=$status.clientWidth+1 && $status.offsetHeight>0")=="true"){"Order status overflow"}
+        val shot=checkNotNull(uiAutomation.takeScreenshot())
+        File(app.cacheDir,"orderTimes.png").outputStream().use{out->shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out)}
+        shot.recycle()
     }
 
     // Synthetic, account-scoped server state expands after the initial layout.
@@ -557,6 +616,7 @@ class NoticeCheck: Instrumentation() {
                             override fun disconnect(){}
                             override fun usingProxy()=false
                             override fun getResponseCode():Int{
+                                if(orderTimes&&url.toString()=="https://api.github.com/repos/$repo/releases?per_page=100&page=1")return 200
                                 attempts.incrementAndGet()
                                 if(!liveReadAllowed(url.toString(),requestMethod,"")||!(url.path.endsWith(id)||url.path.endsWith(adsId))||
                                     instanceFollowRedirects||useCaches||listOf("Api-Key","Client-Id","Authorization").any{getRequestProperty(it)!=null}){
@@ -565,7 +625,11 @@ class NoticeCheck: Instrumentation() {
                                 }
                                 return 200
                             }
-                            override fun getInputStream()=(if(url.path.endsWith(adsId))adResponse else response).byteInputStream()
+                            override fun getInputStream()=when{
+                                orderTimes&&url.host=="api.github.com"->"[]"
+                                url.path.endsWith(adsId)->adResponse
+                                else->response
+                            }.byteInputStream()
                         }
                     }
                 }
@@ -575,6 +639,12 @@ class NoticeCheck: Instrumentation() {
                     check(task.done.await(25,TimeUnit.SECONDS)){"sync timeout"}
                 }
                 check(!denied.get()&&attempts.get()==1){"Unexpected network requests: "+attempts.get()}
+                if(orderTimes){
+                    checkOrderTimes(app,now,day)
+                    check(!denied.get())
+                    result.putString("result","PASS source clocks WB/Ozon, FBW 18s ahead of buyouts, repeat refresh and GET only")
+                    return@runCatching
+                }
                 val saved=File(app.noBackupFilesDir,"widget-${keys.space}.json")
                 val data=JSONObject(saved.readText())
                 check(data.getJSONObject("wb").getInt("today")==1)

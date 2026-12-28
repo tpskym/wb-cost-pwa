@@ -699,7 +699,7 @@ function testNotice(){
 }
 window.mobile={invalidateLive:resetLive,costList,show,catalogue,sync,testNotice,resumeOrders,delivered:(id,ok)=>{alerts.delivered(id,ok);if(ok)orderScreens.update()},...historyQueue}
 if(!Android.scopedRefresh?.()&&(!db.catalogueStamp||Date.now()-db.catalogueStamp>86400000))catalogue()
-if(!Android.scopedRefresh?.()&&!Android.inBackground?.()&&(!db.history?.parts.length||db.history.paused)&&(!db.orderSnapshots.length||db.orderSnapshots.some(s=>Date.now()-Date.parse(s.updatedAt)>900000)))sync()
+if(!Android.scopedRefresh?.()&&!Android.inBackground?.()&&(!db.history?.parts.length||db.history.paused)&&(!db.orderSnapshots.length||db.orderSnapshots.some(s=>!s.updatedAt||Date.now()-Date.parse(s.updatedAt)>900000)))sync()
 else{
   refresh()
   if(firebaseOnly&&keys.ozonKey&&!Android.scopedRefresh?.()&&!Android.inBackground?.()&&

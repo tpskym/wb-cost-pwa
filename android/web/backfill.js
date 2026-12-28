@@ -1,3 +1,4 @@
+import {orderTimes} from './order-times.js'
 import {accrualArchive,relayRead,relayEnabled} from 'pwa/relay.js'
 import {readLiveOzonDay,orderScope,liveEvidence} from 'pwa/live-orders.js'
 import {shiftDay} from 'pwa/ozon-promotion.js'
@@ -30,12 +31,18 @@ export function historyLoader({db,keys,commit,commitAds,commitDay,commitWbDays,s
     const rows=await loadOrderSource(source,period,request,undefined,orderPause)
     signal.throwIfAborted()
     const saved=db.orderSnapshots.find(s=>s.source===source)
-    const {at}=liveEvidence(scoped)
-    if(at&&saved?.to>=to&&Date.parse(saved.updatedAt)>at)return
+    const {at,sourceTimes,older}=orderTimes(source,saved,liveEvidence(scoped))
+    // Appending older months must not advance the live feed clock.
+    const historical=saved?.to>to||relayEnabled()&&(!at||to<dayKey(new Date()))
+    if(!historical&&older){
+      // A stale live tail must not mark missing archive days as imported.
+      if(!background&&(saved?.from>from||saved?.to<to||saved?.resumeFrom))throw Error('pending')
+      return
+    }
     const {merged}=mergeOrderRows(saved?.rows??[],rows,new Map())
     if(merged.length>100000)throw Error('capacity')
-    const entry={...saved,source,rows:merged,from:saved?.from<from?saved.from:from,
-      to:saved?.to>to?saved.to:to,updatedAt:saved?.to>to?saved.updatedAt:new Date(at??Date.now()).toISOString()}
+    const entry={...saved,source,sourceTimes:historical?saved?.sourceTimes:sourceTimes,rows:merged,from:saved?.from<from?saved.from:from,
+      to:saved?.to>to?saved.to:to,updatedAt:historical?saved?.updatedAt??null:new Date(at??Date.now()).toISOString()}
     // A narrow widget refresh must not turn a gap in history into zero orders.
     if(saved?.resumeFrom&&from<=saved.resumeFrom&&to>=saved.from){
       entry.from=saved.historyStart<from?saved.historyStart:from

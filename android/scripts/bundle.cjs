@@ -12,6 +12,12 @@ function change(input,match,value) {
 // On mobile the operation block only survives completion when a request failed.
 // Preserve diagnostics per source, including failures within a successful order import.
 function compactStatus(name,s){
+  s=require('./wb-status.cjs')(name,s,change)
+  if(name==='live-orders.js'){
+    s="import {orderNotice} from 'mobile-order-times';\n"+s
+    s=change(s,'return {at,notice:liveStatus(snapshot,used),', `return {at,parts:snapshot.parts,times:Object.fromEntries(used.map(k=>[k,snapshot.parts[k].at])),notice:liveStatus(snapshot,used),`)
+    s=change(s,"'Сервер Mac',time&&'данные на '+time+' МСК'","orderNotice(snapshot,partNames)")
+  }
   if(name==='live-sync.js'){
     // A tap bypasses the completed minute cache, but joins an in-flight GET.
     s=change(s,'function readLive(credentials){','function readLive(credentials,force=false){')
@@ -46,6 +52,18 @@ export async function accrualArchive(month,signal){
     s=change(s,'<span class="table-product-copy"><span class="sku-with-copy">','<span class="table-product-copy"><span class="order-scheme">${orderSources[row.source]}</span><span class="sku-with-copy">')
   }
   if(name==='marketplace-orders.js'){
+    s="import {orderTimes} from 'mobile-order-times';\nimport {readLive as readOrderSnapshot} from './live-sync.js';\n"+s
+    s=change(s,'orderScope(getCredentials(),{direct:bypass})','orderScope(getCredentials(),{direct:bypass,read:k=>readOrderSnapshot(k,background!==true)})')
+    s=change(s,"?['wbOrders','wbStatuses']:id==='wb-fbw'?['wbReportOrders','wbReportSales']", "?['wbOrders','wbStatuses','wb-fbs']:id==='wb-fbw'?['wbReportOrders','wbReportSales','wb-fbw']")
+    s=change(s,/      if\(evidence\.at&&Date\.parse\(saved\?\.updatedAt\)>evidence\.at\)throw Error\(.*?;/,
+      `      const clocks=orderTimes(id,saved,evidence);
+      if(clocks.older){
+       retained.push(orderSources[id]+' · сохранены более новые данные телефона');
+       return;
+      }`)
+    s=change(s,'updatedAt:evidence.at?new Date(evidence.at).toISOString()', 'sourceTimes:clocks.sourceTimes,updatedAt:clocks.at?new Date(clocks.at).toISOString()')
+    s=change(s,'loaded=[],messages=new Map();','loaded=[],retained=[],messages=new Map();')
+    s=change(s,'[status.textContent,evidence.notice].filter(Boolean)', '[status.textContent,...retained,evidence.notice].filter(Boolean)')
     // The Android transport shares one deadline for local and server rate limits.
     s=change(s,"const lastRequest=new Map();","")
     s=change(s,/ if\(operation.startsWith\('wbReport'\)\)\{const stamp=lastRequest.*?\n/,"")
@@ -287,6 +305,7 @@ async function run(){
  fs.mkdirSync(out,{recursive:true})
  await esbuild.build({entryPoints:[path.join(root,'web/main.js')],bundle:true,format:'iife',target:'chrome105',charset:'utf8',
    legalComments:'inline',outfile:path.join(out,'reports.js'),plugins:[{name:'android',setup(build){
+    build.onResolve({filter:/^mobile-order-times$/},()=>({path:path.join(root,'web/order-times.js')}))
     build.onResolve({filter:/^mobile-picker$/},()=>({path:path.join(root,'web/product-picker.js')}))
     build.onResolve({filter:/^pwa\//},args=>({path:path.join(pwa,args.path.substring(4))}))
     build.onResolve({filter:/\.js\?v=/},args=>({path:path.resolve(args.resolveDir,args.path.split('?')[0])}))

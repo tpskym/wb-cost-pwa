@@ -2510,7 +2510,7 @@ function liveFixture(errors={},setup=()=>{}){
  db.orderSnapshots=[]
  return {bridge,db,response,at,id}
 }
-test('Сервер Mac · виджеты и экран заказов разделяют один снимок без повторных вызовов WB и Ozon',async()=>{
+test('Сервер Mac · виджеты делят один снимок, ручная проверка получает свежий только из Firebase',async()=>{
  const {bridge,db,response,at,id}=liveFixture()
  const a=open(db,url=>url.hostname==='firestore.googleapis.com'?response:null,bridge)
  try{
@@ -2526,7 +2526,7 @@ test('Сервер Mac · виджеты и экран заказов разде
    assert.equal(a.db.ozonAnalytics.accounts[0].days.length,7)
    await a.w.document.querySelector('#orders-refresh').onclick()
    assert.match(a.w.document.querySelector('#orders-progress').textContent,/Сервер Mac/)
-   assert.deepEqual(a.requests,['https://firestore.googleapis.com/v1/projects/masterskaya-513511/databases/(default)/documents/live/'+id])
+   assert.deepEqual(a.requests,Array(2).fill('https://firestore.googleapis.com/v1/projects/masterskaya-513511/databases/(default)/documents/live/'+id))
    assert.deepEqual(a.errors,[])
  }finally{a.w.close()}
 })
@@ -3154,4 +3154,96 @@ test('Ручные выкупы · сбой сети, записи и смена
      assert.deepEqual(a.errors,[])
    }finally{a.w.close()}
  }
+})
+
+test('FBW · заказы и выкупы из одной сводки с разницей 18 с после виджета',async()=>{
+ const {bridge,db,response,at}=liveFixture({},(parts,t)=>{
+   parts.wbReportSales.at=t-18000
+   parts.wbOrders.at=parts.wbStatuses.at=t-9000
+   parts['ozon-fbo'].at=t-70000
+ })
+ const a=open(db,()=>response,bridge)
+ try{
+  await a.w.mobile.sync(true,false,'sales')
+  const fbw=()=>a.db.orderSnapshots.find(s=>s.source==='wb-fbw')
+  assert.equal(Date.parse(fbw().updatedAt),at)
+  await a.w.document.querySelector('#orders-refresh').onclick()
+  const status=a.w.document.querySelector('#orders-progress')
+  assert.doesNotMatch(status.textContent,/более свеж|более новые/)
+  assert.equal(status.dataset.feed,'ready',status.textContent)
+  const time=t=>new Date(t+10800000).toISOString().slice(11,16)
+  for(const [label,t] of [['WB FBS',at-9000],['FBW',at],['Выкупы',at-18000],['Ozon FBS',at],['FBO',at-70000]])
+   assert.ok(status.textContent.includes(label+' '+time(t))||status.textContent.includes(label+' '+new Date(t+10800000).toISOString().slice(8,10)+'.'+new Date(t+10800000).toISOString().slice(5,7)+' '+time(t)),status.textContent)
+  assert.equal(Date.parse(fbw().updatedAt),at)
+  assert.equal(fbw().sourceTimes.wbReportSales,at-18000)
+  assert.equal(a.requests.length,2)
+  assert.ok(a.requests.every(url=>url.includes('firestore.googleapis.com')))
+  assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('FBW · сравнение только одноимённых отчётов, старые версии, отсутствие отката',async()=>{
+ const {orderTimes}=await import('../web/order-times.js')
+ const stored={updatedAt:new Date(100000).toISOString()}
+ const clock=(orders,sales)=>orderTimes('wb-fbw',stored,{times:{wbReportOrders:orders,...sales&&{wbReportSales:sales}}})
+ assert.equal(clock(100000,82000).older,false)
+ assert.equal(clock(99000,120000).older,true)
+ stored.sourceTimes=clock(100000,82000).sourceTimes
+ assert.equal(clock(110000,81000).older,true)
+ assert.equal(clock(110000,83000).older,false)
+ assert.equal(clock(110000).sourceTimes.wbReportSales,82000)
+ assert.equal(orderTimes('wb-fbs',stored,{times:{'wb-fbs':99000}}).older,true)
+})
+require('./fbs-archive.cjs')({test,assert,day,row,base,open,liveFixture,preparedFixture})
+test('FBS · исторический статус старее локального, свежесть текущего дня не меняется',async()=>{
+ for(const partial of [false,true]){
+ const {bridge,at}=liveFixture()
+ const db=base(),old=day(-12),fbs=db.orderSnapshots[0]
+ fbs.updatedAt=new Date(at-60000).toISOString()
+ fbs.sourceTimes={wbOrders:at-60000,wbStatuses:at-60000}
+ fbs.rows=[{...row('wb-fbs',125,-12),id:'wb-fbs:125',status:'Выкуплен',rawStatus:'complete / sold',wbStatusAt:at+500}]
+ const entry={order:{id:125,createdAt:old+'T00:00:00+03:00',currencyCode:643},state:{id:125,wbStatus:'waiting',supplierStatus:'complete'}}
+ if(partial){
+  fbs.rows[0].wbStatusAt=at-500
+  delete entry.state.wbStatus
+ }
+ const reply=preparedFixture(bridge,{['orders-wbOrders-'+old.slice(0,7)]:{from:old,to:old,rows:[entry]}},at)
+ db.history={kind:'sales',id:'fixture',order:'asc',done:0,total:1,paused:false,from:old,to:old,parts:[{source:'wb-fbs',from:old,to:old,days:1}]}
+ const a=open(db,reply,bridge)
+ try{
+  await a.w.mobile.historyStep('fixture')
+  const s=a.db.orderSnapshots.find(o=>o.source==='wb-fbs')
+  assert.equal(s.rows[0].rawStatus,'complete / sold')
+  assert.equal(s.rows[0].wbStatusAt,partial?at-500:at+500)
+  assert.equal(Date.parse(s.updatedAt),at-60000)
+  assert.equal(s.sourceTimes.wbStatuses,at-60000)
+  assert.equal(a.requests.length,1)
+  assert.equal(a.db.history.done,1)
+ }finally{a.w.close()}
+ }
+})
+for(const staleTail of [false,true])test('FBW · смешанный архив и '+(staleTail?'устаревшая сводка':'задержка записи на миллисекунду'),async()=>{
+ const {bridge,response,id,at}=liveFixture({},(parts,t)=>{parts.wbReportSales.at=t-18000;parts['wb-fbw']={rows:[],from:day(-6),to:day(),at:staleTail?t-300000:t+1}})
+ const db=base(),old=day(-12),to=day(),fbs=db.orderSnapshots[1]
+ fbs.updatedAt=new Date(at-60000).toISOString();fbs.wbSellerPricesRefreshed=true
+ const doc={from:old,to,rows:[]},entries={'orders-index':{today:to}}
+ for(const date of [old,day(-7)])for(const feed of ['wbReportOrders','wbReportSales'])entries['orders-'+feed+'-'+date.slice(0,7)]=doc
+ const reply=preparedFixture(bridge,entries,at)
+ db.history={kind:'sales',id:'fixture',order:'asc',done:0,total:13,paused:false,from:old,to,parts:[{source:'wb-fbw',from:old,to,days:13}]}
+ if(staleTail)fbs.from=to
+ const a=open(db,(url,b,m)=>url.pathname.endsWith(id)?response:reply(url,b,m),bridge)
+ try{
+
+ await a.w.mobile.historyStep('fixture')
+ if(staleTail){
+   assert.equal(a.db.history.done,0)
+   assert.equal(a.db.history.parts.length,1)
+   assert.match(a.db.history.note,/готовится/)
+   return
+ }
+ assert.equal(a.db.history.done,13)
+ assert.equal(a.db.orderSnapshots.find(s=>s.source==='wb-fbw').sourceTimes.wbReportOrders,at)
+ a.w.document.querySelector('#orders-source').value='wb-fbw'
+ await a.w.document.querySelector('#orders-refresh').onclick()
+ assert.doesNotMatch(a.w.document.querySelector('#orders-progress').textContent,/более новые/)
+ }finally{a.w.close()}
 })
