@@ -19,6 +19,7 @@ class NoticeCheck: Instrumentation() {
     private var statusPreview=false
     private var liveOnly=false
     private var orderTimes=false
+    private var orderCards=false
     private var navigationOnly=false
     private var iconsOnly=false
     private var buyoutMode:String?=null
@@ -33,6 +34,7 @@ class NoticeCheck: Instrumentation() {
         statusPreview=arguments?.getString("mode")=="server"
         funnelOnly=arguments?.getString("mode")=="funnel"
         campaignsOnly=arguments?.getString("mode")=="campaigns"
+        orderCards=arguments?.getString("mode")=="orderCards"
         orderTimes=arguments?.getString("mode")=="orderTimes"
         liveOnly=orderTimes||campaignsOnly||funnelOnly||statusPreview||arguments?.getString("mode")=="live"
         navigationOnly=arguments?.getString("mode")=="navigation"
@@ -245,6 +247,50 @@ class NoticeCheck: Instrumentation() {
         js("document.querySelector('[data-funnel-results]').scrollIntoView()")
         Thread.sleep(300)
         capture("funnelCollapsed")
+    }
+
+    private fun checkOrderCards(app:Workshop){
+        check(app.packageName.endsWith(".debug"))
+        startActivitySync(Intent(app,MainActivity::class.java).setAction("workshop.sales").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        runOnMainSync{app.navigate(0,"orders")}
+        Thread.sleep(800)
+        val web=Engine::class.java.getDeclaredField("web").apply{isAccessible=true}.get(app.engine) as android.webkit.WebView
+        fun js(code:String):String{
+            val result=java.util.concurrent.CompletableFuture<String>()
+            runOnMainSync{web.evaluateJavascript(code){result.complete(it)}}
+            return result.get(4,TimeUnit.SECONDS)
+        }
+        fun capture(name:String){
+            Thread.sleep(400)
+            val shot=checkNotNull(uiAutomation.takeScreenshot())
+            File(app.cacheDir,"$name.png").outputStream().use{out->shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out)}
+            shot.recycle()
+        }
+        val row="document.querySelector('#orders-table [data-open-order=\"ozon-fbs:fixture\"]').closest('tr')"
+        val other=row.replace(":fixture",":existing")
+        val summary="$row.querySelector('details.order-state > summary')"
+        js("$row.scrollIntoView({block:'start'})")
+        capture("orderCards")
+        check(js("""(()=>{
+            const first=$row, second=$other, trigger=$summary
+            const top=first.querySelector('.order-topline')
+            if(!top.querySelector('.order-scheme').innerText.includes('FBS')||!top.innerText.includes('2 шт.'))return false
+            if(!top.querySelector('b').innerText.includes('249')||!top.querySelector('b').innerText.includes('/ шт.'))return false
+            if(trigger.parentElement.open||trigger.getBoundingClientRect().height<47.9)return false
+            if(second.querySelector('.order-event-cell')||!second.querySelector('.order-api-status'))return false
+            return [first,second].every(r=>!r.querySelector('td.stock-number,td.order-event-cell') &&
+              [...r.querySelectorAll('td')].every(e=>e.innerText.trim()!=='—') &&
+              [...r.querySelectorAll('.order-topline,.stock-sku,summary')].every(e=>
+                e.scrollWidth<=e.clientWidth+1&&e.getBoundingClientRect().right<=innerWidth+1))
+        })()""")=="true"){"Compact layout, unit price, disclosure or overflow"}
+        js("$summary.click()")
+        capture("orderExpanded")
+        check(js("""(()=>{
+            const s=$summary.parentElement
+            return s.open && s.innerText.includes("awaiting_packaging") && s.querySelector('.order-event-cell').innerText.includes("Отгрузка")
+        })()""")=="true"){"Missing technical status or shipment date"}
+        js("$summary.click()")
+        check(js("!$summary.parentElement.open")=="true")
     }
 
     // Keep an 18-second gap across a minute boundary, independent of the test clock.
@@ -805,6 +851,10 @@ class NoticeCheck: Instrumentation() {
                 {"source":"ozon-fbs","id":"one","orderId":"fixture","orderedAt":"$now","status":"Ожидает сборки","sku":"demo-1","name":"Тестовый товар","price":249,"quantity":2,"currency":"RUB"},
                 {"source":"ozon-fbs","id":"two","orderId":"existing","orderedAt":"$earlier","status":"Ожидает сборки","sku":"demo_long_product_for_copy_check_10_20_blue","name":"Шаблон для профильной трубы 15 × 25 мм, набор","price":300,"quantity":1,"currency":"RUB"}
             ]""")
+            if(orderCards){
+                orders.getJSONObject(0).put("rawStatus","awaiting_packaging").put("shipmentAt",now.plusSeconds(5400).toString())
+                orders.getJSONObject(1).put("rawStatus","awaiting_packaging")
+            }
             val (documentId,response)=fixture(keys,today,System.currentTimeMillis(),orders)
             val reads=java.util.concurrent.atomic.AtomicInteger()
             val slowPhoto=java.util.concurrent.atomic.AtomicBoolean(true)
@@ -843,6 +893,11 @@ class NoticeCheck: Instrumentation() {
             check(run.done.await(35,TimeUnit.SECONDS)){"sync timeout"}
             check(reads.get()==1){"Expected one initial Firebase read, saw ${reads.get()}"}
             check(nm.activeNotifications.none{it.id==91}){"local push"}
+            if(orderCards){
+                checkOrderCards(app)
+                result.putString("result","PASS compact order rows, scheme, count, unit price, technical status, shipment and no placeholder")
+                return@runCatching
+            }
             if(navigationOnly){
                 check(app.packageName.endsWith(".debug"))
                 startActivitySync(Intent(app,MainActivity::class.java).setAction("workshop.sales").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

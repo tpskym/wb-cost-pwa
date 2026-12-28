@@ -49,7 +49,24 @@ export async function accrualArchive(month,signal){
   }
   if(name==='marketplace-orders.js'){
     s=change(s,'<small class="stock-scheme">${orderSources[row.source]}</small>','')
-    s=change(s,'<span class="table-product-copy"><span class="sku-with-copy">','<span class="table-product-copy"><span class="order-scheme">${orderSources[row.source]}</span><span class="sku-with-copy">')
+    // Keep the shared formatter (unit price, currency and missing values).
+    const amounts=s.match(/<td class="stock-number">\$\{row.quantity\}<\/td><td class="stock-number">([^<]+)<\/td>/)
+    if(!amounts)throw Error('Проверьте цену в таблице заказов')
+    s=change(s,'<th scope="row" class="stock-product-cell"><div class="table-product-with-photo">',
+      '<th scope="row" class="stock-product-cell"><span class="order-topline"><span class="order-scheme">${orderSources[row.source]}</span><span>${row.quantity} шт.</span><b>'+amounts[1]+'${row.quantity>1&&row.price!==null?" / шт.":""}</b></span><div class="table-product-with-photo">')
+    s=change(s,/<td class="order-detail-cell">[\s\S]*?<td class="order-event-cell">[\s\S]*?<\/td>/,
+      '<td class="order-detail-cell" colspan="4">${mobileOrderState(row,formatDate)}</td>')
+    function mobileOrderState(row,formatDate){
+      const label=escape(orderDetail(row))
+      const api=row.rawStatus&&row.rawStatus!=='—'?'<small class="order-api-status">Статус API · '+escape(row.rawStatus)+'</small>':''
+      const valid=value=>value&&!/^000[01]-/.test(value)&&Number.isFinite(Date.parse(value))
+      const shipment=valid(row.shipmentAt)
+      const event=shipment?row.shipmentAt:valid(row.eventAt)?row.eventAt:null
+      const when=event?'<small class="order-event-cell">'+(shipment?'Отгрузка':'Выкуп / возврат / отмена')+' · '+escape(formatDate(event))+'</small>':''
+      const state=api||when?'<details class="order-state"><summary>'+label+'</summary>'+api+when+'</details>':'<span class="order-state-label">'+label+'</span>'
+      return state+(row.buyoutByMarketplace?'<small class="order-buyout">Выкуп маркетплейсом</small>':'')
+    }
+    s=mobileOrderState.toString()+'\n'+s
   }
   if(name==='marketplace-orders.js'){
     s="import {orderTimes} from 'mobile-order-times';\nimport {readLive as readOrderSnapshot} from './live-sync.js';\n"+s

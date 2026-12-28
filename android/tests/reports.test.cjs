@@ -3247,3 +3247,44 @@ for(const staleTail of [false,true])test('FBW · смешанный архив �
  assert.doesNotMatch(a.w.document.querySelector('#orders-progress').textContent,/более новые/)
  }finally{a.w.close()}
 })
+
+test('Заказы · схема, количество и цена сверху, API и дата внутри статуса',()=>{
+ const db=base()
+ db.orderSnapshots.forEach((s,i)=>s.rows.push({...row(s.source,i+1),quantity:2,
+  rawStatus:i===3?'':'ok <code>',price:i===3?null:159.5,
+  shipmentAt:i===1?day()+'T13:00:00+03:00':i===2?'0001-01-01T00:00:00Z':i===0?'invalid':null,eventAt:i===2?day()+'T12:00:00+03:00':null}))
+ const a=open(db),w=a.w,d=w.document
+ try{
+  w.mobile.show(0,'orders')
+  const rows=d.querySelectorAll('#orders-table .stock-item-row')
+  assert.equal(rows.length,4)
+  for(const card of rows){
+   const top=card.querySelector('.stock-product-cell').firstElementChild
+   assert.ok(top.matches('.order-topline'))
+   assert.ok(top.querySelector('.order-scheme'))
+   assert.match(top.textContent,/2 шт\./)
+   assert.equal(card.querySelectorAll('td.stock-number,td.order-event-cell').length,0)
+   const id=Number(card.querySelector('.order-id-cell').textContent.trim())
+   const state=card.querySelector('details.order-state')
+   if(id===4){
+    assert.equal(top.querySelector('b').textContent,'—')
+    assert.equal(state,null)
+    assert.equal(card.querySelector('.order-state-label').textContent,'Доставлен')
+    continue
+   }
+   assert.equal(top.querySelector('b').textContent,'159,5 ₽ / шт.')
+   assert.equal(state.open,false)
+   const summary=state.querySelector('summary')
+   assert.equal(summary.textContent,'Доставлен')
+   summary.click()
+   assert.equal(state.open,true)
+   assert.equal(state.querySelector('.order-api-status').textContent,'Статус API · ok <code>')
+   assert.equal(state.querySelector('code'),null)
+   if(id===1)assert.equal(state.querySelector('.order-event-cell'),null)
+   else assert.ok(state.querySelector('.order-event-cell').textContent.includes(id===2?'Отгрузка':'Выкуп / возврат / отмена'))
+   summary.click()
+   assert.equal(state.open,false)
+  }
+  assert.deepEqual(a.errors,[])
+ }finally{w.close()}
+})
