@@ -59,28 +59,25 @@ export function promotionCart(to,summary){
   const header=el('header')
   header.append(el('h2','','Добавили в корзину'),el('strong','',total))
   chart.append(header,el('p','','Все кампании · '+periodLabel(days)+' · '+known.length+' из 14 дн.'))
-  for(const start of [0,7]){
-    const week=el('ol','cart-week')
-    for(let i=start;i<start+7;i++){
-      const n=values[i],day=days[i]
-      const cell=el('li','promotion-cart-day')
-      const track=el('div','promotion-cart-track')
-      const time=el('time','',shortDate(day))
-      time.dateTime=day
-      const value=el('span','promotion-chart-value',n==null?'—':String(n))
-      cell.setAttribute('aria-label',fullDate(day)+' · '+(n==null?'нет данных':n+' шт.'))
-      if(n!=null){
-        const column=el('span','cart-column')
-        column.style.setProperty('--cart-share',n/peak*100+'%')
-        if(n===0)cell.classList.add('zero')
-        if(n>=1000)value.classList.add('large')
-        track.append(column)
-      }else cell.classList.add('missing')
-      cell.append(value,track,time)
-      week.append(cell)
-    }
-    chart.append(week)
+  const list=el('ol','cart-rows')
+  for(let i=days.length-1;i>=0;i--){
+    const n=values[i],day=days[i]
+    const cell=el('li','promotion-cart-day')
+    const track=el('div','promotion-cart-track')
+    const time=el('time','',shortDate(day))
+    time.dateTime=day
+    const value=el('span','promotion-chart-value',n==null?'—':String(n))
+    cell.setAttribute('aria-label',fullDate(day)+' · '+(n==null?'нет данных':n+' шт.'))
+    if(n>0){
+      const column=el('span','cart-column')
+      column.style.setProperty('--cart-share',n/peak*100+'%')
+      if(n>=1000)value.classList.add('large')
+      track.append(column)
+    }else cell.classList.add(n===0?'zero':'missing')
+    cell.append(time,track,value)
+    list.append(cell)
   }
+  chart.append(list)
   if(known.length<14)chart.append(el('small','','Прочерк — нет данных. Сумма за доступные дни.'))
   return chart.outerHTML
 }

@@ -570,7 +570,11 @@ class NoticeCheck: Instrumentation() {
                         const markup=window.promotionCart(days[13],map)+'<div id="promotion-view-panel-campaigns"><table data-promotion-table="campaigns"><thead><tr><th></th><th></th>'+dates+'<th>Итого</th></tr></thead>'+rows+'</table></div>'
                         window.promotionCards(root,markup)
                         window.scrollTo(0,0)
-                        return root.querySelectorAll('[data-campaign-metric]').length===17&&root.querySelectorAll('.cart-week').length===2&&root.scrollWidth<=root.clientWidth
+                        const bars=[...root.querySelectorAll('.cart-rows .promotion-cart-day')]
+                        const peak=bars[1].querySelector('.cart-column').getBoundingClientRect()
+                        return root.querySelectorAll('[data-campaign-metric]').length===17&&bars.length===14&&root.scrollWidth<=root.clientWidth&&
+                            bars.every((bar,i)=>bar.querySelector('time').dateTime===days[13-i]&&(!i||bar.offsetTop>bars[i-1].offsetTop))&&
+                            peak.width>peak.height&&Math.abs(peak.width-bars[1].querySelector('.promotion-cart-track').clientWidth)<1
                     })()""")=="true"){"campaign index"}
                     Thread.sleep(350)
                     capture("comparison")

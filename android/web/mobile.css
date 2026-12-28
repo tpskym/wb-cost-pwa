@@ -203,7 +203,6 @@ html.dark .mobile img{filter:hue-rotate(-160deg) invert(1)}
 .mobile .promotion-cart-chart{padding:14px;border-radius:20px;overflow:visible}
 .mobile .promotion-chart-body{--cart-plot-height:128px;grid-template-columns:max-content minmax(0,1fr)}
 .mobile .promotion-cart-plot{min-width:calc(var(--cart-days)*46px)}
-.mobile .cart-column{position:absolute;bottom:0;left:50%;transform:translateX(-50%);width:min(60%,32px);height:var(--cart-share);border-radius:7px 7px 0 0;background:linear-gradient(#75ae7d,#266247)}
 .mobile .promotion-cart-day .promotion-chart-value{font-size:14px;overflow-wrap:anywhere;white-space:normal}
 .mobile #analytics-workspace .analytics-table-scroll{border:0;padding:0;background:transparent;box-shadow:none}
 
@@ -702,17 +701,24 @@ html.dark .mobile dialog.campaign-detail{filter:invert(.92) hue-rotate(160deg)}
 .mobile .fortnight header strong{color:var(--accent);font-size:22px;overflow-wrap:anywhere}
 .mobile .fortnight p,.mobile .fortnight small{color:var(--caption);font-size:12px;margin:2px 0 0}
 .mobile .fortnight small{display:block;margin-top:10px}
-.mobile .cart-week{
-  margin:12px 0 0;padding:0;display:grid;list-style:none;
-  grid-template-columns:repeat(7,minmax(0,1fr));align-items:end
+.mobile .fortnight .cart-rows{margin:10px 0 0;padding:0;list-style:none}
+.mobile .fortnight .promotion-cart-day{
+  display:grid;grid-template-columns:3.1em minmax(0,1fr) 3.6em;align-items:center;
+  gap:8px;min-height:26px;font-size:13px;font-variant-numeric:tabular-nums
 }
-.mobile .fortnight .promotion-cart-track{height:60px;position:relative}
-.mobile .fortnight .cart-column{background:var(--accent);min-height:2px;max-height:100%;border-radius:8px 8px 2px 2px}
-.mobile .fortnight .zero .cart-column{background:var(--accent);height:2px}
-.mobile .fortnight .missing .promotion-cart-track{background:linear-gradient(to top,var(--chip),transparent) center/2px 50% no-repeat}
-.mobile .fortnight .promotion-chart-value{display:block;margin:0 0 4px;color:var(--accent);line-height:1.2}
+.mobile .fortnight .promotion-cart-day time{margin:0;text-align:left;white-space:nowrap}
+.mobile .fortnight .promotion-cart-day:first-child time{font-weight:700;color:var(--accent)}
+.mobile .fortnight .promotion-cart-track{
+  height:10px;background:var(--chip);box-shadow:none;border-radius:8px;overflow:hidden
+}
+.mobile .fortnight .cart-column{
+  display:block;width:var(--cart-share);min-width:2px;height:100%;border-radius:8px;background:var(--accent)
+}
+.mobile .fortnight .missing .promotion-cart-track{
+  height:1px;background:repeating-linear-gradient(to right,var(--caption) 0 3px,transparent 3px 7px);opacity:.45
+}
+.mobile .fortnight .promotion-chart-value{display:block;margin:0;text-align:right;color:var(--accent);line-height:1.2}
 .mobile .fortnight .promotion-chart-value.large{font-size:12px}
-.mobile .fortnight .promotion-cart-day time{margin-top:5px;font-size:clamp(10px,3vw,12px);white-space:nowrap;letter-spacing:-.25px}
 .mobile .day-ledger .day-body button{min-height:48px}
 .mobile .day-ledger .day-switch button:last-child[aria-pressed=true]{background:#285898;color:white}
 .mobile .day-ledger .day-fields{grid-template-columns:minmax(0,1fr)}

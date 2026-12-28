@@ -543,10 +543,10 @@ test('Кампании · 17 показателей отдельно, по дн�
      assert.equal(d.querySelector('.campaign-detail'),null)
    }
    assert.equal(a.requests.length,requests)
-   assert.equal(d.querySelectorAll('.fortnight .cart-week').length,2)
+   assert.equal(d.querySelectorAll('.fortnight .cart-rows').length,1)
    assert.equal(d.querySelectorAll('.fortnight .promotion-cart-day').length,14)
-   assert.equal(d.querySelectorAll('.fortnight .promotion-cart-day time')[13].dateTime,day())
-   assert.equal(d.querySelector('.fortnight .cart-week:last-of-type .promotion-cart-day:last-child .promotion-chart-value').textContent,'2')
+   assert.equal(d.querySelectorAll('.fortnight .promotion-cart-day time')[0].dateTime,day())
+   assert.equal(d.querySelector('.fortnight .cart-rows .promotion-cart-day:first-child .promotion-chart-value').textContent,'2')
    assert.equal(d.querySelectorAll('.fortnight .missing').length,13)
    const picker=d.querySelector('[data-promotion-campaign]')
    picker.click()
@@ -2876,18 +2876,18 @@ test('Архив Ozon · время из месячного документа �
    assert.deepEqual(a.errors,[])
  }finally{a.w.close()}
 })
-test('Корзина · 14 дат до выбранного конца, ноль, пропуск, крупные значения и единая шкала',()=>{
+test('Корзина · 14 горизонтальных полос с последней выбранной даты вниз, ноль, пропуск, крупные значения и единая шкала',()=>{
  const a=open(base())
  try{
    const root=a.w.document.createElement('div')
    const map=new Map([[-17,100],[-15,25],[-14,0],[-8,8000],[-2,4000],[0,9000]].map(([i,cart])=>[day(i),{totals:{cart}}]))
    root.innerHTML=a.w.promotionCart(day(-2),map)
    const days=[...root.querySelectorAll('.promotion-cart-day')]
-   assert.deepEqual(days.map(d=>d.querySelector('time').dateTime),Array.from({length:14},(_,i)=>day(-15+i)))
-   assert.equal(days[1].querySelector('.promotion-chart-value').textContent,'0')
-   assert.equal(days[2].querySelector('.promotion-chart-value').textContent,'—')
-   assert.equal(days[7].querySelector('.cart-column').style.getPropertyValue('--cart-share'),'100%')
-   assert.equal(days[13].querySelector('.cart-column').style.getPropertyValue('--cart-share'),'50%')
+   assert.deepEqual(days.map(d=>d.querySelector('time').dateTime),Array.from({length:14},(_,i)=>day(-2-i)))
+   assert.equal(days[12].querySelector('.promotion-chart-value').textContent,'0')
+   assert.equal(days[11].querySelector('.promotion-chart-value').textContent,'—')
+   assert.equal(days[6].querySelector('.cart-column').style.getPropertyValue('--cart-share'),'100%')
+   assert.equal(days[0].querySelector('.cart-column').style.getPropertyValue('--cart-share'),'50%')
    assert.equal(root.querySelector('strong').textContent.replace(/\s/g,''),'12025')
    assert.match(root.textContent,/4 из 14 дн/)
    root.innerHTML=a.w.promotionCart(day(),new Map())
