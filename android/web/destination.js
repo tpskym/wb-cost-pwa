@@ -14,12 +14,19 @@ export function locationLabel(row){
  if(/^wb(?:-|$)/.test(row.source))return 'Регион · '+name
  return ''
 }
+export function missingLocation(row){
+ if(/^ozon(?:-|$)/.test(row?.source))return 'Кластер · нет данных'
+ if(/^wb(?:-|$)/.test(row?.source))return 'Регион · нет данных'
+ return ''
+}
 export function appendDestination(parent,rows){
  const labels=new Set(rows.map(locationLabel).filter(Boolean))
- if(labels.size!==1)return
+ const label=labels.size===1?[...labels][0]:''
+ const text=label||missingLocation(rows[0])
+ if(!text)return
  const el=parent.ownerDocument.createElement('small')
- el.className='order-destination'
- el.textContent=[...labels][0]
+ el.className=label?'order-destination':'order-destination-missing'
+ el.textContent=text
  parent.append(el)
 }
 export function linkedOrder(all,m,item,article){
@@ -93,4 +100,28 @@ export function ledgerOrders(snapshots,cache,live){
   lookup.get(key).push(r)
  }
  return (market,item,article)=>linkedOrder(lookup.get(market+':'+item.posting)||[],market,item,article)
+}
+
+// Older live snapshots can contain WB statistics before the FBS rows
+// have been enriched. Only use the same authenticated response.
+export function fillRegions(orders,parts){
+ const byId=new Map()
+ for(const name of ['wbReportOrders','wbReportSales']){
+  const rows=parts?.[name]?.rows
+  if(!Array.isArray(rows))continue
+  for(const row of rows){
+   const key=row?.srid,sku=row?.supplierArticle,region=place(row?.regionName)
+   if(typeof key!=='string'||!key.trim()||typeof sku!=='string'||!sku.trim())continue
+   const old=byId.get(key)
+   if(old===null)continue
+   if(old&&(old.sku!==sku||region&&old.region&&region!==old.region))byId.set(key,null)
+   else byId.set(key,{sku,region:region||old?.region})
+  }
+ }
+ for(const order of orders){
+  if(place(order.regionName))continue
+  const report=byId.get(order.rid)
+  if(report?.region&&report.sku===order.article)order.regionName=report.region
+ }
+ return orders
 }

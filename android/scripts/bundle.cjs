@@ -14,7 +14,8 @@ function change(input,match,value) {
 function compactStatus(name,s){
   s=require('./wb-status.cjs')(name,s,change)
   if(name==='live-orders.js'){
-    s="import {orderNotice} from 'mobile-order-times';\n"+s
+    s=change(s,'orders:structuredClone(orders),next:0','orders:fillRegions(structuredClone(orders),scopes.get(keys)?.snapshot?.parts),next:0')
+    s="import {fillRegions} from 'mobile-destination';\nimport {orderNotice} from 'mobile-order-times';\n"+s
     s=change(s,'return {at,notice:liveStatus(snapshot,used),', `return {at,parts:snapshot.parts,times:Object.fromEntries(used.map(k=>[k,snapshot.parts[k].at])),notice:liveStatus(snapshot,used),`)
     s=change(s,"'Сервер Mac',time&&'данные на '+time+' МСК'","orderNotice(snapshot,partNames)")
   }
@@ -53,8 +54,8 @@ export async function accrualArchive(month,signal){
     const amounts=s.match(/<td class="stock-number">\$\{row.quantity\}<\/td><td class="stock-number">([^<]+)<\/td>/)
     if(!amounts)throw Error('Проверьте цену в таблице заказов')
     s=change(s,'<th scope="row" class="stock-product-cell"><div class="table-product-with-photo">',
-      '<th scope="row" class="stock-product-cell"><span class="order-topline"><span class="order-scheme">${orderSources[row.source]}</span>${mobileOutcome(row)}<span>${row.quantity} шт.</span><b>'+amounts[1]+'${row.quantity>1&&row.price!==null?" / шт.":""}</b></span><div class="table-product-with-photo">')
-    s=change(s,/<td class="order-detail-cell">[\s\S]*?<td class="order-event-cell">[\s\S]*?<\/td>/,'${locationLabel(row)?\'<td class="order-destination">\'+escape(locationLabel(row))+\'</td>\':\'\'}')
+      '<th scope="row" class="stock-product-cell"><span class="order-topline"><span class="order-scheme">${orderSources[row.source]}</span>${mobileOutcome(row)}<span>${row.quantity} шт.</span><b>'+amounts[1]+'${row.quantity>1&&row.price!==null?" / шт.":""}</b></span><small class="${locationLabel(row)?"order-destination":"order-destination-missing"}">${escape(locationLabel(row)||missingLocation(row))}</small><div class="table-product-with-photo">')
+    s=change(s,/<td class="order-detail-cell">[\s\S]*?<td class="order-event-cell">[\s\S]*?<\/td>/,'')
     s=change(s,'${escape(name)}</small>','${escape(name)}</small>${row.buyoutByMarketplace?\'<small class="order-buyout">Выкуп маркетплейсом</small>\':\'\'}')
     // An Ozon posting can have cancelled as its main status and a more
     // specific returned-to-warehouse substatus. Show only one outcome per line.
@@ -119,7 +120,7 @@ export async function accrualArchive(month,signal){
     s=change(s,"add(body,'b',r.title)","appendDestination(body,[r]);add(body,'b',r.title)")
   }
   if(name==='marketplace-orders.js'){
-    s="import {place,locationLabel,carryPlace,saleRegions} from 'mobile-destination';\n"+s
+    s="import {place,locationLabel,missingLocation,carryPlace,saleRegions} from 'mobile-destination';\n"+s
     s=change(s,"...ozonPostingState(posting),quantity:", "...ozonPostingState(posting),destination:place(posting.financial_data?.cluster_to),quantity:")
     s=change(s,"...wbFbsOrderState(byId.get(String(order.id)))","destination:place(order.regionName),$&")
     s=change(s,'map.set(row.srid,{id:', 'map.set(row.srid,{destination:place(row.regionName),id:')

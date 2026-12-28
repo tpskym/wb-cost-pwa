@@ -3458,3 +3458,31 @@ test('Направление · ручная загрузка заказа и в
   assert.deepEqual(a.errors,[])
  }finally{w.close()}
 })
+
+test('Направление · WB FBS регион из той же сводки над товаром, явный пропуск у Ozon',async()=>{
+ const {db,bridge,response}=liveFixture({},parts=>{
+  parts.wbOrders.rows[0].rid='demo-rid'
+  parts.wbReportOrders.rows.push({srid:'demo-rid',supplierArticle:'demo',regionName:'Тестовый край',
+   date:day()+'T00:00:00',warehouseType:'Склад продавца'})
+ })
+ const a=open(db,()=>response,{...bridge,markNotice:()=>true,savedOrder:()=>null})
+ const {w}=a,d=w.document
+ try{
+  await w.mobile.sync(true,false,'sales')
+  w.mobile.show(0,'orders')
+  const wb=d.querySelector('#orders-table [data-market="wb"] .order-topline + .order-destination')
+  assert.equal(wb?.textContent,'Регион · Тестовый край')
+  assert.ok(wb.nextElementSibling.matches('.table-product-with-photo'))
+  assert.equal(d.querySelector('#orders-table [data-market="ozon"] .order-topline + .order-destination-missing')?.textContent,'Кластер · нет данных')
+  assert.ok(a.requests.every(url=>new URL(url).hostname==='firestore.googleapis.com'))
+  assert.deepEqual(a.errors,[])
+ }finally{w.close()}
+})
+
+test('Направление · в другом кабинете, при конфликте, без RID и при чужом товаре регион не переносится',async()=>{
+ const {fillRegions}=await import('../web/destination.js')
+ const r={srid:'abc',supplierArticle:'demo',regionName:'Тестовая область'}
+ const get=rows=>fillRegions([{rid:'abc',article:'demo'}],{wbReportOrders:{rows}})[0].regionName
+ assert.equal(get([r]),r.regionName)
+ for(const rows of [[],[r,{...r,regionName:'Другой край'}],[{...r,srid:''}],[{...r,supplierArticle:'other'}],[{...r,regionName:'ул. Тестовая'}]])assert.equal(get(rows),undefined)
+})
