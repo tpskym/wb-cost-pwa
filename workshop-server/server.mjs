@@ -1,5 +1,8 @@
+import {pacedFetch} from './rate.mjs'
 import {fetchReturns,linkAccruals,returnIndex,upgradeWatch} from './returns.mjs'
 import {archiveLive} from './archive.mjs'
+export {prepareAnalytics} from 'pwa/prepared-analytics.js'
+export {prepareFinance} from 'pwa/prepared-finance.js'
 export {readPrepared,archiveLive,prepareReports,reportStore} from './archive.mjs'
 import {serveRelay} from './relay.mjs'
 export {nextReports,reportCycle,relayBudget} from './relay.mjs'
@@ -301,11 +304,19 @@ export async function cycle(db,keys,save,send,read=orderRequest,api=marketReques
    const data=await api('ozon',op,keys,body)
    return op==='accrualDay'?linkAccruals(data,index):data
   }
-  const types=parseAccrualTypes(await call('accrualTypes',{}))
+  let types
+  if(db.feeTypes?.day!==today)await check('Справочник Ozon',[],async()=>{
+   types=parseAccrualTypes(await call('accrualTypes',{}))
+   db.feeTypes={day:today,rows:[...types]}
+  })
+  types??=new Map(db.feeTypes?.rows??[])
+  if(!db.feeTypes)throw Error('format')
   delete live.errors.ozonDays
-  // Only today and yesterday need frequent reads. Fill the missing days once.
+  // Refresh yesterday hourly after closing it. Today remains on the push clock.
   for(let offset=0;offset<7;offset++){
    const date=shiftDay(today,-offset)
+   const cached=live.days.get(date)
+   if(offset===1&&cached?.shipmentVersion===1&&Date.parse(cached.updatedAt)>=Date.parse(today+'T00:00:00+03:00')&&now-Date.parse(cached.updatedAt)<3600000)continue
    if(offset>1&&live.days.get(date)?.shipmentVersion===1&&Date.parse(live.days.get(date)?.updatedAt)>=Date.parse(date+'T00:00:00+03:00')+86400000)continue
    await check('Ozon '+date,['ozonDays'],async()=>{
     live.saveDay({...await fetchAccrualDay(date,call,types,{signal:AbortSignal.timeout(90000)}),shipmentVersion:1})
@@ -360,6 +371,7 @@ async function run(){
  if(process.argv[2]==='validate'){process.exitCode=1;recipients(config);process.exitCode=0;return}
  let phones
  try{phones=recipients(config)}catch{report('server',false,'Проверьте ключи, проект и кабинет телефонов');return}
+ globalThis.fetch=pacedFetch(phones[0].account,globalThis.fetch)
  if(process.argv[2]==='relay'){
   const statsNext=()=>{
    try{return Number(JSON.parse(fs.readFileSync(phones[0].account+'.json','utf8')).statsNext)||0}

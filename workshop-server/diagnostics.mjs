@@ -1,3 +1,4 @@
+import {retryDelay} from './rate.mjs'
 // Only allowlisted diagnostics are passed to the GUI. No URLs, payloads or credentials.
 export function reason(e){
  const code=Number(e?.status)||Number(/^(?:API (?:WB|Ozon) · HTTP |FCM )(\d{3})\b/.exec(e?.message)?.[1])
@@ -16,9 +17,7 @@ function safe(e){
  return known.get(e?.message)||'ошибка обработки данных'
 }
 export function delay(headers,now=Date.now()){
- const raw=headers.get('X-Ratelimit-Retry')||headers.get('Retry-After')||headers.get('X-Ratelimit-Reset')
- const sec=Number(raw)>0?Number(raw):raw?(Date.parse(raw)-now)/1000:0
- return Math.max(61,Math.ceil(Number.isFinite(sec)?sec:0))
+ return Math.max(61,Math.ceil(retryDelay(headers,now)/1000))
 }
 export function monitoredRead(read,db,save,transport=fetch){
  return async(op,keys,body)=>{
