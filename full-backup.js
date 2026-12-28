@@ -2,7 +2,7 @@ import {createBackupSnapshot,backupMode,costProductIds,applyBackupSnapshot,newSk
 import {databaseForCloud,stripBackupSecrets} from './google-drive-backup.js?v=0.2.574';
 import {makeZip,readZip} from './zip-store.js?v=0.2.574';
 import {safeFilename} from './attachments.js?v=0.2.392';
-import {validateDB} from './calc.js?v=0.2.544';
+import {validateDB} from './calc.js?v=0.2.593';
 export const maxBackupDatabaseSize=128*1024**2;
 function validateSizes(manifest,database){
  if(database.size>maxBackupDatabaseSize)throw Error('Размер базы превышает 128 МиБ.');

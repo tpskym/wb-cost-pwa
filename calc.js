@@ -1,7 +1,7 @@
 import {validatePrinters} from './printers.js?v=0.2.592';
 import {validateAnalytics} from './ozon-analytics.js?v=0.2.392';
 import {validateOzonPromotion} from './ozon-promotion.js?v=0.2.430';
-import {filamentTypes} from './filament-stock.js?v=0.2.392';
+import {filamentTypes,materialColorSlots,materialSlotCount} from './filament-stock.js?v=0.2.593';
 import {validateExpensesDatabase} from './expenses.js?v=0.2.392';
 import {validatePrintQueue} from './print-queue-state.js?v=0.2.392';
 export const groups = [
@@ -145,7 +145,11 @@ export function validateDB(x){
  for(const key of ['wb','ozon']){const m=p.marketplaces[key];if(!m||['price','payout','tax'].some(k=>m[k]!==null&&!(typeof m[k]==='number'&&Number.isFinite(m[k])&&m[k]>=0)))throw Error('Некорректные суммы маркетплейса');}
  if(!('colorCode' in p))p.colorCode='';
  if(typeof p.colorCode!=='string')throw Error('Некорректный код цвета');
- if(p.filamentSlots===undefined)p.filamentSlots=[{filamentId:'',code:p.colorCode,material:'',colorName:'',originalColorName:''},...Array.from({length:2},()=>({filamentId:'',code:'',material:'',colorName:'',originalColorName:''}))];if(!Array.isArray(p.filamentSlots)||p.filamentSlots.length!==3||p.filamentSlots.some(slot=>!slot||!['filamentId','code','material','colorName','originalColorName'].every(k=>typeof slot[k]==='string'&&slot[k].length<=500)))throw Error('Некорректные цвета материала');
+ const slots=p.filamentSlots;
+ if(slots!==undefined&&(!Array.isArray(slots)||![3,materialSlotCount].includes(slots.length)||
+  Array.from(slots).some(slot=>!slot||!['filamentId','code','material','colorName','originalColorName'].every(k=>typeof slot[k]==='string'&&slot[k].length<=500))))
+  throw Error('Некорректные цвета материала');
+ materialColorSlots(p);
  if(!('shippingMode' in p))p.shippingMode='rubles';
  if(!['rubles','percent','wb-total'].includes(p.shippingMode))throw Error('Некорректный режим доставки');
  if(!('wbDelivery' in p.values))p.values.wbDelivery=null;
