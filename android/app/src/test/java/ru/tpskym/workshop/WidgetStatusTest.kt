@@ -27,6 +27,13 @@ class WidgetStatusTest {
         assertEquals("Данные на 03:00 МСК",text(stamp=1))
         assertEquals("Нет подключения API",text(connected=false))
     }
+    @Test fun manualBuyoutDeadlineIncludesQueueTime(){
+        assertEquals(20000L,buyoutRemaining(10,10))
+        assertEquals(1L,buyoutRemaining(10,20009))
+        assertEquals(0L,buyoutRemaining(10,20010))
+        assertEquals(0L,buyoutRemaining(10,420010))
+        assertEquals(0L,buyoutRemaining(10,1))
+    }
     @Test fun independentFeedback(){
         try{
             check(WidgetFeedback.begin(13,"a",40000,100))

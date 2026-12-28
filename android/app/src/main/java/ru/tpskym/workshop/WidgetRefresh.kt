@@ -43,3 +43,9 @@ internal object WidgetFeedback {
     @Synchronized fun remove(id:Int){states.remove(id)}
     @Synchronized fun reset(){states.clear();writeFailed=false}
 }
+
+internal const val BUYOUT_TIMEOUT_MS=20_000L
+
+// The budget includes WorkManager queue time. A reboot invalidates old clicks.
+internal fun buyoutRemaining(clicked:Long,now:Long):Long =
+    if(clicked<0 || now<clicked)0L else (BUYOUT_TIMEOUT_MS-(now-clicked)).coerceAtLeast(0L)

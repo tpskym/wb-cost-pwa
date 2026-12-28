@@ -12,6 +12,11 @@ function change(input,match,value) {
 // On mobile the operation block only survives completion when a request failed.
 // Preserve diagnostics per source, including failures within a successful order import.
 function compactStatus(name,s){
+  if(name==='live-sync.js'){
+    // A tap bypasses the completed minute cache, but joins an in-flight GET.
+    s=change(s,'function readLive(credentials){','function readLive(credentials,force=false){')
+    s=change(s,'if(state.until>Date.now())','if(!force&&state.until>Date.now())')
+  }
   if(name==='relay.js'){
     // Keep report times and the authenticated monthly reader inside the mobile bundle.
     s=change(s,' return entry.data',` if(name.startsWith('analytics-'))reportTimes.set(name,entry.at)

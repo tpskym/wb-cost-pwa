@@ -19,6 +19,7 @@ class NoticeCheck: Instrumentation() {
     private var liveOnly=false
     private var navigationOnly=false
     private var iconsOnly=false
+    private var buyoutMode:String?=null
     private var workerOnly=false
     private var financeOnly=false
     private var filesOnly=false
@@ -32,6 +33,7 @@ class NoticeCheck: Instrumentation() {
         liveOnly=campaignsOnly||funnelOnly||statusPreview||arguments?.getString("mode")=="live"
         navigationOnly=arguments?.getString("mode")=="navigation"
         iconsOnly=arguments?.getString("mode")=="icons"
+        buyoutMode=arguments?.getString("mode")?.takeIf{it=="buyoutsOffline"||it=="buyoutsSlow"}
         workerOnly=arguments?.getString("mode")=="worker"
         financeOnly=arguments?.getString("mode")=="finance"
         filesOnly=arguments?.getString("mode")=="files"
@@ -40,7 +42,7 @@ class NoticeCheck: Instrumentation() {
         super.onCreate(arguments)
         start()
     }
-    private fun fixture(keys:Keys,day:java.time.LocalDate,now:Long,orders:JSONArray=JSONArray()):Pair<String,String>{
+    private fun fixture(keys:Keys,day:java.time.LocalDate,now:Long,orders:JSONArray=JSONArray(),quantity:Int=2):Pair<String,String>{
         val parts=JSONObject()
         fun add(name:String,rows:JSONArray=JSONArray()){
             parts.put(name,JSONObject().put("at",now).put("from",day.minusDays(6).toString())
@@ -54,7 +56,7 @@ class NoticeCheck: Instrumentation() {
         add("ozon-fbo")
         val days=JSONArray()
         repeat(7){ offset->
-            val sales=if(offset==0)JSONArray("""[{"article":"demo-1","posting":"fixture","quantity":2,"paid":20000,"sellerAmount":20000}]""") else JSONArray()
+            val sales=if(offset==0)JSONArray("""[{"article":"demo-1","posting":"fixture","quantity":$quantity,"paid":20000,"sellerAmount":20000}]""") else JSONArray()
             days.put(JSONObject().put("date",day.minusDays(offset.toLong()).toString()).put("updatedAt",Instant.ofEpochMilli(now).toString())
                 .put("buyouts",sales).put("refunds",JSONArray()).put("items",JSONArray()).put("rows",JSONArray()))
         }
@@ -301,10 +303,109 @@ class NoticeCheck: Instrumentation() {
         check(app.inbox.revision.value==before&&app.engine==null)
     }
 
+    // Workshop15 only. The test runner grants widget binding to the debug app temporarily.
+    private fun checkBuyoutWidget(app:Workshop,offline:Boolean):String {
+        check(app.packageName.endsWith(".debug"))
+        val cm=app.getSystemService(android.net.ConnectivityManager::class.java)
+        val now=System.currentTimeMillis()
+        val day=java.time.LocalDate.now(java.time.ZoneId.of("Europe/Moscow"))
+        val keys=Keys(wb="fixture-$now",client="17",ozon="example")
+        val (id,response)=fixture(keys,day,now)
+        val previousResponse=fixture(keys,day,now-60000,quantity=9).second
+        val attempts=java.util.concurrent.atomic.AtomicInteger()
+        val denied=java.util.concurrent.atomic.AtomicBoolean()
+        val gate=java.util.concurrent.CountDownLatch(1)
+        URL.setURLStreamHandlerFactory{protocol->
+            if(protocol!="https")null else object:URLStreamHandler(){
+                override fun openConnection(url:URL):URLConnection=object:HttpURLConnection(url){
+                    override fun connect(){}
+                    override fun disconnect(){}
+                    override fun usingProxy()=false
+                    override fun getResponseCode():Int{
+                        if(!liveReadAllowed(url.toString(),requestMethod,"")||!url.path.endsWith(id)){
+                            denied.set(true)
+                            return 403
+                        }
+                        if(attempts.incrementAndGet()==2)gate.await(40,TimeUnit.SECONDS)
+                        return 200
+                    }
+                    override fun getInputStream()=(if(attempts.get()==1)previousResponse else response).byteInputStream()
+                }
+            }
+        }
+        fun waitFor(max:Long,description:String,test:()->Boolean){
+            val until=android.os.SystemClock.elapsedRealtime()+max
+            while(!test()){
+                check(android.os.SystemClock.elapsedRealtime()<until){description}
+                Thread.sleep(50)
+            }
+        }
+        val host=android.appwidget.AppWidgetHost(app,1437)
+        val manager=android.appwidget.AppWidgetManager.getInstance(app)
+        val widget=host.allocateAppWidgetId()
+        try{
+            runOnMainSync{app.keys=Keys()}
+            val provider=android.content.ComponentName(app,BuyoutTrend::class.java)
+            check(manager.bindAppWidgetIdIfAllowed(widget,provider)){"Grant test host widget binding"}
+            Thread.sleep(1500)
+            waitFor(5000,"Unexpected emulator connectivity (offline=$offline)"){(cm.activeNetwork==null)==offline}
+            runOnMainSync{app.keys=keys}
+            val file=File(app.noBackupFilesDir,"widget-${keys.space}.json")
+            val previous=JSONObject().put("day",day.toString()).put("today",9).put("stamp",now-60000)
+            saveSnapshot(app,keys.space,JSONObject().put("buyouts",previous).toString())
+            fun value()=JSONObject(file.readText()).getJSONObject("buyouts").getInt("today")
+            fun state()=WidgetFeedback.state(widget)
+            val action=refreshAction(app,BuyoutTrend::class.java,widget)
+            fun click():Long{
+                val start=android.os.SystemClock.elapsedRealtime()
+                action.send()
+                waitFor(2500,"No refresh feedback"){state().loading}
+                return start
+            }
+            if(!offline){
+                click()
+                waitFor(7000,"Initial GET stuck"){!state().loading}
+                check(attempts.get()==1 && value()==9){"Initial GET failed"}
+            }
+            val start=click()
+            val token=state().token
+            action.send()
+            if(!offline)waitFor(7000,"No Firebase GET"){attempts.get()==2}
+            waitFor(if(offline)5000L else BUYOUT_TIMEOUT_MS+1800,"Spinner stuck"){!state().loading}
+            val elapsed=android.os.SystemClock.elapsedRealtime()-start
+            check(state().token==token && value()==9 && !denied.get())
+            val view=widgetView(app,17,JSONObject(file.readText()),widget).apply(app,android.widget.FrameLayout(app))
+            check(view.findViewById<android.view.View>(R.id.loading).visibility!=android.view.View.VISIBLE)
+            check(view.findViewById<android.view.View>(R.id.refresh).visibility==android.view.View.VISIBLE)
+            val label=view.findViewById<android.widget.TextView>(R.id.fresh).text.toString()
+            if(offline)check(label=="Нет сети") else check(label.contains("таймаут",true)||label.contains("нет ответа")||label.contains("Нет связи")){"Missing error: $label"}
+            if(offline){
+                check(attempts.get()==0)
+                return "offline, no requests, preserved cache, retry enabled, ${elapsed}ms"
+            }
+            check(attempts.get()==2 && elapsed<=BUYOUT_TIMEOUT_MS+2000)
+            val retry=click()
+            check(state().token!=token)
+            waitFor(7000,"Retry stuck"){!state().loading}
+            check(attempts.get()==3 && !denied.get() && value()==2){"Retry GET count ${attempts.get()}, value ${value()}"}
+            gate.countDown()
+            Thread.sleep(500)
+            check(!state().loading && value()==2)
+            return "manual buyouts, stalled GET ${elapsed}ms, duplicate suppressed, cache retained, retry GET OK within ${android.os.SystemClock.elapsedRealtime()-retry}ms"
+        }finally{
+            gate.countDown()
+            host.deleteHost()
+        }
+    }
+
     override fun onStart(){
         val result=Bundle()
         val ok=runCatching{
             val app=targetContext.applicationContext as Workshop
+            buyoutMode?.let{mode->
+                result.putString("result","PASS "+checkBuyoutWidget(app,mode=="buyoutsOffline"))
+                return@runCatching
+            }
             desktopMode?.let{mode->
                 checkDesktop(app,mode=="desktopBlocked")
                 result.putString("result","PASS $mode channel, sender, account, notification, version and order isolation")

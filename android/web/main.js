@@ -31,6 +31,7 @@ function message(text,loading=false){notice.dataset.state=loading?'loading':'err
 window.addEventListener('error',()=>message('Не удалось показать отчёт. Перезапустите приложение или обновите Android System WebView.'))
 const keys=JSON.parse(Android.config())
 import {enableLive,readLive,resetLive,peekLive} from 'pwa/live-sync.js'
+import {orderScope,readLiveWB} from 'pwa/live-orders.js'
 import {enableRelay} from 'pwa/relay.js'
 import {markLiveWidgets} from './live-widgets.js'
 window.fetch=nativeFetch
@@ -149,6 +150,10 @@ function restorePostings(current,reference){
 }
 function commitOzonDays(days,retry){
   if(retry)return commit('refundSearch',retry)
+  const next=mergeOzonDays(days)
+  return !next||commit('ozonAnalytics',next)
+}
+function mergeOzonDays(days){
   const clientId=keys.ozonClient,accounts=db.ozonAnalytics?.accounts??[]
   const previous=accounts.find(a=>a.clientId===clientId)?.days??[]
   const merged=new Map(previous.map(d=>[d.date,d]))
@@ -166,8 +171,8 @@ function commitOzonDays(days,retry){
     merged.set(day.date,day)
     changed=true
   }
-  return !changed||commit('ozonAnalytics',{accounts:[...accounts.filter(a=>a.clientId!==clientId),
-    {clientId,days:[...merged.values()]}]})
+  return changed&&{accounts:[...accounts.filter(a=>a.clientId!==clientId),
+    {clientId,days:[...merged.values()]}]}
 }
 const commitDay=(clientId,day)=>{
   if(clientId!==keys.ozonClient)return false
@@ -544,7 +549,59 @@ async function syncFinance(orders,started,yesterday,needed,finance,week){
 }
 // A manual request is scoped even when the app is visible. Never click the
 // general sales form for a single widget. The scheduler retains its own cycle.
-function sync(worker=false,diagnostic=false,scope=''){
+// The launcher needs the live week, never the monthly return search.
+// Merge after the last await so a concurrent history write cannot be lost.
+async function manualBuyouts(token='manual-buyouts'){
+  const started=Date.now(),today=dayKey(new Date(started)),from=shiftDay(today,-6)
+  const ids=[keys.wbToken&&'wb-buyouts',...(keys.ozonKey?['ozon-money','ozon-today','ozon-week']:[])].filter(Boolean)
+  const account=Android.liveKey?.()
+  try{
+    if(!account)throw Error('missing')
+    const remote=await readLive(keys,true)
+    if(!remote||remote.offline)throw Error('offline')
+    let sales
+    if(keys.wbToken){
+      const scoped=orderScope(keys,{read:()=>remote})
+      try{sales=await readLiveWB('wbReportSales',scoped,{dateFrom:from,flag:0})}catch{}
+    }
+    if(Android.liveKey?.()!==account||peekLive()!==remote)return
+    if(dayKey(new Date())!==today)throw Error('busy')
+    const changes={}
+    if(keys.wbToken){
+      const report=sales&&sales.length<80000&&wbBuyouts(sales,today,from,db.wbBuyouts)
+      if(report)changes.wbBuyouts=report
+      widgetResult('wb-buyouts',report?null:Error('empty'))
+    }
+    if(keys.ozonKey){
+      const part=remote.parts.ozonDays
+      const rows=(part?.rows??[]).filter(d=>d?.date>=from&&d.date<=today&&d.date>=part.from&&d.date<=part.to&&
+        Array.isArray(d.buyouts)&&Array.isArray(d.refunds)&&Number.isFinite(Date.parse(d.updatedAt)))
+      const next=mergeOzonDays(rows)
+      if(next)changes.ozonAnalytics=next
+      const dates=new Set(rows.map(d=>d.date))
+      widgetResult('ozon-week',dates.size===7?null:Error('empty'))
+      widgetResult('ozon-money',dates.has(financeDay(today))?null:Error('empty'))
+      widgetResult('ozon-today',dates.has(today)?null:Error('empty'))
+    }
+    if(Object.keys(changes).length){
+      if(!Android.save(JSON.stringify({...db,...changes})))throw Error('storage')
+      Object.assign(db,changes)
+    }
+  }catch(error){
+    for(const id of ids)widgetResult(id,error)
+  }finally{
+    try{
+      if(account===Android.liveKey?.()){
+        const data=snapshot(db,keys)
+        markLiveWidgets(data,keys,peekLive())
+        Android.snapshot(JSON.stringify(data))
+        if(!Android.inBackground?.())purchases?.draw()
+      }
+    }finally{Android.finished(started,widgetRetrySeconds(ids),token)}
+  }
+}
+function sync(worker=false,diagnostic=false,scope='',manual=false,token){
+  if(firebaseOnly&&manual&&scope==='buyouts')return manualBuyouts(token)
   if(scope===true)scope='finance'
   if(!scope)scope=''
   // A worker can arrive during an automatic foreground sync. A different

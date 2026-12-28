@@ -5,6 +5,7 @@ import android.appwidget.*
 import android.content.*
 import android.graphics.*
 import android.os.*
+import android.os.SystemClock
 import android.util.AtomicFile
 import android.widget.RemoteViews
 import android.view.View
@@ -62,12 +63,12 @@ internal fun refreshAction(c:Context,type:Class<*>,id:Int):PendingIntent =
     PendingIntent.getBroadcast(c,id,Intent(c,type).setAction("workshop.refresh")
         .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,id),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
-private fun beginFeedback(app:Workshop,id:Int,token:String):Boolean {
+private fun beginFeedback(app:Workshop,id:Int,token:String,timeout:Long=TimeUnit.MINUTES.toMillis(7)):Boolean {
     if(!WidgetFeedback.begin(id,token,System.currentTimeMillis(),android.os.SystemClock.uptimeMillis()))return false
     app.refreshWidgets(id)
     Handler(Looper.getMainLooper()).postDelayed({
         if(WidgetFeedback.finish(id,token,"Таймаут"))app.refreshWidgets(id)
-    },TimeUnit.MINUTES.toMillis(7))
+    },timeout)
     return true
 }
 private fun endFeedback(app:Workshop,id:Int,token:String,problem:String){
@@ -75,7 +76,7 @@ private fun endFeedback(app:Workshop,id:Int,token:String,problem:String){
         if(WidgetFeedback.finish(id,token,problem))app.refreshWidgets(id)
     },WidgetFeedback.state(id).visibleSince+950)
 }
-internal class ReportRun(val diagnostic:Boolean=false,val scope:String="") {
+internal class ReportRun(val diagnostic:Boolean=false,val scope:String="",val manualBuyouts:Boolean=false) {
     val done=CountDownLatch(1)
     @Volatile var retrySeconds=0
     fun finish(delay:Int){retrySeconds=delay;done.countDown()}
@@ -98,11 +99,24 @@ class ReportWorker(context:Context,params:WorkerParameters):Worker(context,param
             val index=widgetTypes.indexOfFirst{ComponentName(app,it)==provider}
             if(index<0||widgetScope(index)!=scope)return Result.success()
         }
-        if(manual)beginFeedback(app,widget,token)
+        val fast=scope=="buyouts" && (manual || retrySpace!=null)
+        val clicked=inputData.getLong("clicked",SystemClock.elapsedRealtime())
+        fun remaining()=buyoutRemaining(clicked,SystemClock.elapsedRealtime())
+        if(manual && fast){
+            val state=WidgetFeedback.state(widget)
+            if(state.token!=token && state.loading)return Result.success()
+            if(remaining()==0L){
+                if(WidgetFeedback.finish(widget,token,"Таймаут") || state.token.isEmpty())app.refreshWidgets(widget)
+                return Result.success()
+            }
+            // Restore the spinner only after a process restart, never after expiry.
+            if(state.token!=token)beginFeedback(app,widget,token,remaining())
+            else if(!state.loading)return Result.success()
+        }else if(manual)beginFeedback(app,widget,token)
         var problem=""
         var timedOut=false
         val main=Handler(Looper.getMainLooper())
-        val run=ReportRun(scope=scope)
+        val run=ReportRun(scope=scope,manualBuyouts=fast)
         fun retryAfter(seconds:Int) {
             // One network-constrained retry per cycle, never a self-rescheduling chain.
             if(retrySpace!=null || seconds !in 1..899 || isStopped || app.keys.space!=space)return
@@ -135,10 +149,11 @@ class ReportWorker(context:Context,params:WorkerParameters):Worker(context,param
                 return Result.success()
             }
             main.post {
-                if(isStopped || app.keys.space!=space)run.finish(0)
+                if(isStopped || app.keys.space!=space || fast && remaining()==0L)run.finish(0)
                 else app.reports().sync(run)
             }
-            if(run.done.await(6,TimeUnit.MINUTES)){
+            val budget=if(fast)remaining() else TimeUnit.MINUTES.toMillis(6)
+            if(run.done.await(budget,TimeUnit.MILLISECONDS) && (!fast || remaining()>0L)){
                 if(retrySpace!=null)WidgetFeedback.recovered(widget,token)
                 retryAfter(run.retrySeconds)
             }
@@ -374,15 +389,20 @@ open class Dashboard:AppWidgetProvider(){
         val app=c.applicationContext as Workshop
         val manual=widget!=0
         val scope=widgetScope(widgetTypes.indexOf(javaClass))
+        val fast=manual && scope=="buyouts"
+        val clicked=SystemClock.elapsedRealtime()
         val work=OneTimeWorkRequestBuilder<ReportWorker>()
-            .setInputData(workDataOf("manual" to manual,"initial" to !manual,"scope" to scope,
+            .setInputData(workDataOf("manual" to manual,"initial" to !manual,"scope" to scope,"clicked" to clicked,
                 "account" to app.keys.space,"widget" to widget)).build()
         if(manual){
             if(AppWidgetManager.getInstance(c).getAppWidgetInfo(widget)?.provider!=ComponentName(c,javaClass))return
-            if(!beginFeedback(app,widget,work.id.toString()))return
+            val timeout=if(fast)BUYOUT_TIMEOUT_MS else TimeUnit.MINUTES.toMillis(7)
+            if(!beginFeedback(app,widget,work.id.toString(),timeout))return
         }else app.refreshWidgets()
         val key=if(manual)"manual-$widget" else "initial-$scope"
-        WorkManager.getInstance(c).enqueueUniqueWork(key+"-"+app.keys.space,ExistingWorkPolicy.KEEP,work)
+        // A timed-out job must not swallow a new click with a different token.
+        val policy=if(fast)ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
+        WorkManager.getInstance(c).enqueueUniqueWork(key+"-"+app.keys.space,policy,work)
     }
     override fun onEnabled(c:Context){(c.applicationContext as Workshop).schedule()}
     override fun onDisabled(c:Context){if(!c.hasWidgets())WorkManager.getInstance(c).cancelUniqueWork("reports")}

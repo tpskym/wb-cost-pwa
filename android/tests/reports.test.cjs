@@ -3105,3 +3105,53 @@ test('Android · воронка Ozon из двух месяцев, пропус�
   assert.deepEqual(a.requests,[])
  }finally{a.w.close()}
 })
+
+test('Ручные выкупы · один свежий GET при занятой аналитике, без поиска возвратов в архиве',async()=>{
+ const {bridge,db,response,id,at}=liveFixture({},parts=>{
+   parts.ozonDays.rows[0].buyouts=[{sku:'333',quantity:2,paid:13500}]
+ })
+ const old={date:day(-24),updatedAt:new Date(at).toISOString(),buyouts:[],refunds:[{sku:'333',quantity:1,paid:13500}]}
+ db.ozonAnalytics={accounts:[{clientId:keys.ozonClient,days:[old]}]}
+ const a=open(db,url=>url.pathname.endsWith(id)?response:null,bridge)
+ try{
+   const finished=[]
+   a.w.Android.finished=(start,delay,token)=>finished.push(token)
+   const busy=a.w.document.createElement('button')
+   busy.id='analytics-refresh';busy.disabled=true
+   a.w.document.body.prepend(busy)
+   const tap=token=>a.w.mobile.sync(true,false,'buyouts',true,token)
+   await Promise.all([tap('manual-buyouts-1'),tap('manual-buyouts-2')])
+   assert.equal(a.requests.length,1)
+   assert.equal(a.data.buyouts.today,3)
+   assert.equal(a.data.buyouts.stamp,at)
+   assert.ok(a.db.ozonAnalytics.accounts[0].days.some(d=>d.date===old.date&&d.refunds.length))
+   assert.match(a.data.buyouts.reason,/Архив/)
+   await tap('manual-buyouts-3')
+   assert.deepEqual(finished.sort(),['manual-buyouts-1','manual-buyouts-2','manual-buyouts-3'])
+   assert.deepEqual(a.requests,Array(2).fill('https://firestore.googleapis.com/v1/projects/masterskaya-513511/databases/(default)/documents/live/'+id))
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Ручные выкупы · сбой сети, записи и смена кабинета сохраняют последний снимок',async()=>{
+ for(const mode of ['offline','storage','account']){
+   const {bridge,db,response}=liveFixture()
+   const a=open(db,()=>{
+     if(mode==='account')a.w.Android.liveKey=()=>''
+     return mode==='offline'?null:response
+   },bridge)
+   try{
+     let done,saves=0
+     a.w.Android.finished=(start,delay,token)=>done=token
+     a.w.Android.save=()=>{saves++;return false}
+     const old=a.data
+     await a.w.mobile.sync(true,false,'buyouts',true)
+     assert.equal(done,'manual-buyouts')
+     assert.equal(saves,mode==='storage'?1:0)
+     assert.equal(a.data.buyouts.today,old.buyouts.today)
+     if(mode==='account')assert.equal(a.data,old)
+     else assert.equal(a.data.buyouts.failed,true)
+     assert.equal(a.requests.length,1)
+     assert.deepEqual(a.errors,[])
+   }finally{a.w.close()}
+ }
+})
