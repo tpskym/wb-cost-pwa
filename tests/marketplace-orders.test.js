@@ -787,3 +787,50 @@ test('WB · при 429 статистика заказов ждёт локаль
   assert.equal(count,1);
  }
 });
+
+test('Подготовка заказов · фильтр по площадке и общий список возвратов и отмен с разными метками',async()=>{
+ const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
+ const make=(source,id,status,substatus='',rawStatus='')=>({source,id,orderId:id,sku:'demo',name:'Тест',quantity:1,price:200,currency:'RUB',orderedAt:date(),status,substatus,rawStatus,shipmentAt:'',eventAt:''});
+ const rows=[
+  {...make('wb-fbw','1','Продан','','saleID=R22'),origin:'Склад тест',destination:'Тестовый край'},
+  make('wb-fbs','2','Отменён'),
+  {...make('ozon-fbs','3','Отменён','posting_returned_to_warehouse','cancelled'),origin:'Запад',destination:'Восток'},
+  make('ozon-fbo','4','В пути','Отменено'),
+  make('wb-fbs','5','Заказан · ожидает сборки')
+ ];
+ const database={products:[],orderSnapshots:[...new Set(rows.map(r=>r.source))].map(source=>({source,from,to,updatedAt:date(),rows:rows.filter(r=>r.source===source)}))};
+ const calls=[];
+ const dispose=mountMarketplaceOrders({root,mode:'prepare',database,save:()=>true,requester:async op=>{calls.push(op);return {postings:[],has_next:false}}});
+ try{
+  const $=s=>root.querySelector(s),buttons=k=>$('[data-sales-view="'+k+'"]');
+  const count=s=>root.querySelectorAll(s).length;
+  buttons('exceptions').click();
+  assert.equal(count('.stock-item-row'),4);
+  assert.equal(count('[data-outcome=return]'),2);
+  assert.equal(count('[data-outcome=cancel]'),2);
+  assert.equal(count('.stock-market-group'),2);
+  assert.match($('.sale-route').textContent,/Склад тест.*Тестовый край/);
+  buttons('ozon').click();
+  assert.equal(count('.stock-item-row'),2);
+  assert.equal(count('.stock-market-group[data-market=wb]'),0);
+  assert.equal(count('#orders-sync-status p'),2);
+  assert.match($('.sale-route').textContent,/Кластер отгрузки · Запад.*Кластер доставки · Восток/);
+  assert.equal(buttons('exceptions').getAttribute('aria-pressed'),'true');
+  assert.equal($('#orders-source').value,'ozon');
+  buttons('wb').click();
+  $('#orders-attention').click();
+  assert.equal(count('.stock-item-row'),1);
+  assert.equal(count('.sale-outcome'),0);
+  assert.equal(buttons('exceptions').getAttribute('aria-pressed'),'false');
+  buttons('orders').click();
+  assert.equal(count('.stock-item-row'),3);
+  assert.equal(count('[data-order-print]'),3);
+  buttons('all').click();
+  assert.equal(count('.stock-item-row'),5);
+  assert.deepEqual(calls,[]);
+  buttons('ozon').click();
+  await $('#orders-refresh').onclick();
+  assert.ok(calls.includes('ozonFbo')&&calls.includes('ozonFbs'));
+  assert.ok(!calls.some(op=>op.startsWith('wb')));
+ }finally{dispose();dom.window.close()}
+});

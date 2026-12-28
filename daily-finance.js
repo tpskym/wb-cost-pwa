@@ -1,3 +1,4 @@
+import {wbRoute} from './order-route.js?v=0.2.595'
 import {wbSellerId,wbEarningsDay} from './wb-analytics.js?v=0.2.535'
 
 function wbKopecks(value){
@@ -22,7 +23,7 @@ export function collectBuyouts(rows,day,days,saved){
     if(!entry)continue
     seen.add(id)
     // WB may send zero while the seller price is still being processed.
-    entry.items.push({time:date,saleID:id,posting:String(sale.srid||''),name:sale.subject,
+    entry.items.push({time:date,saleID:id,...wbRoute(sale),posting:String(sale.srid||''),name:sale.subject,
       warehouse:sale.warehouseName,warehouseType:sale.warehouseType,sku:sale.nmId,barcode:sale.barcode,
       article:String(sale.supplierArticle??'').trim(),quantity:1,
       paid:wbKopecks(sale.finishedPrice),sellerAmount:wbKopecks(sale.priceWithDisc)||null})
