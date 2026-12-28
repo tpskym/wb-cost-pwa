@@ -126,6 +126,7 @@ class MainActivity: ComponentActivity() {
     override fun onResume(){super.onResume();visible=this;app.engine?.motion();app.engine?.resumeOrders();app.engine?.refreshHistoryNotice();offerOrderPermission()}
     override fun onPause(){if(visible===this) visible=null;super.onPause()}
     private val app get()= application as Workshop
+    private var showUpdates by mutableStateOf(false)
     private fun route(intent:Intent) {
         when(intent.action) {
             Intent.ACTION_SEND,Intent.ACTION_VIEW -> {
@@ -159,10 +160,11 @@ class MainActivity: ComponentActivity() {
                 else app.navigate(0)
             }
             "workshop.sales" -> app.navigate(0)
+            "workshop.updates" -> {showUpdates=true;app.navigate(2)}
             "workshop.settings" -> app.navigate(2)
         }
     }
-    override fun onNewIntent(intent:Intent) { super.onNewIntent(intent);setIntent(intent);route(intent);Updates.checkOnLaunch(app) }
+    override fun onNewIntent(intent:Intent) { super.onNewIntent(intent);setIntent(intent);route(intent);if(intent.action!="workshop.updates")Updates.checkOnLaunch(app) }
     override fun onDestroy() { app.engine?.detach(this); super.onDestroy() }
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
@@ -254,7 +256,7 @@ class MainActivity: ComponentActivity() {
                 }
             }
         }
-        if(lastNonConfigurationInstance==null)Updates.checkOnLaunch(app)
+        if(lastNonConfigurationInstance==null && intent.action!="workshop.updates")Updates.checkOnLaunch(app)
     }
 
     @Composable private fun InboxButton() {
@@ -324,7 +326,14 @@ class MainActivity: ComponentActivity() {
         var pending by remember { mutableStateOf<Keys?>(null) }
         var error by remember { mutableStateOf("") }
         val k=app.keys
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=12.dp),
+        val scroll=rememberScrollState()
+        LaunchedEffect(showUpdates,scroll.maxValue){
+            if(showUpdates && scroll.maxValue!=Int.MAX_VALUE){
+                scroll.scrollTo(scroll.maxValue)
+                showUpdates=false
+            }
+        }
+        Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(horizontal=16.dp,vertical=12.dp),
             verticalArrangement=Arrangement.spacedBy(16.dp)) {
             if(k.wb.isNotEmpty()||k.client.isNotEmpty()){
                 ServerStatus(k)

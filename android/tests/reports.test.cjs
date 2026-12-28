@@ -35,7 +35,7 @@ async function mockPerformance(op,body,signal){
   return op==='report'?response.text():response.json()
 }
 
-function open(db,reply,bridge={}){
+function open(db,reply,bridge={},source=script){
   const dom=new JSDOM(fs.readFileSync(assets+'index.html','utf8'),{url:bridge.liveKey||bridge.nativeOrigin?'https://appassets.androidplatform.net/index.html':'https://mock.invalid/index.html',runScripts:'outside-only',pretendToBeVisual:true})
   const w=dom.window,errors=[],requests=[]
   let widget,stored
@@ -46,7 +46,7 @@ function open(db,reply,bridge={}){
         setTimeout(()=>w.answer(id,body?.__native??(body?{status:200,body:JSON.stringify(body)}:{failed:true})),0)}}})
   if(bridge.liveKey)Object.defineProperty(w.crypto,'subtle',{value:require('node:crypto').webcrypto.subtle})
   w.addEventListener('error',e=>errors.push(e.message))
-  w.eval(script)
+  w.eval(source)
   if(!bridge.liveKey&&!bridge.nativeOrigin)w.adsRequest=mockPerformance.bind(w)
   return {w,errors,requests,get data(){return widget},get db(){return stored}}
 }
@@ -3067,4 +3067,41 @@ test('Сервер Mac · восстановление после утраты �
   recovery.from='2026-12-30'
   recovery.total=recovery.done=31
   assert.deepEqual(summary().recovery,recovery)
+})
+
+test('Android · воронка Ozon из двух месяцев, пропуски и ошибки без запросов к продавцу',async()=>{
+ const source=script.replace(/\}\)\(\);\s*$/,'window.testFunnel={analyticsRead,loadOzonFunnel,dailyReportMarkup};})();')
+ const a=open(base(),undefined,{},source)
+ try{
+  const {analyticsRead,loadOzonFunnel,dailyReportMarkup}=a.w.testFunnel
+  const getCalls=[]
+  const report=(count,revenue)=>({metrics:['revenue','ordered_units'],rows:[{sku:'101',values:[revenue,count]}]})
+  const archive={
+   'analytics-ozon-2026-12':{'2026-12-30':report(2,450)},
+   'analytics-ozon-2027-01':{'2027-01-02':report(0,0),'2027-01-03':report(1,270)}
+  }
+  const get=async name=>{getCalls.push(name);return archive[name]??null}
+  const filters={from:'2026-12-30',to:'2027-01-03'}
+  const read=(body,fetch=get)=>analyticsRead({kind:'market',market:'ozon',op:'salesFunnel',body},fetch)
+  const call=async(op,body)=>op==='sellerInfo'?{}:read(body)
+  const data=await loadOzonFunnel(filters,call)
+  assert.deepEqual(getCalls,Object.keys(archive))
+  assert.deepEqual([...data.missingDates],['2026-12-31','2027-01-01'])
+  assert.deepEqual(Array.from(data.days,d=>d.totals&&d.totals.ordered),[2,null,null,0,1])
+  assert.equal(data.totals.ordered,3)
+  assert.equal(data.totals.orderSum,720)
+  const html=dailyReportMarkup(data,filters,'ozon')
+  assert.match(html,/Нет данных за 31.12.2026, 01.01.2027/)
+  assert.match(html,/Итого по загруженным дням/)
+  const body={date_from:filters.from,date_to:filters.to,dimension:['day'],metrics:['ordered_units','revenue']}
+  await assert.rejects(read({...body,metrics:['hits_tocart']}),/ещё не подготовил/)
+  await assert.rejects(read(body,async()=>null),/пока нет воронки Ozon/)
+  await assert.rejects(read(body,async()=>{throw Error('Ошибка Firebase')}),/Ошибка Firebase/)
+  await assert.rejects(read({...body,metrics:[...body.metrics,'hits_tocart']}),e=>e.status===403)
+  delete archive['analytics-ozon-2026-12']
+  assert.deepEqual([...(await read(body)).result.missingDates],['2026-12-30','2026-12-31','2027-01-01'])
+  archive['analytics-ozon-2027-01']['2027-01-01']={}
+  await assert.rejects(read(body),/Повреждены/)
+  assert.deepEqual(a.requests,[])
+ }finally{a.w.close()}
 })

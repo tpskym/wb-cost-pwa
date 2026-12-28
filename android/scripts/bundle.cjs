@@ -83,6 +83,22 @@ export async function accrualArchive(month,signal){
   return s
 }
 function adapt(name,s){
+  if(name==='prepared-analytics.js'){
+    // Only the Android Ozon funnel accepts gaps. Widgets and cart still require
+    // a complete week. Transport and integrity errors must reach the caller.
+    s=change(s,'async function readDays(tag,days,get){','async function readDays(tag,days,get,missingDates){')
+    s=change(s,'  requireData(value)\n  rows.push(value)',`  if(value===undefined&&missingDates)missingDates.push(date)
+  else requireData(value)
+  rows.push(value)`)
+    s=change(s,"const dates=dateRange(b.date_from,b.date_to),days=await readDays('ozon',dates,get)",`const dates=dateRange(b.date_from,b.date_to)
+ const missingDates=b.metrics.includes('ordered_units')&&b.metrics.includes('revenue')?[]:undefined
+ const days=await readDays('ozon',dates,get,missingDates)
+ if(missingDates?.length===dates.length)throw Error('На сервере Mac пока нет воронки Ozon за выбранные даты. Выберите другой период или проверьте состояние сервера в настройках.')`)
+    s=change(s,'  const cols=b.metrics.map(m=>day.metrics.indexOf(m))',`  if(day===undefined)continue
+  if(!Array.isArray(day.metrics)||!Array.isArray(day.rows))throw Error('Повреждены данные воронки Ozon.')
+  const cols=b.metrics.map(m=>day.metrics.indexOf(m))`)
+    s=change(s,'return {result:{data:page(data,b)}}','return {result:{data:page(data,b),...(missingDates?{missingDates}:{})}}')
+  }
   if(name==='prepared-orders.js'){
     s=change(s,"return {accruals,last_id:''}", "return {accruals,last_id:'',preparedAt:doc.days[body.date].at}")
   }
@@ -107,6 +123,15 @@ function adapt(name,s){
     }`)
   }
   if(name==='sales-funnel.js'){
+    s=change(s," const wanted=new Set(ids),rows=new Map(),dates=dateRange(filters.from,filters.to),eligibleDays=new Set(dates);",`$&
+ const missingDates=new Set();`)
+    s=change(s,'   data=response.result?.data;',`$&
+   for(const date of response.result?.missingDates??[])if(eligibleDays.has(date))missingDates.add(date);`)
+    s=change(s,' return {ids,days,columns,totals,note};',` return {ids,days,columns,totals,note,missingDates:[...missingDates]};`)
+    s=change(s,'  <div class="analytics-cluster-results" role="region" aria-label="Воронка по дням"',`
+  \${data.missingDates?.length?'<p role="status" class="analytics-coverage">Нет данных за '+escape(data.missingDates.map(dateLabel).join(', '))+'. Итог только по загруженным дням.</p>':''}
+$&`)
+    s=change(s,'signal,...(route?{pause:async()=>{}}:{}),summary:',"signal,...(route||relayEnabled()?{pause:async()=>{}}:{}),summary:")
     s=change(s,/export function openFunnelProductPicker[\s\S]*?(?=export function mountSalesFunnel)/,
       "import {openFunnelProductPicker} from 'mobile-picker'; export {openFunnelProductPicker};\n")
   }

@@ -23,6 +23,7 @@ class NoticeCheck: Instrumentation() {
     private var financeOnly=false
     private var filesOnly=false
     private var updatesOnly=false
+    private var updatesBlocked=false
     override fun onCreate(arguments:Bundle?){
         desktopMode=arguments?.getString("mode")?.takeIf{it=="desktop"||it=="desktopBlocked"}
         statusPreview=arguments?.getString("mode")=="server"
@@ -34,7 +35,8 @@ class NoticeCheck: Instrumentation() {
         workerOnly=arguments?.getString("mode")=="worker"
         financeOnly=arguments?.getString("mode")=="finance"
         filesOnly=arguments?.getString("mode")=="files"
-        updatesOnly=arguments?.getString("mode")=="updates"
+        updatesBlocked=arguments?.getString("mode")=="updatesBlocked"
+        updatesOnly=updatesBlocked||arguments?.getString("mode")=="updates"
         super.onCreate(arguments)
         start()
     }
@@ -484,8 +486,8 @@ class NoticeCheck: Instrumentation() {
                 return@runCatching
             }
             if(updatesOnly){
-                checkUpdateRetry(app)
-                result.putString("result","PASS fallback, signature, cancellation, offline retry and corrupt APK")
+                checkUpdateRetry(app,updatesBlocked)
+                result.putString("result","PASS progress, duplicate suppression, unknown size, cleanup after failure and success, fallback, cancellation, offline retry and corrupt APK, blocked=$updatesBlocked")
                 return@runCatching
             }
             check(app.packageName.endsWith(".debug")&&OrderNotice.enabled(app))

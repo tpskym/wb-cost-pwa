@@ -32,14 +32,29 @@ internal object Updates {
     var message by mutableStateOf("")
     private val main=Handler(Looper.getMainLooper())
     private fun status(text:String){main.post{message=text}}
-    fun checkOnLaunch(app:Workshop) {
-        if(!busy.get()) check(app)
-    }
+    var active by mutableStateOf(false)
+        private set
+    var progress by mutableStateOf<UpdateProgress?>(null)
+        private set
     private fun prefs(c:Context)=c.getSharedPreferences("updates",Context.MODE_PRIVATE)
-    fun check(app:Workshop,manual:Boolean=false){
+    fun checkOnLaunch(app:Workshop) { check(app) }
+    // Reserve the entire operation before enqueueing, including WorkManager runs.
+    @Synchronized private fun acquire():Boolean {
+        if(!busy.compareAndSet(false,true))return false
+        active=true
+        return true
+    }
+    @Synchronized private fun release(){
+        progress=null
+        active=false
+        busy.set(false)
+    }
+    fun check(app:Workshop,manual:Boolean=false):Boolean {
+        if(!acquire())return false
         val requested=if(manual)available else null
-        if(manual && busy.get())status("Дождитесь завершения проверки. Повтор установки в очереди.")
-        worker.execute{run(app,manual,requested)}
+        try{worker.execute{execute(app,manual,requested)}}
+        catch(e:Exception){release();status("Не удалось начать проверку");return false}
+        return true
     }
     private fun connect(url:String):HttpURLConnection {
         val c=URL(url).openConnection() as HttpURLConnection
@@ -115,7 +130,13 @@ internal object Updates {
         }
         return best
     }
-    private fun download(release:Release,file:File){
+    private fun download(context:Context,release:Release,file:File){
+        fun update(bytes:Long,total:Long){
+            val current=UpdateProgress(release.version,bytes,total)
+            progress=current
+            runCatching{current.show(context)}
+        }
+        update(0,-1)
         var url=URL(release.url)
         repeat(5) {
             require(url.protocol=="https" && url.host in setOf("github.com","release-assets.githubusercontent.com","objects.githubusercontent.com","github-releases.githubusercontent.com"))
@@ -123,6 +144,8 @@ internal object Updates {
             try{
                 if(c.responseCode in 300..399){url=URL(url,c.getHeaderField("Location"));return@repeat}
                 requireOk(c)
+                val total=c.contentLengthLong
+                var last=0L
                 c.inputStream.use{input->file.outputStream().use{out->
                     val block=ByteArray(65536)
                     var size=0L
@@ -132,6 +155,11 @@ internal object Updates {
                         size+=n
                         require(size<=150L*1024*1024)
                         out.write(block,0,n)
+                        val tick=android.os.SystemClock.elapsedRealtime()
+                        if(last==0L || tick-last>=500 || size==total){
+                            update(size,total)
+                            last=tick
+                        }
                     }
                     require(size>0 && (c.contentLengthLong<=0 || size==c.contentLengthLong))
                 }}
@@ -210,8 +238,19 @@ internal object Updates {
             store.getString("cachedSha","").orEmpty(),BuildConfig.VERSION_CODE.toLong())?:return null
         return cached.takeIf{runCatching{verify(c,file,it)}.isSuccess}
     }
-    @Synchronized fun run(c:Context,manual:Boolean=false,requested:Release?=null):Boolean {
-        busy.set(true)
+    fun run(c:Context,manual:Boolean=false,requested:Release?=null):Boolean {
+        if(!acquire())return true
+        return execute(c,manual,requested)
+    }
+    private fun execute(c:Context,manual:Boolean,requested:Release?):Boolean {
+        return try{perform(c,manual,requested)}
+        finally{
+            runCatching{c.getSystemService(NotificationManager::class.java).cancel(78)}
+            release()
+        }
+    }
+    private fun perform(c:Context,manual:Boolean,requested:Release?):Boolean {
+        var downloading=false
         val store=prefs(c)
         val file=File(c.cacheDir,"update.apk")
         val temp=File(c.cacheDir,"update-part.apk")
@@ -233,7 +272,6 @@ internal object Updates {
             val known=store.getString("pending",null)==release.version
             store.edit().putString("pending",release.version).apply()
             status("Доступна версия "+release.version)
-            if(!known)runCatching{notify(c,"Доступна версия "+release.version)}
             if(!manual && store.getString("declined",null)==release.version){
                 status("Установка отменена. Для повтора нажмите «Установить ${release.version}».")
                 return true
@@ -241,7 +279,10 @@ internal object Updates {
             if(release!=cached){
                 stage="Не удалось скачать APK"
                 status("Загружаем версию "+release.version)
-                download(release,temp)
+                downloading=true
+                download(c,release,temp)
+                runCatching{progress?.show(c,true)}
+                progress=null
                 stage="Не удалось проверить APK"
                 status("Проверяем файл и подпись…")
                 try{verify(c,temp,release)}catch(_:IllegalArgumentException){throw InvalidApk()}
@@ -252,14 +293,20 @@ internal object Updates {
             if(c.packageManager.canRequestPackageInstalls()){
                 status("Открываем установщик Android…")
                 install(c,file,release.version,manual)
-            }else status("Версия "+release.version+" загружена. Разрешите установку из «Мастерской».")
+            }else{
+                val text="Версия "+release.version+" загружена. Разрешите установку из «Мастерской»."
+                status(text)
+                if(downloading||!known)runCatching{notify(c,text)}
+            }
             return true
         } catch(e:Exception){
-            status(UpdatePolicy.failure(stage,e))
+            val text=UpdatePolicy.failure(stage,e)
+            status(text)
+            if(downloading)runCatching{notify(c,text)}
             return false
-        } finally {temp.delete();busy.set(false)}
+        } finally {temp.delete()}
     }
-    fun notify(c:Context,text:String,intent:Intent=Intent(c,MainActivity::class.java).setAction("workshop.settings")){
+    fun notify(c:Context,text:String,intent:Intent=Intent(c,MainActivity::class.java).setAction("workshop.updates")){
         val nm=c.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(channel,"Обновления",NotificationManager.IMPORTANCE_DEFAULT))
         val click=PendingIntent.getActivity(c,77,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -314,16 +361,34 @@ class UpdateWorker(c:Context,p:WorkerParameters):Worker(c,p){
 
 @Composable internal fun UpdateSettings(activity:MainActivity) {
     val update=Updates.available
+    val transfer=Updates.progress
+    val busy=Updates.active
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Text("Версия "+BuildConfig.VERSION_NAME,style=MaterialTheme.typography.titleLarge)
-            Text(Updates.message.ifEmpty{"Проверка обновлений выполняется автоматически"})
-            Button(onClick={
+            if(transfer!=null){
+                Text("Загрузка Мастерской "+transfer.version,style=MaterialTheme.typography.titleMedium)
+                val percent=transfer.percent
+                if(percent==null)LinearProgressIndicator(Modifier.fillMaxWidth())
+                else LinearProgressIndicator(progress={percent/100f},modifier=Modifier.fillMaxWidth())
+                Text(transfer.details,style=MaterialTheme.typography.bodyMedium)
+            }else{
+                Text(Updates.message.ifEmpty{"Проверка обновлений выполняется автоматически"})
+                if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            Button(enabled=!busy,modifier=Modifier.fillMaxWidth(),onClick={
+                if(Updates.busy.get())return@Button
                 if(update!=null && !activity.packageManager.canRequestPackageInstalls())
                     activity.allowInstall()
                 else Updates.check(activity.application as Workshop,true)
-            }) {Text(if(update==null)"Проверить обновления" else "Установить "+update.version)}
-            TextButton(onClick={
+            }) {Text(when{
+                transfer!=null->"Скачивание…"
+                busy->"Подождите…"
+                update==null->"Проверить обновления"
+                else->"Установить "+update.version
+            })}
+            TextButton(enabled=!busy,onClick={
+                if(Updates.busy.get())return@TextButton
                 val page=update?.url?:releasePage
                 try { activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(page))) }
                 catch(_:ActivityNotFoundException){ Updates.message="Браузер не найден. Откройте GitHub на другом устройстве." }
