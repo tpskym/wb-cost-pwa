@@ -9,7 +9,7 @@ export async function hasDaily(rows,date){
  catch{return false}
 }
 
-export async function wbDaily({index,request,load,save,now,today,yesterday,focus,last,month,cursor,synced}){
+export async function wbDaily({index,request,load,save,now,today,yesterday,focus,last,month,cursor,synced,plan}){
  const latest=await load('finance-wb-'+focus)||{}
  const lastAttempt=index.wbAttempt?.day===yesterday?index.wbAttempt.at:0
  const lastRead=Math.max(lastAttempt,latest.at||0)
@@ -18,14 +18,22 @@ export async function wbDaily({index,request,load,save,now,today,yesterday,focus
    (!synced(lastRead)||now-lastRead>=3600000)
  // A retry replaces a historical read for this tick. On the first of a
  // month the history cursor can point to the same month as yesterday.
- const m=due?focus:month(today,1+cursor%24)
- if(!due&&m===focus)return
+ // One monthly read instead of the usual historical slot. Rotate months
+ // even if the source keeps omitting a day, and never retry it every tick.
+ const missing=new Set(plan?.finance.filter(d=>d!==yesterday).map(d=>d.slice(0,7)))
+ const attempts=index.wbRecovery||{}
+ const gap=!due&&[...missing].find(m=>now-Math.max(attempts[m]||0,m===focus?lastRead:0)>=3600000)
+ const m=due?focus:gap||month(today,1+cursor%24)
+ if(!due&&!gap&&(m===focus||missing.has(m)))return
  const name='finance-wb-'+m
  const wb=due?latest:await load(name)||{}
  const {from,to}=npdMonth(m),through=to<today?to:today
- if(!due&&(synced(wb.at)||wb.at&&m!==last&&wb.to===through))return
+ if(!due&&!gap&&(synced(wb.at)||wb.at&&m!==last&&wb.to===through))return
+ if(gap||due&&missing.has(m)){
+  index.wbRecovery=Object.fromEntries([...missing].map(k=>[k,k===m?now:attempts[k]||0]))
+ }
  if(due)index.wbAttempt={day:yesterday,at:now}
- const probe=due&&covered
+ const probe=due&&covered&&!missing.has(m)
  const rows=await request('wb','npdSalesReports',{dateFrom:probe?yesterday:from,
   dateTo:probe?yesterday:through,period:'daily',limit:1000,offset:0})
  if(!Array.isArray(rows)||rows.length>=1000||rows.some(r=>!r?.reportId&&r?.reportId!==0))throw Error('format')

@@ -349,8 +349,10 @@ final class Server:NSObject,NSApplicationDelegate {
             let p=Process();p.executableURL=URL(fileURLWithPath:"/usr/bin/caffeinate")
             p.arguments=["-s","-w",String(ProcessInfo.processInfo.processIdentifier)]
             try? p.run();awake=p
-            startRelay()
             run(false)
+            // Give the fast worker time to persist the recovery window before
+            // the first scheduled report pass. The report worker is independent.
+            DispatchQueue.main.asyncAfter(deadline:.now()+2){[weak self] in self?.startRelay()}
         }
         UserDefaults.standard.set(timer != nil,forKey:"running")
     }

@@ -1,4 +1,5 @@
 import {hasDaily} from './wb-daily.mjs'
+import {recoveryPlan,protectHistory} from './catchup.mjs'
 import {financeReports,closedOzonDay} from 'pwa/daily-finance.js'
 import {summarizeAccruals,parseAccrualTypes} from 'pwa/ozon-analytics.js'
 import {shiftDay} from 'pwa/ozon-promotion.js'
@@ -200,9 +201,15 @@ export async function reportCoverage(today,keys,verified,week){
 export async function prepareReports(config,budget){
  const {keys,statsNext}=config
  const returns=returnIndex(config.returns?.())
- const {load,save,retry,verified}=reportStore(config,budget)
+ const {load,save:store,retry,verified}=reportStore(config,budget)
  const today=new Date(Date.now()+10800000).toISOString().slice(0,10)
  const errors=await retry(),cool=new Map(),progress={}
+ const recovery=config.recovery?.()
+ const plan=await recoveryPlan(today,keys,verified,recovery)
+ async function save(name,data){
+  if(plan&&/^(orders|analytics)-.*-\d{4}-\d{2}$/.test(name))protectHistory(plan,name,load(name),data)
+  await store(name,data)
+ }
  let coverage
  function record(key,code){
   progress[key]=code
@@ -221,7 +228,7 @@ export async function prepareReports(config,budget){
  async function run(prefix,prepare,products){
   try{
    const previous=load(prefix+'-index')||{}
-   const result=await prepare({keys,today,call,save,load,previous,statsNext,products,onError:()=>errors.push(prefix)})
+   const result=await prepare({keys,today,call,save,load,previous,statsNext,products,plan,onError:()=>errors.push(prefix)})
    if(result?.errors?.length||result?.failures?.length)errors.push(prefix)
    record(prefix,errors.includes(prefix)?206:200)
    return result
@@ -234,6 +241,10 @@ export async function prepareReports(config,budget){
  const tasks=[['orders',prepareOrders],['finance',prepareFinance],['catalog',prepareCatalog]]
  // A slow catalogue update must not hold up the order history.
  const results=await Promise.allSettled(tasks.map(args=>run(...args)))
+ if(plan){
+  const {days}=await recoveryPlan(today,keys,verified,recovery)
+  config.progress?.({id:recovery.id,days})
+ }
  for(const result of results)if(result.status==='rejected')throw result.reason
  try{coverage=await reportCoverage(today,keys,verified,config.week)}
  catch{coverage={unavailable:true}}

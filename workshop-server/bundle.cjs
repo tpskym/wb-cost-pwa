@@ -14,11 +14,12 @@ esbuild.build({
    contents=contents.replace(before,after)
   }
   if(path.endsWith('prepared-finance.js')){
+   change('prepareFinance({keys,today,call,save,load,previous={}})','prepareFinance({keys,today,call,save,load,previous={},plan})')
    const start=contents.indexOf('  const m=!synced(index.current)')
    const end=contents.indexOf('  const docMonth=',start)
    if(start<0||end<=start)throw Error('Проверить загрузку отчётов WB')
    contents="import {wbDaily} from 'server:wb-daily'\n"+contents.slice(0,start)+
-    `  try{await wbDaily({index,request,load,save,now,today,yesterday,focus,last,month,cursor,synced})}
+    `  try{await wbDaily({index,request,load,save,now,today,yesterday,focus,last,month,cursor,synced,plan})}
   catch(e){if(e.code==='budget')throw e;errors.push('wb-finance')}
 `+contents.slice(end)
    change('if(index.job||!old?.at&&!synced(index.checked[m]))',`const absent=index.absent??={}
@@ -34,6 +35,8 @@ esbuild.build({
      errors.push('ozon-docs')
     }`)
   }else{
+   change('const target=dueDay(history,today,365)','const target=ctx.plan?.funnel.wb||dueDay(history,today,365)')
+   change('const prior=dueDay(history,today,730)','const prior=ctx.plan?.funnel.ozon||dueDay(history,today,730)')
    change(' if(!skus.length)return',` if(!skus.length)return
  const start=skus.indexOf(index.queryNext)
  if(start>0)skus.push(...skus.splice(0,start))`)
@@ -50,8 +53,26 @@ esbuild.build({
  })
  // Upgrade cached pre-shipment days through the normal bounded history queue.
  build.onLoad({filter:/prepared-orders[.]js$/},({path})=>{
-  const original=fs.readFileSync(path,'utf8')
-  const contents=original.replace('if(prior&&(date===today?', 'if(prior&&(prior.shipmentVersion===1||!prior.rows.some(r=>r.posting?.products?.some(p=>p.commission)&&!r.posting.posting_number&&!r.posting.number))&&(date===today?')
+  let original=fs.readFileSync(path,'utf8')
+  // Reuse normal pagination, rate windows and the eight-day cap. Refresh
+  // already closed accruals again once the requested holes have been filled.
+  for(const [before,after] of [
+   ['previous,statsNext,now=','previous,statsNext,plan,now='],
+   ['if(!due(index[op],6))','if(!plan?.orders.has(op)&&!due(index[op],6))'],
+   ['if(recent?!due(stamps[range.month],4):stamps[range.month]||backfill--<=0)',
+    "if(!plan?.orders.has(op+'-'+range.month)&&(recent?!due(stamps[range.month],4):stamps[range.month]||backfill--<=0))"],
+   ['let left=8',`let left=8
+   const pendingDays=new Set(plan?.batch)
+   if(pendingDays.size)index.recoveryCursor=[...pendingDays].at(-1)
+   else delete index.recoveryCursor`],
+   ['const prior=data.days[date]',`const prior=data.days[date]
+     if(!pendingDays.delete(date)&&(left<=pendingDays.size||plan?.accrual.has(date)))continue`],
+   ['if(prior&&(date===today?', 'if(!plan?.accrual.has(date)&&prior&&(date===today?']
+  ]){
+   if(!original.includes(before))throw Error('Проверить приоритет истории заказов')
+   original=original.replace(before,after)
+  }
+  const contents=original.replace('prior&&(date===today?', 'prior&&(prior.shipmentVersion===1||!prior.rows.some(r=>r.posting?.products?.some(p=>p.commission)&&!r.posting.posting_number&&!r.posting.number))&&(date===today?')
    .replace('data.days[date]={at,rows}', 'data.days[date]={at,rows,shipmentVersion:1}')
   if(!contents.includes('prior.shipmentVersion')||!contents.includes('shipmentVersion:1'))throw Error('Проверить формат истории Ozon')
   return {contents}

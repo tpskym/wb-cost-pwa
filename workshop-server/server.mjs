@@ -1,3 +1,6 @@
+import {observeFeed,eligibleOrder,beginRecovery,markSuccess,recoveryChannel,serverStatus} from './recovery.mjs'
+export {recoveryPlan,protectHistory} from './catchup.mjs'
+export {prepareOrders} from 'pwa/prepared-orders.js'
 import {pacedFetch} from './rate.mjs'
 import {fetchReturns,linkAccruals,returnIndex,upgradeWatch} from './returns.mjs'
 import {archiveLive} from './archive.mjs'
@@ -235,11 +238,13 @@ export function fanout(phones,db,save,deliver){
  return {send,targets,prune}
 }
 
-export async function cycle(db,keys,save,send,read=orderRequest,api=marketRequest,report=()=>{},{now=Date.now(),publish,registry}={}){
+export async function cycle(db,keys,save,send,read=orderRequest,api=marketRequest,report=()=>{},{now=Date.now(),publish,registry,receipt}={}){
  read=monitoredRead(read,db,save)
  const events=[],errors=[]
  global.Android={save,orderEpoch:()=>1,ordersEnabled:()=>true,buyoutEpoch:()=>1,noticeAck:()=>true,orderNotice:s=>events.push(JSON.parse(s))}
  const today=dayKey(new Date(now)),until=shiftDay(today,-35)
+ beginRecovery(db,now,receipt)
+ if(db.recovery&&!db.recovery.finished)save(json(db))
  const live=liveWindow(db,today),from=live.from
  db.live=live.snapshot([])
  const queueFrom=shiftDay(from,-1)
@@ -259,6 +264,7 @@ export async function cycle(db,keys,save,send,read=orderRequest,api=marketReques
  let sales
  if(keys.wbToken&&statsDue)await check('Выкупы WB',['wbReportSales','wb-fbw'],async()=>{
   sales=await read('wbReportSales',keys,{dateFrom:from+'T00:00:00',flag:0})
+  observeFeed(db,'wb-buyout',now)
   watch.wb(sales)
   live.commit('wbReportSales',sales)
  })
@@ -287,8 +293,9 @@ export async function cycle(db,keys,save,send,read=orderRequest,api=marketReques
    if(source!=='wb-fbw'||sales)live.commit(source,rows)
    const {merged}=mergeOrderRows(old.filter(r=>(r.orderedAt||r.eventAt||'').slice(0,10)>=until),rows,new Map())
    db.orderSnapshots=[...db.orderSnapshots.filter(s=>s.source!==source),{source,rows:merged}]
+   observeFeed(db,source,now)
    alerts.prepare()
-   db.orderOutbox=db.orderOutbox.filter(o=>o.source!==source||merged.some(r=>r.orderId===o.id&&(r.orderedAt||'').slice(0,10)>=queueFrom))
+   db.orderOutbox=db.orderOutbox.filter(o=>o.source!==source||merged.some(r=>r.orderId===o.id&&eligibleOrder(db,source,r)&&(r.orderedAt||'').slice(0,10)>=queueFrom))
    save(json(db));alerts.saved({source,rows})
   })
  }
@@ -321,6 +328,7 @@ export async function cycle(db,keys,save,send,read=orderRequest,api=marketReques
    if(offset>1&&ready&&Date.parse(cached.updatedAt)>=Date.parse(date+'T00:00:00+03:00')+86400000)continue
    await check('Ozon '+date,['ozonDays'],async()=>{
     live.saveDay({...await fetchAccrualDay(date,call,types,{signal:AbortSignal.timeout(90000)}),shipmentVersion:1})
+    if(date===today)observeFeed(db,'ozon-buyout',now)
     watch.ozon(date)
    })
    if(live.errors.ozonDays===429)break
@@ -330,6 +338,7 @@ export async function cycle(db,keys,save,send,read=orderRequest,api=marketReques
  })
  for(const m of ['wb','ozon']){
   if(!(m==='wb'?keys.wbToken:keys.ozonClient))continue
+  if(!issues[m].length&&(m!=='wb'||statsDue))markSuccess(db,m,now)
   const sales=m==='wb'&&db.salesOK?' · выкупы '+new Date(db.salesOK).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}):''
   const note=m==='wb'&&!statsDue?'FBS проверены · статистика по расписанию'+sales:'Заказы и выкупы проверены'
   report(m,!issues[m].length,issues[m].join(' / ')+(issues[m].length?sales:'')||note)
@@ -339,6 +348,9 @@ export async function cycle(db,keys,save,send,read=orderRequest,api=marketReques
  alerts.buyouts(buyouts)
  await alerts.drain()
  db.live=live.snapshot(events)
+ db.live.server=serverStatus(db)
+ const progress=db.live.server.recovery
+ if(progress)report('archive',true,'Восстановление · заказы и финансы · '+progress.done+' из '+progress.total+' дн.'+(progress.truncated?' · только последние 30 дней':''))
  save(json(db))
  if(publish)try{
   const result=await publish(db.live)
@@ -386,7 +398,7 @@ async function run(){
    const state=JSON.parse(fs.readFileSync(phones[0].account+'.json','utf8'))
    return state.verifiedAt&&state.verifiedAt===state.live?.at?state.live.parts?.ozonDays?.rows||[]:[]
   }
-  await serveRelay({keys:config.keys,service:config.service,statsNext,returns,week})
+  await serveRelay({...recoveryChannel(phones[0].account+'.json'),keys:config.keys,service:config.service,statsNext,returns,week})
   return
  }
  const sample=process.argv[2]==='test'
@@ -420,7 +432,7 @@ async function run(){
    published=snapshot
    return result
   }
-  ;({sent}=await cycle(db,config.keys,save,send,orderRequest,marketRequest,report,{publish,registry:fetchReturns}))
+  ;({sent}=await cycle(db,config.keys,save,send,orderRequest,marketRequest,report,{publish,registry:fetchReturns,receipt:recoveryChannel(file).receipt()}))
   // Keep the archival step independent of delivery and live verification.
   if(published)await archiveLive(config.keys,published,config.service).catch(()=>report('archive',false,'Не удалось обновить суточный архив'))
   group.prune()
