@@ -3048,3 +3048,23 @@ test('Воронка · каталог не сбрасывает позицию,
    assert.deepEqual(errors,[])
  }finally{w.close()}
 })
+
+test('Сервер Mac · восстановление после утраты базы до 60 дней, включая границу года',async()=>{
+  const {serverSummary}=await import('../web/live-widgets.js')
+  const now=Date.parse('2027-01-30T00:02:00+03:00')
+  const recovery={from:'2026-12-01',to:'2027-01-29',total:60,done:42,complete:false,truncated:true}
+  const summary=()=>serverSummary({at:now,offline:true,server:{at:now,wb:now,ozon:0,recovery}},now)
+  assert.deepEqual(summary().recovery,recovery)
+  assert.equal(summary().offline,true)
+  recovery.done=60
+  recovery.complete=true
+  recovery.truncated=false
+  assert.deepEqual(summary().recovery,recovery)
+  recovery.from='2026-11-30'
+  assert.equal(summary().recovery,undefined)
+  recovery.total=61
+  assert.equal(summary().recovery,undefined)
+  recovery.from='2026-12-30'
+  recovery.total=recovery.done=31
+  assert.deepEqual(summary().recovery,recovery)
+})

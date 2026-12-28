@@ -60,8 +60,9 @@ class NoticeCheck: Instrumentation() {
         val source=JSONObject().put("version",1).put("today",day.toString()).put("from",day.minusDays(6).toString())
             .put("at",now).put("parts",parts)
         source.put("server",JSONObject().put("at",now).put("wb",now-21*60000).put("ozon",now)
-            .put("recovery",JSONObject().put("from",day.minusDays(3).toString()).put("to",day.minusDays(1).toString())
-                .put("total",3).put("done",2).put("complete",false).put("truncated",false)))
+            .put("recovery",JSONObject().put("from",day.minusDays(if(statusPreview)60L else 3L).toString()).put("to",day.minusDays(1).toString())
+                .put("total",if(statusPreview)60 else 3).put("done",if(statusPreview)42 else 2)
+                .put("complete",false).put("truncated",statusPreview)))
         return sealedDocument(keys,source)
     }
 
@@ -355,11 +356,12 @@ class NoticeCheck: Instrumentation() {
                 val host=android.widget.FrameLayout(app)
                 val view=widgetView(app,10,data).apply(app,host)
                 check(view.findViewById<android.widget.TextView>(R.id.c1).text.toString()=="1")
-                check(view.findViewById<android.widget.TextView>(R.id.fresh).text.toString()=="Сервер · догрузка 2/3")
+                val progress=if(statusPreview)"догрузка 42/60" else "догрузка 2/3"
+                check(view.findViewById<android.widget.TextView>(R.id.fresh).text.toString()=="Сервер · $progress")
                 val buyouts=JSONObject().put("server",data.getJSONObject("server"))
                     .put("buyouts",JSONObject().put("day",day.toString()).put("stamp",now).put("days",7).put("live",true))
                 val footer=widgetView(app,17,buyouts).apply(app,host).findViewById<android.widget.TextView>(R.id.fresh)
-                check(footer.text.contains("сегодня предварительно")&&footer.text.contains("догрузка 2/3"))
+                check(footer.text.contains("сегодня предварительно")&&footer.text.contains(progress))
                 check(app.serverSnapshot(keys.space)?.optLong("at")==now)
                 check(app.serverSnapshot(Keys(client="18",ozon="demo").space)==null)
                 val status=data.getJSONObject("server")

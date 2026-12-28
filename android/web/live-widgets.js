@@ -44,7 +44,8 @@ export function serverSummary(snapshot,now=Date.now()){
   const r=source?.recovery
   const validDay=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&
     Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s
-  if(r&&validDay(r.from)&&validDay(r.to)&&Number.isInteger(r.total)&&r.total>0&&r.total<=30&&
+  // The Mac selects up to 30 days after downtime, or 60 after database loss.
+  if(r&&validDay(r.from)&&validDay(r.to)&&Number.isInteger(r.total)&&r.total>0&&r.total<=60&&
     Date.parse(r.to)-Date.parse(r.from)===(r.total-1)*86400000&&Number.isInteger(r.done)&&r.done>=0&&r.done<=r.total){
     out.recovery={from:r.from,to:r.to,total:r.total,done:r.done,
       complete:r.complete===true&&r.done===r.total,truncated:r.truncated===true}

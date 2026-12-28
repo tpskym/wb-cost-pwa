@@ -309,7 +309,7 @@ class MainActivity: ComponentActivity() {
                             .format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy"))
                         Text("${date("from")} – ${date("to")}")
                         Text("Заказы, выкупы и финансы по дням",style=MaterialTheme.typography.bodyMedium)
-                        if(r.optBoolean("truncated"))Text("Только последние 30 дней. Более ранние даты не входят в восстановление.")
+                        if(r.optBoolean("truncated"))Text("Даты до ${date("from")} не входят в восстановление.")
                     }
                 }
             }
