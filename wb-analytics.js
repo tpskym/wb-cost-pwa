@@ -1,4 +1,4 @@
-import {relayEnabled,relayRead} from './relay.js?v=0.2.587';
+import {relayEnabled,relayRead,onLimit} from './relay.js?v=0.2.587';
 import {validDay} from './ozon-analytics.js?v=0.2.392';
 import {redact} from './marketplace-api.js?v=0.2.392';
 
@@ -107,6 +107,7 @@ export async function requestWbFinanceReport(token,body,signal,fetcher=fetch){
   const error=Error(`API WB · HTTP ${response.status}.${access}${detail?' '+detail:''}`);
   error.status=response.status;
   error.retryAfterMs=1000*Number(response.headers.get('X-Ratelimit-Retry')||response.headers.get('Retry-After'));
+  if(error.status===429)return onLimit({kind:'wbAnalytics',market:'wb',op:'npdSalesReports',body},{wbToken:token},error,{signal});
   throw error;
  }
  try{
@@ -160,7 +161,7 @@ export async function loadWbAccrualDays(dates,request,{signal,onProgress=()=>{},
  for(const {report,date} of reports.values()){
   if(!selected.has(date))continue;
   if(!['RUB','RUR'].includes(report.currency))throw Error('В отчётах WB есть суммы в валюте, отличной от рублей.');
-  if(!days.has(date))days.set(date,{date,count:0,total:0,credited:0,held:0,updatedAt:new Date().toISOString(),rows:new Map()});
+  if(!days.has(date))days.set(date,{date,count:0,total:0,credited:0,held:0,updatedAt:new Date(report.desktopAt??Date.now()).toISOString(),rows:new Map()});
   const day=days.get(date);
   const sales=cents(report.retailAmountSum),settlement=cents(report.forPaySum),total=cents(report.bankPaymentSum);
   day.count++;

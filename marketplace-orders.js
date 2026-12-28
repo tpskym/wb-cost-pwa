@@ -1,4 +1,4 @@
-import {relayEnabled,relayRead} from './relay.js?v=0.2.587';
+import {relayEnabled,relayRead,onLimit} from './relay.js?v=0.2.587';
 import {orderScope,serverAvailable,applyLivePhotos,readLiveWB,readLivePostings,liveEvidence,livePostingStates} from './live-orders.js?v=0.2.587';
 import {printActionIcon} from './print-action-controls.js?v=0.2.392';
 import {openStockLabelDialog} from './product-labels.js?v=0.2.429';
@@ -23,14 +23,15 @@ const lastRequest=new Map();
 const fetchWithSignal=signal=>(url,options)=>fetch(url,{
  ...options,signal:AbortSignal.any([signal,options.signal].filter(Boolean))
 });
-export async function orderRequest(operation,credentials,body={},fetcher=fetch){
+export async function orderRequest(operation,credentials,body={},fetcher=fetch,context={}){
  const route=routes[operation];if(!route)throw Error('Недопустимая операция чтения заказов');const [market,method,address,role]=route,key=market==='wb'?credentials.wbToken:credentials.ozonKey;if(!key||(market==='ozon'&&!credentials.ozonClient))throw Error('Введите ключи в «API и доступы». Для '+market.toUpperCase()+' нужен доступ «'+role+'».');
  if(market==='wb'){
   const copy=await readLiveWB(operation,credentials,body);
   if(copy!==null)return copy;
  }
  if(relayEnabled())return relayRead({kind:'order',market,op:operation,body});
- if(operation.startsWith('wbReport')){const stamp=lastRequest.get(operation+key)||0;const retryAfterMs=stamp+61000-Date.now();if(retryAfterMs>0)throw Object.assign(Error('Лимит WB: повторите чтение этого отчёта через минуту.'),{status:429,retryAfterMs});lastRequest.set(operation+key,Date.now());}
+ const limited=error=>onLimit({kind:'order',market,op:operation,body},credentials,error,context);
+ if(operation.startsWith('wbReport')){const stamp=lastRequest.get(operation+key)||0;const retryAfterMs=stamp+61000-Date.now();if(retryAfterMs>0)return limited(Object.assign(Error('Лимит WB: повторите чтение этого отчёта через минуту.'),{status:429,retryAfterMs}));lastRequest.set(operation+key,Date.now());}
  const url=new URL(address);
  if(method==='GET')for(const [name,value] of Object.entries(body))url.searchParams.set(name,String(value));
  const marketplace=market==='wb'?'WB':'Ozon';
@@ -49,8 +50,9 @@ export async function orderRequest(operation,credentials,body={},fetcher=fetch){
  }
  if(response.status===429&&operation==='wbReportSales'){
   const retryAfter=response.headers?.get('X-Ratelimit-Retry')||response.headers?.get('Retry-After');
-  throw Object.assign(Error('WB ограничил частоту запросов выкупов. Повторите позже.'),{status:429,retryAfter,retryAfterMs:Math.max(61000,Number(retryAfter)*1000||0)});
+  return limited(Object.assign(Error('WB ограничил частоту запросов выкупов. Повторите позже.'),{status:429,retryAfter,retryAfterMs:Math.max(61000,Number(retryAfter)*1000||0)}));
  }
+ if(response.status===429)return limited(Object.assign(Error('API '+marketplace+' · HTTP 429. Лимит запросов. Повторите позже.'),{status:429,retryAfter:response.headers?.get('Retry-After')||response.headers?.get('X-Ratelimit-Retry')}));
  if(!response.ok)throw Error('API '+marketplace+' · HTTP '+response.status+'. Доступ «'+role+'».'+
   (response.status===429?' Лимит запросов. Повторите позже.':'')+' '+raw.slice(0,2000));
  if(operation==='wbOrders')raw=raw.replace(/("next"\s*:\s*)(\d+)(?=\s*[,}])/g,'$1"$2"');
@@ -1176,7 +1178,7 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
   };
   const request=(operation,body)=>{
    signal.throwIfAborted();
-   return requester?requester(operation,body):orderRequest(operation,credentials,body,fetcher);
+   return requester?requester(operation,body):orderRequest(operation,credentials,body,fetcher,{signal,to});
   };
   let wbOrdersReport;
   const readWBOrdersReport=()=>{

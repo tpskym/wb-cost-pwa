@@ -28,8 +28,7 @@ export function setDesktopDirect(value){
  else localStorage.removeItem(setting)
 }
 export function relayEnabled(){return !!provider&&!desktopDirect()}
-async function identity(){
- const k=provider()
+async function identity(k=provider()){
  const source=mobile?globalThis.Android?.liveKey?.():k?.wbToken||k?.ozonClient&&k?.ozonKey?
   await hash('workshop:live:v1\n'+[k.wbToken,k.ozonClient,k.ozonKey].map(x=>String(x||'').trim()).join('\n')):''
  if(!/^[a-f0-9]{64}$/.test(source))throw Error('Проверьте доступы WB и Ozon для подключения к серверу.')
@@ -57,7 +56,7 @@ async function raw(id){
  if(typeof box!=='string'||box.length>990000)throw Error('Неверный формат отчёта.')
  return box
 }
-async function download(secret,name,label,id){
+async function download(secret,name,label,id,observe){
  const read=await raw(id)
  if(read===null)return null
  const key=await crypto.subtle.importKey('raw',await sha('box:'+secret),'AES-GCM',false,['decrypt'])
@@ -79,6 +78,7 @@ async function download(secret,name,label,id){
   warnedAt=now
   window.dispatchEvent(new window.CustomEvent('workshop:stale',{detail:entry.at}))
  }
+ observe?.(entry.at)
  return entry.data
 }
 async function getReport(secret,name){
@@ -108,4 +108,22 @@ export async function relayRead(req,signal){
   return structuredClone(data)
  }
  throw missing()
+}
+
+let limitHandler
+export function setLimitHandler(fn){limitHandler=fn}
+export function onLimit(req,auth,error,context={}){
+ if(!limitHandler||mobile||globalThis.Android||relayEnabled()||error.status!==429)throw error
+ return limitHandler(req,auth,error,context)
+}
+// Read a fresh snapshot for one confirmed operation, never set the relay provider.
+export async function desktopReader(keys){
+ if(mobile||globalThis.Android||relayEnabled())throw Error('Недоступно')
+ const secret=await identity(keys)
+ return async name=>{
+  const label='prepared:'+secret+':'+reportSlot(name)
+  let at
+  const data=await download(secret,name,label,await hash(label),stamp=>{at=stamp})
+  return {data,at}
+ }
 }

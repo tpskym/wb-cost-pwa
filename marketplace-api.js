@@ -1,4 +1,4 @@
-import {relayEnabled,relayRead} from './relay.js?v=0.2.587';
+import {relayEnabled,relayRead,onLimit} from './relay.js?v=0.2.587';
 import {isWrite} from './relay-policy.js?v=0.2.587';
 const HOSTS={wb:'https://content-api.wildberries.ru',ozon:'https://api-seller.ozon.ru'};
 const OPERATIONS={
@@ -57,6 +57,11 @@ export async function marketRequest(market,operation,credentials,body={},fetcher
  const headers={'Content-Type':'application/json',...(market==='wb'?{Authorization:credentials.wbToken}:{'Client-Id':credentials.ozonClient,'Api-Key':credentials.ozonKey})};
  let response;
  try{response=await fetcher(host+path,{method,headers,...(['POST','PUT'].includes(method)?{body:JSON.stringify(body)}:{}),credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(45000)});}catch{throw Error('Нет ответа API. Проверьте сеть и разрешения браузера. Если отправляли карточку — сначала проверьте её состояние на площадке, не повторяйте отправку автоматически.');}
+ if(response.status===429&&['npdSalesReports','accrualDay','salesFunnel','salesFunnelHistory'].includes(operation)){
+  const retry=response.headers?.get('Retry-After');
+  const retryAfterMs=Number(retry)*1000||Date.parse(retry)-Date.now()||0;
+  return onLimit({kind:'market',market,op:operation,body},credentials,Object.assign(Error('API '+market.toUpperCase()+' · HTTP 429. Лимит запросов.'),{status:429,retryAfterMs}));
+ }
  if(operation==='npdSalesReports'&&response.status===204)return [];
  const raw=redact(await response.text(),credentials);const hint=response.status===403&&market==='ozon'?ozonPermissionHint(operation,/missing a required role/i.test(raw)):(market==='wb'&&response.status===403&&['prices','pricesAll','setPrice'].includes(operation)?'Для цены WB нужен токен с доступом «Цены и скидки», для изменения — с правом записи.':market==='wb'&&response.status===403&&['warehouses','stocks','setStocks'].includes(operation)?'Для остатков WB нужен токен с доступом «Маркетплейс»; для добавления — с правом записи.':market==='wb'&&response.status===403&&operation==='warehouseReport'?'Для остатков на складах WB нужен токен категории «Аналитика» с правом чтения. Новый отчёт доступен персональному, сервисному или базовому токену с секретом.':market==='wb'&&response.status===403&&['salesFunnel','salesFunnelHistory'].includes(operation)?'Для воронки WB нужен токен категории «Аналитика» с правом чтения.':statusHint(response.status));let data;try{
   data=raw?JSON.parse(raw,operation==='npdSalesReports'?((key,value,context)=>key==='reportId'&&typeof value==='number'?

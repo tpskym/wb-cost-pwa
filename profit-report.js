@@ -143,7 +143,7 @@ export function wbSalesLoader({database,getCredentials,commitBuyouts,draw,now=()
    progress(`WB · загружаем выкупы за ${dates.length} дн.…`);
    try{
     rows=await readSales('wbReportSales',keys,filter,
-     (url,init)=>fetch(url,{...init,signal:AbortSignal.any([signal,init.signal])}));
+     (url,init)=>fetch(url,{...init,signal:AbortSignal.any([signal,init.signal])}),{dates,signal});
     break;
    }catch(error){
     const delay=error.retryAfterMs||61000;

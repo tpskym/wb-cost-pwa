@@ -149,6 +149,7 @@ export async function fetchAccrualDay(date,request,types,{signal,onPage=()=>{}}=
   signal?.throwIfAborted();
   if(!Array.isArray(result?.accruals)||typeof result.last_id!=='string')throw Error('Неполный ответ Ozon. День не сохранён.');
   accruals.push(...result.accruals);onPage(page);
+  if(!result.last_id&&result.desktopAt)return summarizeAccruals(date,accruals,types,new Date(result.desktopAt).toISOString());
   if(!result.last_id)return summarizeAccruals(date,accruals,types);
   if(cursors.has(result.last_id))throw Error('Ozon повторил страницу начислений. День не сохранён.');
   cursors.add(result.last_id);last_id=result.last_id;

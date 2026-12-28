@@ -31,8 +31,22 @@ export function liveStatus(snapshot,partNames=Object.keys(snapshot?.parts||{})){
  return ['Сервер Mac',time&&'данные на '+time+' МСК',limited?'лимит запросов':failed?'часть источников недоступна':'',
   snapshot.offline?'нет связи, показана сохранённая копия':stale(at)?'данные устарели':''].filter(Boolean).join(' · ');
 }
+// Only a confirmed desktop recovery can add a timestamp to this refresh.
+export function recordCopyTime(keys,name,at){
+ const scope=scopes.get(keys);
+ if(!scope||!Number.isSafeInteger(at))return;
+ const times=scope.copyTimes??=new Map();
+ times.set(name,Math.min(times.get(name)??at,at));
+}
 export function liveEvidence(keys,names){
  const scope=scopes.get(keys);
+ if(scope?.copyTimes){
+  const times=[...scope.copyTimes].filter(([name])=>!names||names.includes(name)).map(([,at])=>at);
+  if(times.length){
+   const at=Math.min(...times);
+   return {at,notice:'Копия Firebase · '+new Date(at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК',bypass:false};
+  }
+ }
  const used=[...(scope?.used||[])].filter(name=>!names||names.includes(name));
  const snapshot=scope?.snapshot;
  if(!used.length)return {notice:'',bypass:!!scope?.failed};
