@@ -190,7 +190,7 @@ test('Реклама по дням, кампаниям и товарам, фок
     assert.equal(cards.at(-1).dataset.key,view+'-total')
     assert.match(cards.at(-1).querySelector('header').textContent,/Итого/)
   }
-  for(const view of ['summary','campaigns','products']){
+  for(const view of ['summary','products']){
     d.querySelector('[data-promotion-view="'+view+'"]').click()
     const card=d.querySelector('[data-key="'+view+'-'+day()+'"]')
     assert.ok(card,view+' '+d.querySelector('[data-analytics-report-panel=promotion]').textContent.slice(-180))
@@ -497,7 +497,7 @@ test('Начисления WB без ошибок не оставляют бло
    assert.deepEqual(a.errors,[])
  }finally{a.w.close()}
 })
-test('Кампании · пять показателей сразу, все остальные одним нажатием за день и период',async()=>{
+test('Кампании · 17 показателей отдельно, по дням и за период, без повторных запросов, скролл и фильтры сохранены',async()=>{
  const a=open(base(),url=>{
    if(url.pathname.endsWith('/token'))return {access_token:'native'}
    if(url.pathname.endsWith('/campaign'))return {list:[{id:'1',title:'Первая',paymentType:'CPC'},{id:'2',title:'Вторая',paymentType:'CPC'}]}
@@ -510,24 +510,61 @@ test('Кампании · пять показателей сразу, все о�
    await new Promise(resolve=>setTimeout(resolve,80))
    for(let i=0;i<120&&d.querySelector('[data-load-performance]').disabled;i++)await new Promise(r=>setTimeout(r,25))
    d.querySelector('[data-promotion-view=campaigns]').click()
-   for(const date of [day(),'total']){
-     const card=d.querySelector('[data-key="campaigns-'+date+'"]')
-     const primary=card.querySelector('.report-blocks > .campaign-compare')
-     assert.deepEqual([...primary.tHead.rows[0].cells].map(c=>c.textContent),['Показатель','Первая','Вторая'])
-     assert.equal(primary.tBodies[0].rows.length,5)
-     assert.deepEqual([...primary.tBodies[0].rows[0].cells].map(c=>c.textContent),['Показы','50','40'])
-     assert.equal(card.querySelectorAll('details').length,1)
-     const details=card.querySelector('details')
-     assert.ok(!details.open)
-     details.querySelector('summary').click()
-     assert.ok(details.open)
-     assert.equal(card.querySelectorAll('tbody tr').length,17)
-     const cart=[...details.querySelectorAll('tr')].find(r=>r.cells[0].textContent==='Добавили в корзину')
-     assert.deepEqual([...cart.cells].slice(1).map(cell=>cell.textContent),['0','2'])
+   const {w}=a
+   w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
+   w.HTMLDialogElement.prototype.close=function(){this.open=false;this.onclose?.()}
+   let y=514
+   Object.defineProperty(w,'scrollY',{get:()=>y})
+   w.scrollTo=options=>{y=options.top}
+   const buttons=()=>[...d.querySelectorAll('[data-campaign-metric]')]
+   assert.equal(buttons().length,17)
+   assert.equal(d.querySelectorAll('.metric-date').length,0)
+   const requests=a.requests.length
+   for(const button of buttons()){
+     const label=button.dataset.campaignMetric
+     button.click()
+     const modal=d.querySelector('dialog.campaign-detail[open]')
+     assert.equal(modal.querySelector('h2').textContent,label)
+     const sections=[...modal.querySelectorAll('.metric-date')]
+     assert.equal(sections[0].dataset.date,'total')
+     assert.equal(sections[1].dataset.date,day())
+     assert.ok(sections.length>2)
+     if(label==='Показы'||label==='Добавили в корзину'){
+       for(const section of sections.slice(0,2)){
+         assert.deepEqual([...section.querySelectorAll('.report-value span')].map(n=>n.textContent),['Первая','Вторая'])
+         assert.deepEqual([...section.querySelectorAll('.report-value b')].map(n=>n.textContent),label==='Показы'?['50','40']:['0','2'])
+       }
+     }
+     modal.scrollTop=650
+     y=0
+     modal.querySelector('[data-campaign-back]').click()
+     assert.equal(y,514)
+     assert.equal(d.activeElement,button)
+     assert.equal(d.querySelector('.campaign-detail'),null)
    }
-   const empty=d.querySelector('[data-promotion-table=campaigns] .campaign-empty')
-   assert.ok(empty)
-   assert.equal(empty.closest('article').querySelector('details'),null)
+   assert.equal(a.requests.length,requests)
+   assert.equal(d.querySelectorAll('.fortnight .cart-week').length,2)
+   assert.equal(d.querySelectorAll('.fortnight .promotion-cart-day').length,14)
+   assert.equal(d.querySelectorAll('.fortnight .promotion-cart-day time')[13].dateTime,day())
+   assert.equal(d.querySelector('.fortnight .cart-week:last-of-type .promotion-cart-day:last-child .promotion-chart-value').textContent,'2')
+   assert.equal(d.querySelectorAll('.fortnight .missing').length,13)
+   const picker=d.querySelector('[data-promotion-campaign]')
+   picker.click()
+   d.querySelector('input[name=campaign][value="1"]').checked=true
+   d.querySelector('dialog.promotion-campaign-dialog [type=submit]').click()
+   const period=()=>[...d.querySelectorAll('[data-analytics-report-panel=promotion] [type=date]')].map(n=>n.value)
+   const dates=period()
+   const current=buttons().find(b=>b.dataset.campaignMetric==='Показы')
+   current.click()
+   assert.equal(d.querySelector('.metric-date .report-value span').textContent,'Первая')
+   assert.equal(d.querySelectorAll('.metric-date[data-date=total] .report-value').length,1)
+   d.querySelector('dialog.campaign-detail').close()
+   assert.deepEqual(period(),dates)
+   assert.match(picker.textContent,/Первая/)
+   assert.equal(d.querySelector('[data-promotion-view=campaigns]').getAttribute('aria-selected'),'true')
+   assert.equal(d.activeElement,current)
+   assert.ok(d.querySelector('[data-campaign-actions] [data-refresh-performance-day]'))
+   assert.equal(a.requests.length,requests)
    assert.deepEqual(a.errors,[])
  }finally{a.w.close()}
 })
@@ -2837,5 +2874,24 @@ test('Архив Ozon · время из месячного документа �
    assert.equal(a.db.ozonAnalytics.accounts[0].days[0].updatedAt,new Date(at).toISOString())
    assert.equal(a.requests.length,2)
    assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Корзина · 14 дат до выбранного конца, ноль, пропуск, крупные значения и единая шкала',()=>{
+ const a=open(base())
+ try{
+   const root=a.w.document.createElement('div')
+   const map=new Map([[-17,100],[-15,25],[-14,0],[-8,8000],[-2,4000],[0,9000]].map(([i,cart])=>[day(i),{totals:{cart}}]))
+   root.innerHTML=a.w.promotionCart(day(-2),map)
+   const days=[...root.querySelectorAll('.promotion-cart-day')]
+   assert.deepEqual(days.map(d=>d.querySelector('time').dateTime),Array.from({length:14},(_,i)=>day(-15+i)))
+   assert.equal(days[1].querySelector('.promotion-chart-value').textContent,'0')
+   assert.equal(days[2].querySelector('.promotion-chart-value').textContent,'—')
+   assert.equal(days[7].querySelector('.cart-column').style.getPropertyValue('--cart-share'),'100%')
+   assert.equal(days[13].querySelector('.cart-column').style.getPropertyValue('--cart-share'),'50%')
+   assert.equal(root.querySelector('strong').textContent.replace(/\s/g,''),'12025')
+   assert.match(root.textContent,/4 из 14 дн/)
+   root.innerHTML=a.w.promotionCart(day(),new Map())
+   assert.equal(root.querySelectorAll('.missing').length,14)
+   assert.equal(root.querySelector('strong').textContent,'—')
  }finally{a.w.close()}
 })

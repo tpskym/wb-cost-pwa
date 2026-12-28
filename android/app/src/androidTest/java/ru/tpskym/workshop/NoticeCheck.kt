@@ -551,25 +551,49 @@ class NoticeCheck: Instrumentation() {
                 check(js("document.body.dataset.tone")=="\"$tone\"")
                 capture(report)
                 if(report=="promotion"){
-                    // Exercise the same WebView card renderer without a seller account.
+                    // Synthetic Ozon comparison, no network requests.
                     check(js("""(()=>{
                         const panel=document.querySelector('[data-analytics-report-panel=promotion]')
                         const root=document.createElement('div')
+                        root.id='demo-comparison'
                         panel.prepend(root)
-                        const metrics=[['Показы','2 760','3 320'],['Клики','82','86'],['CTR','2,97 %','2,59 %'],
-                            ['Расход с НДС','129 ₽','254 ₽'],['Заказы из рекламы','3','4'],['ДРР','14,02 %','20,48 %']]
-                        const rows=metrics.map(([label,a,b])=>'<tbody><tr><th scope="rowgroup" rowspan="2">'+label+
-                            '</th><th scope="row">Подставки</th><td>'+a+'</td></tr><tr><th scope="row">Брелоки</th><td>'+b+'</td></tr></tbody>').join('')
-                        const markup='<div id="promotion-view-panel-campaigns"><table data-promotion-table="campaigns"><thead><tr><th></th><th></th><th><time datetime="2026-12-23">23.12.2026</time></th></tr></thead>'+rows+'</table></div>'
-                        window.promotionCards(root,markup)
-                        root.querySelector('summary').click()
+                        const metrics=['Показы','Клики','CTR','Добавили в корзину','Расход с НДС','Средняя цена клика',
+                            'Заказы из рекламы','Продажи из рекламы','Заказы других вариантов','Продажи других вариантов',
+                            'Заказано на сумму','Цена добавления в корзину','Цена заказа','Продажи с вариантами',
+                            'ДРР','ДРР по продажам товара','Общий ДРР']
+                        const days=Array.from({length:14},(_,i)=>'2026-12-'+(10+i))
+                        const map=new Map(days.map((date,i)=>[date,{totals:{cart:[2,7,9,10,15,12,8,2,4,null,0,9,16,5][i]}}]))
+                        const cells=n=>days.map((date,i)=>'<td>'+(n+i)+'</td>').join('')+'<td title="Сумма по дням">'+(14*n+91)+'</td>'
+                        const rows=metrics.map((label,j)=>'<tbody><tr><th scope="rowgroup" rowspan="2">'+label+
+                            '</th><th scope="row">Подставки</th>'+cells(j+4)+'</tr><tr><th scope="row">Брелоки</th>'+cells(j+8)+'</tr></tbody>').join('')
+                        const dates=days.map(day=>'<th><time datetime="'+day+'">'+day+'</time></th>').join('')
+                        const markup=window.promotionCart(days[13],map)+'<div id="promotion-view-panel-campaigns"><table data-promotion-table="campaigns"><thead><tr><th></th><th></th>'+dates+'<th>Итого</th></tr></thead>'+rows+'</table></div>'
                         window.promotionCards(root,markup)
                         window.scrollTo(0,0)
-                        return !!root.querySelector('details[open]')&&root.querySelectorAll('tbody tr').length===6&&root.scrollWidth<=root.clientWidth
-                    })()""")=="true")
+                        return root.querySelectorAll('[data-campaign-metric]').length===17&&root.querySelectorAll('.cart-week').length===2&&root.scrollWidth<=root.clientWidth
+                    })()""")=="true"){"campaign index"}
                     Thread.sleep(350)
                     capture("comparison")
-                    js("document.querySelector('[data-analytics-report-panel=promotion]').firstElementChild.remove()")
+                    check(js("""(()=>{
+                        window.scrollTo(0,320)
+                        window.beforeCampaign=scrollY
+                        document.querySelector('#demo-comparison [data-campaign-metric="Клики"]').click()
+                        const d=document.querySelector('dialog.campaign-detail[open]')
+                        return window.beforeCampaign>0&&d.querySelectorAll('.metric-date').length===15&&d.scrollWidth<=d.clientWidth
+                    })()""")=="true"){"campaign dialog"}
+                    Thread.sleep(350)
+                    capture("campaignClicks")
+                    js("document.querySelector('.campaign-detail').scrollTop=450")
+                    sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                    Thread.sleep(650)
+                    check(js("!document.querySelector('.campaign-detail')&&Math.abs(scrollY-beforeCampaign)<2&&document.activeElement.dataset.campaignMetric==='Клики'")=="true"&&app.tab==1){"campaign system back"}
+                    capture("campaignBack")
+                    js("document.querySelector('#demo-comparison [data-campaign-metric=Показы]').click();document.querySelector('[data-campaign-back]').click()")
+                    Thread.sleep(350)
+                    check(js("!document.querySelector('.campaign-detail')&&Math.abs(scrollY-beforeCampaign)<2")=="true"){"campaign back"}
+                    result.putString("campaign","PASS 17 metrics, chart, Android Back, on-screen back and scroll position")
+                    js("document.querySelector('#demo-comparison').remove()")
+
                 }
             }
             runOnMainSync{app.navigate(0)}

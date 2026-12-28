@@ -21,8 +21,8 @@ import {dayKey} from 'pwa/ozon-analytics.js'
 import {snapshot,widgetResult,orderIssues,widgetRetrySeconds,recentWidgetSource} from './widgets.js'
 import {nativeFetch,adsRequest} from './network.js'
 
-import {buyoutChart,weeklyReport,reportFeedback,promotionCards,refreshCard,accrualCards,horizontalOrders,todayList,watchReports} from './cards.js'
-Object.assign(window,{reportFeedback,promotionCards,refreshCard,accrualCards,horizontalOrders})
+import {buyoutChart,weeklyReport,reportFeedback,promotionCards,promotionCart,refreshCard,accrualCards,horizontalOrders,todayList,watchReports} from './cards.js'
+Object.assign(window,{reportFeedback,promotionCards,promotionCart,refreshCard,accrualCards,horizontalOrders})
 const byId=id=>document.getElementById(id)
 const ledger=byId('ledger-workspace')
 const sales=byId('sales-workspace'), analytics=byId('analytics-workspace'),notice=byId('notice')
@@ -191,6 +191,7 @@ const commitWbDays=(seller,dates,loaded)=>{
 let lastRoute,routeFade
 function show(tab,report,openDaily=false,month=0){
   document.querySelector('dialog.order-photo[open]')?.close()
+  if(tab!==1||report!=='promotion')document.querySelector('dialog.campaign-detail[open]')?.close()
   const details=tab===3
   if(details)report='ledger'
   ledger.hidden=!details

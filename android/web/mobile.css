@@ -230,15 +230,6 @@ html.dark .mobile img{filter:hue-rotate(-160deg) invert(1)}
 .mobile #orders-status .order-action-toggle strong{color:#103d29;font-size:15px}
 .mobile #orders-status .order-action-toggle small{color:#43594c;font-size:13px}
 
-.mobile .campaign-values{background:#f3f7f2;border-radius:14px;padding:0 12px}
-.mobile .campaign-values .report-value{
- display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;
- gap:12px;padding:11px 0;border-radius:0;background:transparent
-}
-.mobile .campaign-values .report-value+.report-value{border-top:1px solid #dfe9df}
-.mobile .campaign-values .report-value span{font-size:14px;color:#294a3d;overflow-wrap:anywhere}
-.mobile .campaign-values .report-value b{text-align:right;font-variant-numeric:tabular-nums;font-size:16px}
-
 /* Completed operations leave no extra panel or spacing. */
 .mobile :is(#notice,#orders-progress,#product-orders-refresh-status,.analytics-status,[data-promotion-status]):empty{display:none!important}
 .mobile :is(#notice,#orders-progress,#product-orders-refresh-status,.analytics-status,[data-promotion-status]):not(:empty){
@@ -400,7 +391,7 @@ body.mobile{
 .mobile :is(.report-heading,.promotion-day-heading,.order-options summary,.report-more summary,.report-value b,.money-list .report-value b,.orders-period-stats strong){color:var(--accent)}
 .mobile .report-heading,.mobile .report-more summary{font-weight:650}
 .mobile .report-value b,.mobile .report-more summary b{font-size:18px;line-height:1.28;letter-spacing:-.3px}
-.mobile :is(.report-value,.campaign-values,.money-list .report-more,.money-list .report-value,.profit-nav button,.order-options summary,.product-option[aria-current],.order-state,.product-tile){background:var(--wash);border-color:transparent;color:var(--accent)}
+.mobile :is(.report-value,.money-list .report-more,.money-list .report-value,.profit-nav button,.order-options summary,.product-option[aria-current],.order-state,.product-tile){background:var(--wash);border-color:transparent;color:var(--accent)}
 .mobile .money-list .report-blocks>.report-value:last-child,.mobile .report-total .report-value,.mobile .order-view .report-value,
 .mobile #analytics-workspace .mobile-results td[data-caption]{background:#ffffffb8;border-radius:16px}
 .mobile .report-value span,.mobile #analytics-workspace .mobile-results td[data-caption]:before,.mobile .finance-note,.mobile .report-card small{color:var(--caption)}
@@ -641,50 +632,87 @@ html.motion-off .mobile *,html.motion-off .mobile *::before,html.motion-off .mob
  #analytics-workspace .compact-report .report-dates input{padding-inline:5px}
 }
 
-/* Ozon campaign comparison: one surface per day, no outer desktop scroller. */
+/* Campaign index and one metric per screen. */
 .mobile #promotion-view-panel-campaigns .promotion-breakdown-scroll{
   padding:0;margin:0;border:none;background:none;box-shadow:none;max-height:none;overflow:visible
 }
-.mobile [data-promotion-table=campaigns] .report-card{padding:12px 14px}
-.mobile [data-promotion-table=campaigns] .report-heading{margin:0 0 8px;font-size:18px}
-.mobile [data-promotion-table=campaigns] .promotion-day-heading{padding:0;border:none}
-.mobile [data-promotion-table=campaigns] .report-more{margin-top:6px;border:0}
-.mobile [data-promotion-table=campaigns] summary{
- display:flex;align-items:center;justify-content:center;gap:12px;
- background:var(--wash);border-radius:16px;padding:10px;list-style:none
+.mobile [data-promotion-table=campaigns]{grid-template-columns:minmax(0,1fr)}
+.mobile [data-promotion-table=campaigns] > header,.mobile .fortnight header,.mobile .metric-toolbar{
+  height:auto;min-height:0;border-bottom:0;font-size:15px
 }
-.mobile [data-promotion-table=campaigns] summary::-webkit-details-marker{display:none}
-.mobile [data-promotion-table=campaigns] summary::after{
- content:"";width:8px;height:8px;border:solid currentColor;border-width:0 2px 2px 0;
- transform:translateY(-2px) rotate(45deg)
+.mobile [data-promotion-table=campaigns] > header{
+  display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;color:var(--caption)
 }
-.mobile [data-promotion-table=campaigns] details[open] summary{margin-bottom:10px}
-.mobile [data-promotion-table=campaigns] details[open] summary::after{transform:translateY(2px) rotate(225deg)}
-.mobile .campaign-compare{
- width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;
- font-size:14px;line-height:1.3;color:var(--caption)
+.mobile [data-promotion-table=campaigns] h2{color:var(--accent);margin:0}
+.mobile .campaign-menu{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+.mobile .campaign-menu .metric-button{
+  padding:12px;min-height:60px;background:white;border:none;box-shadow:none;border-radius:16px;
+  position:relative;color:var(--caption);text-align:left;display:flex;align-items:flex-start;
+  flex-direction:column;justify-content:center;line-height:1.28;gap:6px;min-width:0;overflow-wrap:anywhere
 }
-.mobile .campaign-compare :is(th,td){
- padding:9px 5px;text-align:right;white-space:normal;overflow-wrap:anywhere;border:0;vertical-align:middle
+.mobile .campaign-menu .metric-button > *{max-width:100%}
+.mobile .campaign-menu .metric-button span{padding-right:14px}
+.mobile .campaign-menu .metric-button b{font-size:16px}
+.mobile .campaign-menu .metric-button::after{
+  content:"";position:absolute;right:13px;top:calc(50% - 4px);width:6px;height:6px;
+  border:solid currentColor;border-width:2px 2px 0 0;transform:rotate(45deg)
 }
-.mobile .campaign-compare th:first-child{width:39%;text-align:left;font-weight:500}
-.mobile .campaign-compare thead th{background:var(--wash);color:var(--accent);font-weight:650}
-.mobile .campaign-compare thead th:first-child{border-radius:12px 0 0 12px;padding-left:9px}
-.mobile .campaign-compare thead th:last-child{border-radius:0 12px 12px 0;padding-right:9px}
-.mobile .campaign-compare tbody tr+tr>*{border-top:1px solid var(--wash)}
-.mobile .campaign-compare td{font-weight:650;font-size:16px;color:var(--accent);font-variant-numeric:tabular-nums}
-.mobile .campaign-empty{color:var(--caption);padding:0 4px 6px}
-.mobile .campaign-stack{display:grid;gap:10px}
-.mobile .campaign-stack h3{margin:0;padding:10px 0 4px;font-size:15px;color:var(--accent)}
-.mobile .campaign-stack .report-value{grid-template-columns:minmax(0,1fr) fit-content(48%);padding:8px 0;background:none}
-.mobile [data-promotion-table=campaigns] .report-card:has(.campaign-empty) .report-heading{margin:0}
-.mobile [data-promotion-table=campaigns] .report-card:has(.campaign-empty) .promotion-day-heading{border:0}
-.mobile .campaign-compare thead th{padding-inline:3px}
-@media(max-width:343px){
- .mobile [data-promotion-table=campaigns] .report-card{padding:10px}
- .mobile .campaign-compare thead th{font-size:13px}
- .mobile .campaign-compare td{font-size:15px}
+.mobile .campaign-menu .primary-metric{background:var(--chip);color:var(--accent)}
+.mobile .campaign-menu .metric-button:active{background:var(--accent);color:white}
+.mobile .campaign-menu .metric-button:last-child:nth-child(odd){grid-column:1/-1}
+.mobile [data-campaign-actions]{margin:0;border:0}
+.mobile [data-campaign-actions] summary{min-height:48px;display:flex;align-items:center;justify-content:center;border-radius:18px;background:var(--wash);color:var(--accent)}
+.mobile [data-campaign-actions] summary::after{content:"＋";margin-left:8px}
+.mobile [data-campaign-actions][open] summary::after{content:"−"}
+.mobile .campaign-actions{display:grid;gap:6px;margin-top:8px}
+.mobile .campaign-actions .report-card{padding:4px 12px;border-radius:16px}
+.mobile .campaign-actions .report-heading{margin:0}
+.mobile .campaign-actions .promotion-day-heading{padding:0;border:none}
+html.metric-open,html.metric-open body.mobile{overflow:hidden;overscroll-behavior:none}
+.mobile dialog.campaign-detail{
+  inset:0;margin:0;padding:0;max-width:none;max-height:none;width:100%;height:100%;
+  border:0;border-radius:0;background:#f7f5fb;color:var(--caption);box-sizing:border-box;
+  overflow:auto;overscroll-behavior:contain
 }
+html.dark .mobile dialog.campaign-detail{filter:invert(.92) hue-rotate(160deg)}
+.mobile dialog.campaign-detail::backdrop{background:#f7f5fb}
+.mobile .metric-toolbar{
+  display:flex;align-items:center;justify-content:flex-start;gap:12px;position:sticky;top:0;z-index:1;
+  background:var(--wash);padding:12px 16px;color:var(--accent)
+}
+.mobile .metric-toolbar button{
+  min-height:48px;background:var(--accent);color:white;border:0;border-radius:24px;
+  flex:none;padding:10px 14px;box-shadow:none
+}
+.mobile .metric-toolbar h2{color:var(--accent);font-size:17px;margin:0;overflow-wrap:anywhere}
+.mobile .metric-days{padding:16px;display:grid;gap:12px}
+.mobile .metric-date{background:white;border-radius:24px;padding:16px;min-width:0}
+.mobile .metric-date[data-date=total]{background:var(--chip)}
+.mobile .metric-date h3{margin:0 0 6px;font-size:15px;color:var(--accent)}
+.mobile .metric-date .report-value{
+ display:grid;grid-template-columns:minmax(0,1fr) fit-content(48%);gap:10px;align-items:center;
+ padding:8px 0;border-radius:0;background:none;color:var(--caption);overflow-wrap:anywhere
+}
+.mobile .metric-date .report-value+.report-value{border-top:1px solid var(--wash)}
+.mobile .metric-date .report-value span{color:var(--caption);font-size:14px}
+.mobile .metric-date .report-value b{color:var(--accent);font-size:16px;font-variant-numeric:tabular-nums;text-align:right}
+.mobile .promotion-cart-chart.fortnight{padding:14px 12px;overflow:visible}
+.mobile .fortnight header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.mobile .fortnight h2{font-size:16px;color:var(--accent)}
+.mobile .fortnight header strong{color:var(--accent);font-size:22px;overflow-wrap:anywhere}
+.mobile .fortnight p,.mobile .fortnight small{color:var(--caption);font-size:12px;margin:2px 0 0}
+.mobile .fortnight small{display:block;margin-top:10px}
+.mobile .cart-week{
+  margin:12px 0 0;padding:0;display:grid;list-style:none;
+  grid-template-columns:repeat(7,minmax(0,1fr));align-items:end
+}
+.mobile .fortnight .promotion-cart-track{height:60px;position:relative}
+.mobile .fortnight .cart-column{background:var(--accent);min-height:2px;max-height:100%;border-radius:8px 8px 2px 2px}
+.mobile .fortnight .zero .cart-column{background:var(--accent);height:2px}
+.mobile .fortnight .missing .promotion-cart-track{background:linear-gradient(to top,var(--chip),transparent) center/2px 50% no-repeat}
+.mobile .fortnight .promotion-chart-value{display:block;margin:0 0 4px;color:var(--accent);line-height:1.2}
+.mobile .fortnight .promotion-chart-value.large{font-size:12px}
+.mobile .fortnight .promotion-cart-day time{margin-top:5px;font-size:clamp(10px,3vw,12px);white-space:nowrap;letter-spacing:-.25px}
 .mobile .day-ledger .day-body button{min-height:48px}
 .mobile .day-ledger .day-switch button:last-child[aria-pressed=true]{background:#285898;color:white}
 .mobile .day-ledger .day-fields{grid-template-columns:minmax(0,1fr)}

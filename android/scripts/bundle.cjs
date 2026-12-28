@@ -206,8 +206,14 @@ function adapt(name,s){
     s=change(s,'Расширение не получило ответ Ozon. Проверьте подключение и доступ расширения к api-performance.ozon.ru.','Ozon Performance не ответил. Проверьте подключение к сети.')
   }
   if(name==='ozon-promotion-ui.js'){
-    s=change(s,/<svg aria-hidden="true" viewBox="0 0 \$\{days\.length\} 100"[\s\S]*?<\/svg>/,'')
-    s=change(s,'class="promotion-cart-point"','class="cart-column"')
+    s=change(s,'const chartMarkup=cartChartMarkup(days,summary);',
+      `const chartStart=shiftDay(filters.to,-13)
+       const chartRows=groups.flatMap(group=>group.rows.filter(row=>row.day>=chartStart&&row.day<=filters.to))
+       const chartMarkup=window.promotionCart(filters.to,promotionSummaryDays(chartRows));`)
+    s=change(s,'const campaigns=[...visibleCampaigns].sort().map(id=>[id,campaignName(id)]);',
+      `const counts=new Map()
+       for(const id of visibleCampaigns)counts.set(campaignName(id),(counts.get(campaignName(id))||0)+1)
+       const campaigns=[...visibleCampaigns].sort().map(id=>[id,counts.get(campaignName(id))>1?campaignOptions.get(id):campaignName(id)]);`)
     s=change(s,/dailyResults\.innerHTML=(dailyMarkup\(productGroups,.*?\));/,'window.promotionCards(dailyResults,$1);')
     s=change(s,'function message(text){status.textContent=text;', 'function message(text){delete status.dataset.state;status.textContent=text;')
     s=change(s,'const run=async(text,task)=>{', "const run=async(text,task,refreshDay=null)=>{")

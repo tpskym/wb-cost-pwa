@@ -42,48 +42,137 @@ function rememberOpen(root){
     d.open=old.has(JSON.stringify([d.closest('[data-key]').dataset.key,d.firstChild.firstChild?.textContent]))}
 }
 const keyMetrics=new Set(['Показы','Клики','Расход с НДС','Заказы из рекламы','ДРР'])
-function campaignComparison(grid,groups,column){
-  const names=[...groups[0].rows].map(row=>row.querySelector('[scope=row]').textContent)
-  const metrics=groups.map(body=>({
-    label:body.querySelector('[scope=rowgroup]').textContent,
-    values:[...body.rows].map(row=>row.querySelectorAll('td')[column].textContent)
-  }))
-  const empty=metrics.every(m=>m.values.every(value=>value.trim()==='—'))
-  if(empty){
-    grid.append(el('div','campaign-empty','Нет данных'))
-    return
+const shortDate=day=>day.slice(5).split('-').reverse().join('.')
+const fullDate=day=>day.split('-').reverse().join('.')
+const periodLabel=dates=>dates.length>1?shortDate(dates[0])+' — '+shortDate(dates.at(-1)):shortDate(dates[0])
+// This chart is independent of the selected campaign. Use just the two
+// weeks ending on the report's last date, without fetching older days.
+export function promotionCart(to,summary){
+  const first=Date.parse(to)-13*86400000
+  const days=Array.from({length:14},(_,i)=>new Date(first+i*86400000).toISOString().slice(0,10))
+  const values=days.map(day=>summary.get(day)?.totals?.cart??null)
+  const known=values.filter(n=>n!=null),peak=Math.max(1,...known)
+  const total=known.length?known.reduce((a,b)=>a+b,0).toLocaleString('ru-RU'):'—'
+  const chart=el('section','promotion-cart-chart fortnight')
+  chart.dataset.cartSeries='cart'
+  chart.setAttribute('aria-label','Добавили в корзину за 14 дней')
+  const header=el('header')
+  header.append(el('h2','','Добавили в корзину'),el('strong','',total))
+  chart.append(header,el('p','','Все кампании · '+periodLabel(days)+' · '+known.length+' из 14 дн.'))
+  for(const start of [0,7]){
+    const week=el('ol','cart-week')
+    for(let i=start;i<start+7;i++){
+      const n=values[i],day=days[i]
+      const cell=el('li','promotion-cart-day')
+      const track=el('div','promotion-cart-track')
+      const time=el('time','',shortDate(day))
+      time.dateTime=day
+      const value=el('span','promotion-chart-value',n==null?'—':String(n))
+      cell.setAttribute('aria-label',fullDate(day)+' · '+(n==null?'нет данных':n+' шт.'))
+      if(n!=null){
+        const column=el('span','cart-column')
+        column.style.setProperty('--cart-share',n/peak*100+'%')
+        if(n===0)cell.classList.add('zero')
+        if(n>=1000)value.classList.add('large')
+        track.append(column)
+      }else cell.classList.add('missing')
+      cell.append(value,track,time)
+      week.append(cell)
+    }
+    chart.append(week)
   }
-  function comparison(items){
-    // Long campaign lists use vertical pairs, so names stay next to their values.
-    if(names.length>2){
-      const list=el('div','campaign-stack')
-      for(const {label,values} of items){
-        const section=el('section','campaign-values')
-        section.append(el('h3','',label))
-        values.forEach((value,i)=>section.append(metric(names[i],value)))
-        list.append(section)
-      }
-      return list
-    }
-    const table=el('table','campaign-compare')
-    const row=table.createTHead().insertRow()
-    for(const text of ['Показатель',...names]){
-      const th=el('th','',text)
-      th.scope='col'
-      row.append(th)
-    }
-    const body=table.createTBody()
-    for(const {label,values} of items){
-      const tr=body.insertRow(),th=el('th','',label)
-      th.scope='row'
-      tr.append(th,...values.map(value=>el('td','',value)))
-    }
-    return table
-  }
-  grid.append(comparison(metrics.filter(m=>keyMetrics.has(m.label))))
-  const rest=metrics.filter(m=>!keyMetrics.has(m.label))
-  if(rest.length)grid.append(expandable(comparison(rest),'Все показатели'))
+  if(known.length<14)chart.append(el('small','','Прочерк — нет данных. Сумма за доступные дни.'))
+  return chart.outerHTML
 }
+
+function showMetric(root,button,columns,group){
+  const label=button.dataset.campaignMetric
+  const scroll=window.scrollY
+  const dates=columns.map(header=>header.querySelector('time')?.dateTime).filter(Boolean)
+  const dialog=el('dialog','campaign-detail')
+  dialog.setAttribute('aria-labelledby','campaign-metric-name')
+  const bar=el('header','metric-toolbar'),back=el('button','','← Назад')
+  back.type='button'
+  back.dataset.campaignBack=''
+  back.onclick=()=>dialog.close()
+  const title=el('h2','',label)
+  title.id='campaign-metric-name'
+  const heading=el('div')
+  heading.append(title,el('small','',periodLabel(dates)))
+  bar.append(back,heading)
+  const list=el('div','metric-days')
+  const rows=[...group.rows].map(row=>({name:row.querySelector('[scope=row]').textContent,cells:row.querySelectorAll('td')}))
+  for(let i=columns.length-1;i>=0;i--){
+    const day=columns[i].querySelector('time')?.dateTime
+    const section=el('section','metric-date')
+    section.dataset.date=day||'total'
+    const head=el('h3','')
+    if(day){
+      const time=el('time','',fullDate(day))
+      time.dateTime=day
+      head.append(time)
+    }else head.textContent=rows[0].cells[i].title||'Итого за период'
+    section.append(head)
+    const values=rows.map(({cells})=>cells[i].textContent)
+    if(values.every(v=>v.trim()==='—'))section.append(el('small','','Нет данных'))
+    else rows.forEach(({name},j)=>section.append(metric(name,values[j])))
+    list.append(section)
+  }
+  dialog.append(bar,list)
+  document.body.append(dialog)
+  document.documentElement.classList.add('metric-open')
+  dialog.onclose=()=>{
+    dialog.remove()
+    document.documentElement.classList.remove('metric-open')
+    if(!root.isConnected||root.closest('[hidden]'))return
+    const current=[...root.querySelectorAll('[data-campaign-metric]')].find(b=>b.dataset.campaignMetric===label)
+    if(!current||current.closest('[hidden]'))return
+    current.focus({preventScroll:true})
+    window.scrollTo({left:0,top:scroll,behavior:'instant'})
+  }
+  dialog.showModal()
+  back.focus({preventScroll:true})
+}
+function campaignMenu(root,list,groups,columns){
+  const buttons=el('div','campaign-menu')
+  const dates=columns.map(header=>header.querySelector('time')?.dateTime).filter(Boolean)
+  const count=groups[0].rows.length
+  const heading=el('header')
+  heading.append(el('h2','','По кампаниям'),el('small','',periodLabel(dates)+' · '+count+' камп.'))
+  list.append(heading)
+  const total=columns.findIndex(header=>!header.querySelector('time'))
+  for(const group of [...groups].sort((a,b)=>Number(keyMetrics.has(b.querySelector('[scope=rowgroup]').textContent))-Number(keyMetrics.has(a.querySelector('[scope=rowgroup]').textContent)))){
+    const label=group.querySelector('[scope=rowgroup]').textContent
+    const button=el('button','metric-button')
+    button.type='button'
+    button.dataset.campaignMetric=label
+    button.setAttribute('aria-haspopup','dialog')
+    button.classList.toggle('primary-metric',keyMetrics.has(label))
+    button.append(el('span','',label))
+    if(count===1&&total>=0)button.append(el('b','',group.rows[0].querySelectorAll('td')[total].textContent))
+    button.onclick=()=>showMetric(root,button,columns,group)
+    buttons.append(button)
+  }
+  list.append(buttons)
+  const actions=el('div','campaign-actions')
+  for(const header of [...columns].reverse()){
+    const date=header.querySelector('time')?.dateTime
+    if(!date||!header.querySelector('[data-refresh-performance-day]'))continue
+    const head=el('header','report-heading')
+    // Keep the original day controls, feedback and delegated refresh handler.
+    head.append(...header.cloneNode(true).childNodes)
+    const card=article('campaigns-'+date,head,el('div'))
+    paintUpdate(card,states.get(root)?.get(date))
+    actions.append(card)
+  }
+  if(actions.childElementCount){
+    const details=expandable(actions,'Обновить отдельный день')
+    details.dataset.campaignActions=''
+    details.open=!!root.querySelector('[data-campaign-actions][open]')
+    list.append(details)
+  }
+}
+
 // Take the calculated cells directly from the shared reports, keeping their rounding and totals.
 export function promotionCards(root,markup){
   const position=keepPosition(root),reopen=rememberOpen(root)
@@ -95,6 +184,11 @@ export function promotionCards(root,markup){
     list.dataset.promotionTable=view
     const columns=[...table.tHead.rows[0].cells].slice(campaigns?2:1)
     const groups=[...table.tBodies]
+    if(campaigns){
+      campaignMenu(root,list,groups,columns)
+      table.replaceWith(list)
+      continue
+    }
     for(let i=0;i<columns.length;i++){
       const header=columns[i],day=header.querySelector('time')?.dateTime||'total'
       const head=el('header','report-heading')
@@ -102,9 +196,7 @@ export function promotionCards(root,markup){
       const grid=el('div','report-blocks')
       const card=article(view+'-'+day,head,grid)
       if(day==='total')card.classList.add('report-total')
-      if(campaigns){
-        campaignComparison(grid,groups,i)
-      }else for(const body of groups){
+      for(const body of groups){
         const heading=body.querySelector('.promotion-product-row th')
         const name=heading&&[heading.querySelector('strong'),heading.querySelector('small')].map(n=>n?.textContent.trim()).filter(Boolean).join(' · ')
         const cells=el('div','report-grid'),extras=el('div','report-grid')
