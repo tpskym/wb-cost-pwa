@@ -1,4 +1,4 @@
-import {desktopPacket,desktopUpdate,updateStore} from './update.mjs'
+import {androidPacket,androidUpdate,updateStore} from './update.mjs'
 import {needsEmergency,startEmergency,observeFeed,eligibleOrder,beginRecovery,markSuccess,recoveryChannel,serverStatus} from './recovery.mjs'
 export {recoveryPlan,protectHistory} from './catchup.mjs'
 export {prepareOrders} from 'pwa/prepared-orders.js'
@@ -112,7 +112,7 @@ export function packet(phone,event,observe=()=>{}){
 }
 export function sender({phone,service:s},request=fetch){
  let token,expire=0
- return async (event,desktopVersion)=>{
+ return async (event,androidVersion)=>{
   const now=Math.floor(Date.now()/1000)
   if(now>=expire){
    const url='https://oauth2.googleapis.com/token'
@@ -125,7 +125,7 @@ export function sender({phone,service:s},request=fetch){
   }
   let mode
   const res=await request('https://fcm.googleapis.com/v1/projects/'+s.project_id+'/messages:send',{method:'POST',
-    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:json(desktopVersion?desktopPacket(phone.token,desktopVersion):event?packet(phone,event,value=>{mode=value}):{validate_only:true,message:{token:phone.token,data:{check:"validation"}}})})
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:json(androidVersion?androidPacket(phone.token,androidVersion):event?packet(phone,event,value=>{mode=value}):{validate_only:true,message:{token:phone.token,data:{check:"validation"}}})})
   if(!res.ok){expire=0;throw Error('FCM '+res.status)}
   if(!(await res.json()).name)throw Error('FCM')
   return mode
@@ -475,9 +475,9 @@ async function run(){
   group.prune()
   try{
    const store=updateStore('.','../WorkshopUpdates',phones[0].account)
-   const updated=await desktopUpdate(store.state,group.targets,store.save)
-   if(updated)report('server',!updated.failed,'Мастерская '+updated.version+' · принято Firebase: '+updated.accepted+' · осталось: '+updated.failed)
-  }catch{report('server',false,'Не удалось проверить обновление Мастерской. Повторим позже.')}
+   const updated=await androidUpdate(store.state,group.targets,store.save)
+   if(updated)report('server',!updated.failed,'Android '+updated.version+' · принято Firebase: '+updated.accepted+' · осталось: '+updated.failed)
+  }catch{report('server',false,'Не удалось проверить обновление Android. Повторим позже.')}
   if(!results.some(r=>r.service==='firebase')&&config.verify)await group.send(null)
  }
  const checked=group.targets.filter(t=>t.count||!t.ok)

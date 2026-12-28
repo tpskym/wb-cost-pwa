@@ -1,21 +1,22 @@
-import {createHash} from 'node:crypto'
-const base='https://tpskym.github.io/wb-cost-pwa/'
-const version=/^(?:0|[1-9]\d{0,5})(?:\.(?:0|[1-9]\d{0,5})){2}$/
+const repo='tpskym/wb-cost-pwa'
+const base='https://api.github.com/repos/'+repo+'/releases?per_page=100&page='
+const version=/^[1-9]\d{0,4}(?:\.(?:0|[1-9]\d?)){2}$/
 function newer(a,b){
  if(!version.test(a)||!version.test(b))throw Error('version')
  const parts=b.split('.')
  for(const [i,n] of a.split('.').entries())if(n!==parts[i])return +n>+parts[i]
  return false
 }
-export function desktopPacket(token,v){
+// Keep the channel already registered as «Обновления Мастерской» on installed phones.
+export function androidPacket(token,v){
  if(typeof v!=='string'||!version.test(v))throw Error('version')
- return {message:{token,data:{desktopVersion:v},notification:{
-  title:'Мастерская · обновление '+v,
-  body:'Доступна новая версия для компьютера. Откройте Мастерскую на компьютере, когда будет удобно.'
- },android:{priority:'high',ttl:'86400s',collapse_key:'desktop-update',notification:{channel_id:'desktop_updates',tag:'desktop-update'}}}}
+ return {message:{token,data:{androidVersion:v},notification:{
+  title:'Мастерская · Android '+v,
+  body:'Доступно обновление приложения. Нажмите, чтобы открыть Мастерскую и проверить версию.'
+ },android:{priority:'high',ttl:'86400s',collapse_key:'android-update',notification:{channel_id:'desktop_updates',tag:'android-update'}}}}
 }
 async function read(request,path,limit){
- const res=await request(base+path,{redirect:'error',signal:AbortSignal.timeout(6000),cache:'no-store'})
+ const res=await request(base+path,{redirect:'error',signal:AbortSignal.timeout(10000),cache:'no-store'})
  if(!res.ok||!res.body)throw Error('unavailable')
  const chunks=[]
  let size=0
@@ -25,22 +26,43 @@ async function read(request,path,limit){
  }
  return Buffer.concat(chunks)
 }
+// Releases are not ordered by publication date. Match the Android client's
+// numeric version, exact official APK URL and digest, not GitHub's latest tag.
+export async function publishedAndroid(request=fetch){
+ let best
+ for(let page=1;page<=3;page++){
+  const list=JSON.parse((await read(request,page,4*1024*1024)).toString())
+  if(!Array.isArray(list))throw Error('releases')
+  for(const entry of list){
+   if(entry?.draft!==false||entry.prerelease!==false||!entry.published_at)continue
+   const tag=entry.tag_name
+   if(typeof tag!=='string'||!tag.startsWith('android-v'))continue
+   const v=tag.slice(9)
+   if(!version.test(v)||best&&!newer(v,best))continue
+   best=v
+  }
+  if(best){
+   const entry=list.find(r=>r.tag_name==='android-v'+best)
+   const file='workshop-android-'+best+'.apk'
+   const url='https://github.com/'+repo+'/releases/download/android-v'+best+'/'+file
+   const asset=entry.assets?.find(a=>a.name===file&&a.browser_download_url===url)
+   if(asset?.state!=='uploaded'||!(asset.size>0)||!/^sha256:[a-f0-9]{64}$/.test(asset.digest)
+      ||!entry.body?.includes('SHA-256 `'+asset.digest.slice(7)+'`'))throw Error('package')
+   return best
+  }
+  if(list.length<100)break
+ }
+ throw Error('no Android release')
+}
 // Each phone advances only when FCM accepts its own notification.
-export async function desktopUpdate(state,targets,save,request=fetch,now=Date.now()){
+export async function androidUpdate(state,targets,save,request=fetch,now=Date.now()){
  if(now>=state.at&&now-state.at<300000)return
  state.at=now
  save()
- const html=(await read(request,'?release='+Math.floor(now/300000),262144)).toString()
- const m=html.match(/path:"(boot-([\d.]+)-([a-f0-9]{12}))",size:\d+,sha:"([a-f0-9]{64})",length:(\d+)/)
- if(!m||!m[4].startsWith(m[3])||!version.test(m[2]))throw Error('loader')
- const [,path,v,,digest,length]=m
- const previous=state.latest??'0.2.591'
+ const v=await publishedAndroid(request)
+ const previous=state.latest??'1.4.37'
  const fresh=newer(v,previous)
  if(!fresh&&v!==previous)return
- if(fresh){
-  const bytes=await read(request,path+'/all.bin',8388608)
-  if(bytes.length!==Number(length)||createHash('sha256').update(bytes).digest('hex')!==digest)throw Error('package')
- }
  const pending=new Set(state.pending??[])
  state.latest=v
  state.pending=targets.filter(t=>fresh||pending.has(t.id)).map(t=>t.id)
@@ -60,7 +82,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 export function updateStore(folder,backup,account){
  if(!/^[a-f0-9]{64}$/.test(account))throw Error('account')
- const files=[folder,backup].map(dir=>path.join(dir,account+'.desktop'))
+ const files=[folder,backup].map(dir=>path.join(dir,account+'.android-release'))
  const copies=[]
  for(const file of files){
   if(!fs.existsSync(file))continue
