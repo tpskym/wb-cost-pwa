@@ -1,3 +1,4 @@
+import {funnelCards} from './funnel.js'
 import {mountDailyOrders} from 'pwa/daily-orders.js'
 import {buyoutCycle} from './buyout-alerts.js'
 import {organizeReport} from "./report-controls.js"
@@ -22,7 +23,7 @@ import {snapshot,widgetResult,orderIssues,widgetRetrySeconds,recentWidgetSource}
 import {nativeFetch,adsRequest} from './network.js'
 
 import {buyoutChart,weeklyReport,reportFeedback,promotionCards,promotionCart,refreshCard,accrualCards,horizontalOrders,todayList,watchReports} from './cards.js'
-Object.assign(window,{reportFeedback,promotionCards,promotionCart,refreshCard,accrualCards,horizontalOrders})
+Object.assign(window,{funnelCards,reportFeedback,promotionCards,promotionCart,refreshCard,accrualCards,horizontalOrders})
 const byId=id=>document.getElementById(id)
 const ledger=byId('ledger-workspace')
 const sales=byId('sales-workspace'), analytics=byId('analytics-workspace'),notice=byId('notice')
@@ -127,6 +128,7 @@ installSkuCopy(document,{writeClipboard:sku=>{
 const common={database:db,getCredentials:()=>keys,getProducts:()=>db.products,getSelectedProductId:()=>'',
   hydrateProductImages:window.hydrate,onOpenApi:()=>Android.settings(),save}
 const state={promotion:{tab:'daily'}}
+let cataloguePending=false
 let disposeAnalytics,loadingCatalogue,syncing,syncScope
 // Legacy imports were stamped with the phone's clock. A later local time
 // must not block a verified shipment reference from the same accounting day.
@@ -191,7 +193,13 @@ const commitWbDays=(seller,dates,loaded)=>{
 let lastRoute,routeFade
 function show(tab,report,openDaily=false,month=0){
   document.querySelector('dialog.order-photo[open]')?.close()
-  if(tab!==1||report!=='promotion')document.querySelector('dialog.campaign-detail[open]')?.close()
+  const modal=document.querySelector('dialog.campaign-detail[open]')
+  if(modal&&(tab!==1||report!==(modal.classList.contains('funnel-detail')?'funnel':'promotion')))modal.close()
+  if(cataloguePending&&(tab!==1||report!==state.report)){
+    cataloguePending=false
+    disposeAnalytics?.()
+    disposeAnalytics=null
+  }
   const details=tab===3
   if(details)report='ledger'
   ledger.hidden=!details
@@ -327,6 +335,13 @@ function catalogue(){
     sales.mobileDraw?.()
     function reload(){
       if(!disposeAnalytics)return
+      // Keep the active drill-down and the underlying buttons mounted until
+      // the user changes reports. Do not schedule an endless polling loop.
+      if(!analytics.hidden&&(state.report==='funnel'&&analytics.querySelector('[data-funnel-results]:not([hidden]) .funnel-list')||
+          state.report==='promotion'&&analytics.querySelector('#promotion-view-panel-campaigns:not([hidden]) [data-campaign-day]'))){
+        cataloguePending=true
+        return
+      }
       if(document.querySelector('dialog[open]') || analytics.contains(document.activeElement) &&
         document.activeElement.matches('textarea,input') || analytics.querySelector('[aria-busy="true"],[data-analytics-stop]:not([hidden]),[data-price-report-stop]:not([hidden]),[data-clusters-stop]:not([hidden]),[data-funnel-stop]:not([hidden]),[data-load-performance]:disabled')){
         setTimeout(reload,1000);return

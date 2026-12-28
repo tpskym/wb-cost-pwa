@@ -497,7 +497,7 @@ test('Начисления WB без ошибок не оставляют бло
    assert.deepEqual(a.errors,[])
  }finally{a.w.close()}
 })
-test('Кампании · 17 показателей отдельно, по дням и за период, без повторных запросов, скролл и фильтры сохранены',async()=>{
+test('Кампании · день → 17 показателей → кампании, без итогов, без повторных запросов, скролл и фильтры сохранены',async()=>{
  const a=open(base(),url=>{
    if(url.pathname.endsWith('/token'))return {access_token:'native'}
    if(url.pathname.endsWith('/campaign'))return {list:[{id:'1',title:'Первая',paymentType:'CPC'},{id:'2',title:'Вторая',paymentType:'CPC'}]}
@@ -517,31 +517,43 @@ test('Кампании · 17 показателей отдельно, по дн�
    Object.defineProperty(w,'scrollY',{get:()=>y})
    w.scrollTo=options=>{y=options.top}
    const buttons=()=>[...d.querySelectorAll('[data-campaign-metric]')]
-   assert.equal(buttons().length,17)
-   assert.equal(d.querySelectorAll('.metric-date').length,0)
+   const days=()=>[...d.querySelectorAll('[data-campaign-day]')]
+   assert.equal(buttons().length,0)
+   assert.ok(days().length>1)
+   assert.deepEqual(days().map(b=>b.dataset.campaignDay),days().map((_,i)=>day(-i)))
+   assert.doesNotMatch(d.querySelector('[data-promotion-table=campaigns]').textContent,/Итого/)
    const requests=a.requests.length
+   days()[0].click()
+   const modal=d.querySelector('dialog.campaign-detail[open]')
+   assert.equal(buttons().length,17)
    for(const button of buttons()){
      const label=button.dataset.campaignMetric
+     modal.scrollTop=232
      button.click()
-     const modal=d.querySelector('dialog.campaign-detail[open]')
      assert.equal(modal.querySelector('h2').textContent,label)
      const sections=[...modal.querySelectorAll('.metric-date')]
-     assert.equal(sections[0].dataset.date,'total')
-     assert.equal(sections[1].dataset.date,day())
-     assert.ok(sections.length>2)
+     assert.equal(sections.length,1)
+     assert.equal(sections[0].dataset.date,day())
      if(label==='Показы'||label==='Добавили в корзину'){
-       for(const section of sections.slice(0,2)){
-         assert.deepEqual([...section.querySelectorAll('.report-value span')].map(n=>n.textContent),['Первая','Вторая'])
-         assert.deepEqual([...section.querySelectorAll('.report-value b')].map(n=>n.textContent),label==='Показы'?['50','40']:['0','2'])
-       }
+       assert.deepEqual([...sections[0].querySelectorAll('.report-value span')].map(n=>n.textContent),['Первая','Вторая'])
+       assert.deepEqual([...sections[0].querySelectorAll('.report-value b')].map(n=>n.textContent),label==='Показы'?['50','40']:['0','2'])
      }
      modal.scrollTop=650
      y=0
      modal.querySelector('[data-campaign-back]').click()
-     assert.equal(y,514)
+     assert.equal(modal.scrollTop,232)
      assert.equal(d.activeElement,button)
-     assert.equal(d.querySelector('.campaign-detail'),null)
    }
+   modal.querySelector('[data-campaign-back]').click()
+   assert.equal(y,514)
+   assert.equal(d.activeElement,days()[0])
+   assert.equal(d.querySelector('.campaign-detail'),null)
+   days()[1].click()
+   buttons()[0].click()
+   assert.equal(d.querySelector('.metric-date').dataset.date,day(-1))
+   assert.match(d.querySelector('.metric-date').textContent,/Нет данных/)
+   for(let i=0;i<2;i++)d.querySelector('dialog.campaign-detail').dispatchEvent(new w.Event('cancel',{cancelable:true}))
+   assert.equal(d.activeElement,days()[1])
    assert.equal(a.requests.length,requests)
    assert.equal(d.querySelectorAll('.fortnight .cart-rows').length,1)
    assert.equal(d.querySelectorAll('.fortnight .promotion-cart-day').length,14)
@@ -554,15 +566,18 @@ test('Кампании · 17 показателей отдельно, по дн�
    d.querySelector('dialog.promotion-campaign-dialog [type=submit]').click()
    const period=()=>[...d.querySelectorAll('[data-analytics-report-panel=promotion] [type=date]')].map(n=>n.value)
    const dates=period()
+   days()[0].click()
    const current=buttons().find(b=>b.dataset.campaignMetric==='Показы')
    current.click()
    assert.equal(d.querySelector('.metric-date .report-value span').textContent,'Первая')
-   assert.equal(d.querySelectorAll('.metric-date[data-date=total] .report-value').length,1)
-   d.querySelector('dialog.campaign-detail').close()
+   assert.equal(d.querySelectorAll('.metric-date .report-value').length,1)
+   d.querySelector('[data-campaign-back]').click()
+   assert.equal(d.activeElement,current)
+   d.querySelector('[data-campaign-back]').click()
    assert.deepEqual(period(),dates)
    assert.match(picker.textContent,/Первая/)
    assert.equal(d.querySelector('[data-promotion-view=campaigns]').getAttribute('aria-selected'),'true')
-   assert.equal(d.activeElement,current)
+   assert.equal(d.activeElement,days()[0])
    assert.ok(d.querySelector('[data-campaign-actions] [data-refresh-performance-day]'))
    assert.equal(a.requests.length,requests)
    assert.deepEqual(a.errors,[])
@@ -2925,4 +2940,111 @@ test('Сервер Mac · 30 дней, незавершённые дни, отд
   assert.equal(summary().recovery,undefined)
   server.wb=now+600000
   assert.equal(summary().wb,0)
+})
+
+function funnelFixture(reply){
+ const a=open(base(),reply)
+ const {w}=a
+ let pos=705
+ Object.defineProperty(w,'scrollY',{get:()=>pos})
+ w.scrollTo=options=>{pos=options?.top??0}
+ w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
+ w.HTMLDialogElement.prototype.close=function(){this.open=false;this.onclose?.()}
+ w.mobile.show(1,'funnel')
+ return {...a,d:w.document,root:w.document.querySelector('[data-funnel-results]')}
+}
+test('Воронка WB · товары, группы, фото, копирование, окно и возврат без повторной загрузки',async()=>{
+ const {w,d,root,errors,requests}=funnelFixture((url,body)=>{
+  if(url.pathname.endsWith('/sales-funnel/products'))return {data:{products:Array.from({length:42},(_,i)=>({
+   product:{nmId:i+10,vendorCode:'test-'+i,title:i<2?'Группа':'Название '+i,subjectName:'Категория'},
+   statistic:{selected:{cartCount:3,orderCount:i}}
+  }))}}
+  return funnelReply(url,body)
+ })
+ try{
+  for(let i=0;i<60&&!root.querySelector('.funnel-list');i++)await new Promise(r=>setTimeout(r,10))
+  assert.equal(root.querySelectorAll('.funnel-list').length,1)
+  assert.equal(root.querySelectorAll('.funnel-group').length,2)
+  assert.equal(root.querySelectorAll('.funnel-group[open]').length,0)
+  assert.equal(root.querySelectorAll('.funnel-list [data-copy-sku]').length,40)
+  assert.equal(root.querySelectorAll('.funnel-list .table-product-image').length,40)
+  const group=root.querySelector('.funnel-group')
+  group.open=true
+  const button=group.querySelector('[data-funnel-open]')
+  const count=requests.length
+  w.scrollTo({top:385})
+  button.click()
+  const dialog=d.querySelector('dialog.funnel-detail')
+  assert.match(dialog.textContent,/test-0/)
+  assert.match(dialog.textContent,/Добавили в корзину3/)
+  dialog.querySelector('[data-funnel-back]').click()
+  assert.equal(d.activeElement,button)
+  assert.equal(w.scrollY,385)
+  assert.equal(root.querySelectorAll('.funnel-group[open]').length,1)
+  assert.equal(requests.length,count)
+  root.querySelector('[data-wb-funnel-page="1"]').click()
+  await new Promise(r=>setTimeout(r,5))
+  assert.equal(root.querySelectorAll('.funnel-list [data-funnel-open]').length,2)
+  assert.match(root.querySelector('.funnel-list').textContent,/test-41/)
+  assert.deepEqual(errors,[])
+ }finally{w.close()}
+})
+
+test('Воронка по дням · итоги, нули, пропуски, показатели, сворачивание и позиция',async()=>{
+ const {w,d,root,errors}=funnelFixture(funnelReply)
+ try{
+  await new Promise(r=>setTimeout(r,80))
+  root.hidden=false
+  const rows=Array.from({length:15},(_,i)=>'<tr><th scope="row">'+String(i+1).padStart(2,'0')+'.11.2026</th><td>'+i+'</td><td>—</td></tr>').join('')
+  root.innerHTML='<div class="analytics-cluster-results"><table class="daily-funnel-table"><thead><tr><th>Дата</th><th>Открыли карточку</th><th>Заказали, шт.</th></tr></thead><tbody>'+rows+'</tbody><tfoot><tr><th>Итого по загруженным дням</th><td>105</td><td>—</td></tr></tfoot></table></div>'
+  await new Promise(r=>setTimeout(r,5))
+  const groups=root.querySelectorAll('.funnel-group')
+  assert.equal(groups.length,4)
+  assert.equal(root.querySelectorAll('[open]').length,0)
+  root.querySelector('[data-funnel-expand]').click()
+  assert.equal(root.querySelectorAll('[open]').length,4)
+  const button=groups[1].querySelector('button')
+  assert.match(button.textContent,/15.11.2026/)
+  button.click()
+  assert.match(d.querySelector('.funnel-detail').textContent,/Открыли карточку14Заказали, шт.—/)
+  d.querySelector('.funnel-detail').close()
+  assert.equal(d.activeElement,button)
+  w.scrollTo({top:987})
+  groups[0].querySelector('button').click()
+  const dialog=d.querySelector('.funnel-detail')
+  assert.equal(dialog.querySelectorAll('.report-value').length,16)
+  assert.equal(dialog.querySelector('.report-value:last-child b').textContent,'0')
+  w.scrollTo({top:5})
+  dialog.querySelector('[data-funnel-back]').click()
+  assert.equal(w.scrollY,987)
+  assert.equal(root.querySelectorAll('[open]').length,4)
+  root.querySelector('[data-funnel-collapse]').click()
+  assert.equal(root.querySelectorAll('[open]').length,0)
+  assert.deepEqual(errors,[])
+ }finally{w.close()}
+})
+
+test('Воронка · каталог не сбрасывает позицию, обновление блокирует открытие прежних значений',async()=>{
+ const {w,d,root,errors}=funnelFixture(funnelReply)
+ try{
+   for(let i=0;i<80&&!root.querySelector('.funnel-list');i++)await new Promise(r=>setTimeout(r,10))
+   root.querySelector('[data-funnel-expand]').click()
+   const b=root.querySelector('[data-funnel-open]')
+   w.scrollTo({top:516})
+   b.click()
+   await w.mobile.catalogue()
+   d.querySelector('[data-funnel-back]').click()
+   await new Promise(r=>setTimeout(r,1100))
+   assert.ok(b.isConnected)
+   assert.equal(d.activeElement,b)
+   assert.equal(w.scrollY,516)
+   assert.ok(root.querySelector('.funnel-group[open]'))
+   d.querySelector('.funnel-controls button[type=submit]').click()
+   b.click()
+   assert.equal(d.querySelector('dialog.funnel-detail'),null)
+   await new Promise(r=>setTimeout(r,70))
+   w.mobile.show(1,'accruals')
+   assert.equal(d.querySelector('dialog.funnel-detail'),null)
+   assert.deepEqual(errors,[])
+ }finally{w.close()}
 })

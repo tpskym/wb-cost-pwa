@@ -12,6 +12,8 @@ import org.json.JSONObject
 
 /** Isolated emulator-only smoke test. Never import or write production credentials. */
 class NoticeCheck: Instrumentation() {
+    private var campaignsOnly=false
+    private var funnelOnly=false
     private var statusPreview=false
     private var liveOnly=false
     private var navigationOnly=false
@@ -22,7 +24,9 @@ class NoticeCheck: Instrumentation() {
     private var updatesOnly=false
     override fun onCreate(arguments:Bundle?){
         statusPreview=arguments?.getString("mode")=="server"
-        liveOnly=statusPreview||arguments?.getString("mode")=="live"
+        funnelOnly=arguments?.getString("mode")=="funnel"
+        campaignsOnly=arguments?.getString("mode")=="campaigns"
+        liveOnly=campaignsOnly||funnelOnly||statusPreview||arguments?.getString("mode")=="live"
         navigationOnly=arguments?.getString("mode")=="navigation"
         iconsOnly=arguments?.getString("mode")=="icons"
         workerOnly=arguments?.getString("mode")=="worker"
@@ -76,6 +80,162 @@ class NoticeCheck: Instrumentation() {
         val response="""{"fields":{"box":{"stringValue":"$payload"}}}"""
         return id to response
     }
+    private fun checkCampaigns(app:Workshop,js:(String)->String,capture:(String)->Unit){
+        // Synthetic Ozon comparison, no network requests.
+        check(js("""(()=>{
+            const panel=document.querySelector('[data-analytics-report-panel=promotion]')
+            const root=document.createElement('div')
+            root.id='demo-comparison'
+            panel.prepend(root)
+            const metrics=['Показы','Клики','CTR','Добавили в корзину','Расход с НДС','Средняя цена клика',
+                'Заказы из рекламы','Продажи из рекламы','Заказы других вариантов','Продажи других вариантов',
+                'Заказано на сумму','Цена добавления в корзину','Цена заказа','Продажи с вариантами',
+                'ДРР','ДРР по продажам товара','Общий ДРР']
+            const days=Array.from({length:14},(_,i)=>'2026-12-'+(10+i))
+            const map=new Map(days.map((date,i)=>[date,{totals:{cart:[2,7,9,10,15,12,8,2,4,null,0,9,16,5][i]}}]))
+            const cells=n=>days.map((date,i)=>'<td>'+(n+i)+'</td>').join('')+'<td title="Сумма по дням">'+(14*n+91)+'</td>'
+            const rows=metrics.map((label,j)=>'<tbody><tr><th scope="rowgroup" rowspan="2">'+label+
+                '</th><th scope="row">Подставки</th>'+cells(j+4)+'</tr><tr><th scope="row">Брелоки</th>'+cells(j+8)+'</tr></tbody>').join('')
+            const dates=days.map(day=>'<th><time datetime="'+day+'">'+day+'</time></th>').join('')
+            const markup=window.promotionCart(days[13],map)+'<div id="promotion-view-panel-campaigns"><table data-promotion-table="campaigns"><thead><tr><th></th><th></th>'+dates+'<th>Итого</th></tr></thead>'+rows+'</table></div>'
+            window.promotionCards(root,markup)
+            window.scrollTo(0,0)
+            const bars=[...root.querySelectorAll('.cart-rows .promotion-cart-day')]
+            const peak=bars[1].querySelector('.cart-column').getBoundingClientRect()
+            const links=[...root.querySelectorAll('[data-campaign-day]')]
+            return links.length===14&&links.every((b,i)=>b.dataset.campaignDay===days[13-i])&&
+                !root.innerText.includes('Итого')&&!root.querySelector('[data-campaign-metric]')&&
+                bars.length===14&&root.scrollWidth<=root.clientWidth+1&&
+                bars.every((bar,i)=>bar.querySelector('time').dateTime===days[13-i]&&(!i||bar.offsetTop>bars[i-1].offsetTop))&&
+                peak.width>peak.height&&Math.abs(peak.width-bars[1].querySelector('.promotion-cart-track').clientWidth)<1
+        })()""")=="true"){"campaign index"}
+        Thread.sleep(350)
+        capture("comparison")
+        js("""window.dayButton=document.querySelector('#demo-comparison [data-campaign-day="2026-12-23"]')
+            dayButton.scrollIntoView({block:'center'})""")
+        Thread.sleep(400)
+        capture("campaignDays")
+        check(js("window.beforeCampaign=scrollY; beforeCampaign>0")=="true"){"campaign list scroll"}
+        fun back(system:Boolean){
+            if(system)sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            else js("document.querySelector('dialog.campaign-detail[open] [data-campaign-back]').click()")
+            Thread.sleep(650)
+        }
+        for(system in listOf(true,false)){
+            js("dayButton.click()")
+            Thread.sleep(350)
+            check(js("""(()=>{
+                const d=document.querySelector('dialog.campaign-detail[open]')
+                if(d.querySelectorAll('[data-campaign-metric]').length!==17||d.scrollWidth>d.clientWidth+1||
+                    d.querySelector('[data-date=total]')||d.innerText.includes('Итого'))return false
+                d.scrollTop=d.scrollHeight
+                window.metricScroll=d.scrollTop
+                // Tall devices can show the full menu. The dedicated short-screen test must scroll.
+                return metricScroll>0||(!$campaignsOnly&&d.clientHeight===d.scrollHeight)
+            })()""")=="true"){"campaign metrics"}
+            Thread.sleep(350)
+            if(system)capture("campaignMetrics")
+            js("""document.querySelector('dialog.campaign-detail [data-campaign-metric="Общий ДРР"]').click()""")
+            Thread.sleep(350)
+            check(js("""(()=>{
+                const d=document.querySelector('dialog.campaign-detail[open]')
+                const rows=[...d.querySelectorAll('.metric-date[data-date="2026-12-23"] .report-value')]
+                return d.scrollWidth<=d.clientWidth+1&&!d.innerText.includes('Итого')&&
+                    d.querySelectorAll('.metric-date').length===1&&rows.length===2&&
+                    rows.map(r=>r.querySelector('span').textContent).join(',')==='Подставки,Брелоки'&&
+                    rows.map(r=>r.querySelector('b').textContent).join(',')==='33,37'
+            })()""")=="true"){"campaign split"}
+            if(system)capture("campaignSplit")
+            back(system)
+            check(app.tab==1&&js("""(()=>{
+                const d=document.querySelector('dialog.campaign-detail[open]')
+                return d?.querySelectorAll('[data-campaign-metric]').length===17&&
+                    Math.abs(metricScroll-d.scrollTop)<2&&document.activeElement.dataset.campaignMetric==='Общий ДРР'
+            })()""")=="true"){"campaign metric return, system=$system"}
+            if(system)capture("campaignMetricBack")
+            back(system)
+            check(app.tab==1&&js("""!document.querySelector('dialog.campaign-detail[open]')&&Math.abs(scrollY-beforeCampaign)<2&&
+                document.activeElement===dayButton""")=="true"){"campaign day return, system=$system"}
+            if(system)capture("campaignBack")
+        }
+    }
+
+    private fun checkReport(app:Workshop,web:android.webkit.WebView){
+        fun js(code:String):String {
+            val value=java.util.concurrent.CompletableFuture<String>()
+            runOnMainSync{web.evaluateJavascript(code){value.complete(it)}}
+            return value.get(4,TimeUnit.SECONDS)
+        }
+        fun capture(name:String){
+            waitForIdleSync()
+            val shot=checkNotNull(uiAutomation.takeScreenshot())
+            File(app.cacheDir,"$name.png").outputStream().use{out->shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out)}
+            shot.recycle()
+        }
+        startActivitySync(Intent(app,MainActivity::class.java).setAction("workshop.sales").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        Thread.sleep(800)
+        runOnMainSync{app.navigate(1,if(campaignsOnly)"promotion" else "funnel")}
+        Thread.sleep(800)
+        if(campaignsOnly){
+            checkCampaigns(app,::js,::capture)
+            return
+        }
+        js("document.querySelector('[data-funnel-view=days]').click()")
+        Thread.sleep(500)
+        check(js("""(()=>{
+            const root=document.querySelector('[data-funnel-results]')
+            root.parentElement.querySelector('.analytics-status').textContent=''
+            const metrics=['Показы','Клики','Переходы в карточку','Добавили в корзину','Заказали, шт.','Заказали на сумму',
+                'Выкупили, шт.','Выкупили на сумму','Отменили, шт.','Средняя цена продажи','Конверсия из корзины в заказ',
+                'Среднее количество переходов на один заказ','Доля выкупов','Возвраты','Доля заказов',
+                'CTR','Конверсия в корзину','Добавили в избранное','Сумма отмен','Количество заказов в день','Стоимость перехода']
+            const cells=n=>metrics.map((_,i)=>'<td>'+(i===2?'—':i===3?'0':i===5?'1 234 567,89 ₽':n+i)+'</td>').join('')
+            const rows=Array.from({length:20},(_,i)=>'<tr><th scope="row">'+String(i+1).padStart(2,'0')+'.12.2026</th>'+cells(i+1)+'</tr>').join('')
+            root.hidden=false
+            root.innerHTML='<h2>Воронка WB по дням</h2><div class="analytics-cluster-results"><table class="analytics-cluster-table daily-funnel-table">'+
+                '<thead><tr><th scope="col">Дата</th>'+metrics.map(m=>'<th scope="col">'+m+'</th>').join('')+'</tr></thead>'+
+                '<tbody>'+rows+'</tbody><tfoot><tr><th scope="row">Итого за период</th>'+cells(200)+'</tr></tfoot></table></div>'
+            return true
+        })()""")=="true"){"funnel fixture"}
+        Thread.sleep(300)
+        check(js("""(()=>{
+            const root=document.querySelector('[data-funnel-results]')
+            const groups=[...root.querySelectorAll('details.funnel-group')]
+            if(groups.length!==4||groups.some(g=>g.open))return false
+            root.querySelector('[data-funnel-expand]').click()
+            if(!groups.every(g=>g.open))return false
+            window.funnelOpener=groups[1].querySelectorAll('[data-funnel-open]')[3]
+            funnelOpener.scrollIntoView({block:'center'})
+            return funnelOpener.offsetHeight>=48 && root.scrollWidth<=root.clientWidth+1
+        })()""")=="true"){"funnel groups"}
+        Thread.sleep(450)
+        capture("funnelList")
+        check(js("window.funnelY=scrollY; funnelY>0")=="true"){"funnel scroll"}
+        for(system in listOf(true,false)){
+            js("funnelOpener.click()")
+            Thread.sleep(400)
+            check(js("""(()=>{
+                const d=document.querySelector('dialog.funnel-detail[open]')
+                return !!d&&d.scrollWidth<=d.clientWidth+1&&d.scrollHeight>d.clientHeight&&
+                    d.innerText.includes('Средняя цена продажи')&&d.innerText.includes('—')
+            })()""")=="true"){"funnel detail"}
+            if(system){
+                capture("funnelDetail")
+                js("document.querySelector('dialog.funnel-detail').scrollTop=450")
+                sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            }else js("document.querySelector('[data-funnel-back]').click()")
+            Thread.sleep(650)
+            check(app.tab==1&&js("""!document.querySelector('dialog.funnel-detail[open]')&&
+                document.activeElement===funnelOpener&&Math.abs(scrollY-funnelY)<2&&
+                document.querySelectorAll('details.funnel-group[open]').length===4""")=="true"){"funnel return, system=$system"}
+            if(system)capture("funnelBack")
+        }
+        check(js("document.querySelector('[data-funnel-collapse]').click(); !document.querySelector('details.funnel-group[open]')")=="true"){"funnel collapse"}
+        js("document.querySelector('[data-funnel-results]').scrollIntoView()")
+        Thread.sleep(300)
+        capture("funnelCollapsed")
+    }
+
     override fun onStart(){
         val result=Bundle()
         val ok=runCatching{
@@ -156,6 +316,12 @@ class NoticeCheck: Instrumentation() {
                 }
                 runOnMainSync{web.get().evaluateJavascript("localStorage.removeItem('workshop-direct-v1')",null)}
                 check(done.get()&&!denied.get()&&attempts.get()==2){"Prepared analytics GET failed, requests "+attempts.get()}
+                if(funnelOnly||campaignsOnly){
+                    checkReport(app,web.get())
+                    result.putString("result",if(campaignsOnly)"PASS campaigns, dates, metrics, two-level Back and scroll" else
+                        "PASS collapsed groups, full screen, scroll, focus, Android and on-screen Back")
+                    return@runCatching
+                }
                 if(statusPreview){
                     startActivitySync(Intent(app,MainActivity::class.java).setAction("workshop.settings").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     Thread.sleep(1500)
@@ -574,53 +740,9 @@ class NoticeCheck: Instrumentation() {
                 check(js("document.body.dataset.tone")=="\"$tone\"")
                 capture(report)
                 if(report=="promotion"){
-                    // Synthetic Ozon comparison, no network requests.
-                    check(js("""(()=>{
-                        const panel=document.querySelector('[data-analytics-report-panel=promotion]')
-                        const root=document.createElement('div')
-                        root.id='demo-comparison'
-                        panel.prepend(root)
-                        const metrics=['Показы','Клики','CTR','Добавили в корзину','Расход с НДС','Средняя цена клика',
-                            'Заказы из рекламы','Продажи из рекламы','Заказы других вариантов','Продажи других вариантов',
-                            'Заказано на сумму','Цена добавления в корзину','Цена заказа','Продажи с вариантами',
-                            'ДРР','ДРР по продажам товара','Общий ДРР']
-                        const days=Array.from({length:14},(_,i)=>'2026-12-'+(10+i))
-                        const map=new Map(days.map((date,i)=>[date,{totals:{cart:[2,7,9,10,15,12,8,2,4,null,0,9,16,5][i]}}]))
-                        const cells=n=>days.map((date,i)=>'<td>'+(n+i)+'</td>').join('')+'<td title="Сумма по дням">'+(14*n+91)+'</td>'
-                        const rows=metrics.map((label,j)=>'<tbody><tr><th scope="rowgroup" rowspan="2">'+label+
-                            '</th><th scope="row">Подставки</th>'+cells(j+4)+'</tr><tr><th scope="row">Брелоки</th>'+cells(j+8)+'</tr></tbody>').join('')
-                        const dates=days.map(day=>'<th><time datetime="'+day+'">'+day+'</time></th>').join('')
-                        const markup=window.promotionCart(days[13],map)+'<div id="promotion-view-panel-campaigns"><table data-promotion-table="campaigns"><thead><tr><th></th><th></th>'+dates+'<th>Итого</th></tr></thead>'+rows+'</table></div>'
-                        window.promotionCards(root,markup)
-                        window.scrollTo(0,0)
-                        const bars=[...root.querySelectorAll('.cart-rows .promotion-cart-day')]
-                        const peak=bars[1].querySelector('.cart-column').getBoundingClientRect()
-                        return root.querySelectorAll('[data-campaign-metric]').length===17&&bars.length===14&&root.scrollWidth<=root.clientWidth&&
-                            bars.every((bar,i)=>bar.querySelector('time').dateTime===days[13-i]&&(!i||bar.offsetTop>bars[i-1].offsetTop))&&
-                            peak.width>peak.height&&Math.abs(peak.width-bars[1].querySelector('.promotion-cart-track').clientWidth)<1
-                    })()""")=="true"){"campaign index"}
-                    Thread.sleep(350)
-                    capture("comparison")
-                    check(js("""(()=>{
-                        window.scrollTo(0,320)
-                        window.beforeCampaign=scrollY
-                        document.querySelector('#demo-comparison [data-campaign-metric="Клики"]').click()
-                        const d=document.querySelector('dialog.campaign-detail[open]')
-                        return window.beforeCampaign>0&&d.querySelectorAll('.metric-date').length===15&&d.scrollWidth<=d.clientWidth
-                    })()""")=="true"){"campaign dialog"}
-                    Thread.sleep(350)
-                    capture("campaignClicks")
-                    js("document.querySelector('.campaign-detail').scrollTop=450")
-                    sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-                    Thread.sleep(650)
-                    check(js("!document.querySelector('.campaign-detail')&&Math.abs(scrollY-beforeCampaign)<2&&document.activeElement.dataset.campaignMetric==='Клики'")=="true"&&app.tab==1){"campaign system back"}
-                    capture("campaignBack")
-                    js("document.querySelector('#demo-comparison [data-campaign-metric=Показы]').click();document.querySelector('[data-campaign-back]').click()")
-                    Thread.sleep(350)
-                    check(js("!document.querySelector('.campaign-detail')&&Math.abs(scrollY-beforeCampaign)<2")=="true"){"campaign back"}
-                    result.putString("campaign","PASS 17 metrics, chart, Android Back, on-screen back and scroll position")
+                    checkCampaigns(app,::js,::capture)
+                    result.putString("campaign","PASS dates, 17 metrics, chart, campaigns, Android and on-screen Back")
                     js("document.querySelector('#demo-comparison').remove()")
-
                 }
             }
             runOnMainSync{app.navigate(0)}

@@ -1,3 +1,4 @@
+import {funnelCards} from './funnel.js'
 import {dayKey} from 'pwa/ozon-analytics.js'
 
 const el=(tag,cls,text)=>{
@@ -82,47 +83,69 @@ export function promotionCart(to,summary){
   return chart.outerHTML
 }
 
-function showMetric(root,button,columns,group){
-  const label=button.dataset.campaignMetric
+function showCampaignDay(root,opener,date,groups,index){
   const scroll=window.scrollY
-  const dates=columns.map(header=>header.querySelector('time')?.dateTime).filter(Boolean)
-  const dialog=el('dialog','campaign-detail')
+  const dialog=el('dialog','campaign-detail campaign-day-detail')
   dialog.setAttribute('aria-labelledby','campaign-metric-name')
   const bar=el('header','metric-toolbar'),back=el('button','','← Назад')
   back.type='button'
   back.dataset.campaignBack=''
-  back.onclick=()=>dialog.close()
-  const title=el('h2','',label)
+  const title=el('h2','',fullDate(date))
   title.id='campaign-metric-name'
-  const heading=el('div')
-  heading.append(title,el('small','',periodLabel(dates)))
+  const heading=el('div'),day=el('small','',fullDate(date))
+  day.hidden=true
+  heading.append(title,day)
   bar.append(back,heading)
-  const list=el('div','metric-days')
-  const rows=[...group.rows].map(row=>({name:row.querySelector('[scope=row]').textContent,cells:row.querySelectorAll('td')}))
-  for(let i=columns.length-1;i>=0;i--){
-    const day=columns[i].querySelector('time')?.dateTime
-    const section=el('section','metric-date')
-    section.dataset.date=day||'total'
-    const head=el('h3','')
-    if(day){
-      const time=el('time','',fullDate(day))
-      time.dateTime=day
-      head.append(time)
-    }else head.textContent=rows[0].cells[i].title||'Итого за период'
-    section.append(head)
-    const values=rows.map(({cells})=>cells[i].textContent)
-    if(values.every(v=>v.trim()==='—'))section.append(el('small','','Нет данных'))
-    else rows.forEach(({name},j)=>section.append(metric(name,values[j])))
-    list.append(section)
+  const menu=el('div','campaign-menu'),detail=el('div','metric-days')
+  detail.hidden=true
+  let selected,position=0
+  function goBack(){
+    if(!selected){dialog.close();return}
+    title.textContent=fullDate(date)
+    day.hidden=true
+    detail.hidden=true
+    detail.replaceChildren()
+    menu.hidden=false
+    selected.focus({preventScroll:true})
+    dialog.scrollTop=position
+    selected=null
   }
-  dialog.append(bar,list)
+  back.onclick=goBack
+  dialog.oncancel=e=>{e.preventDefault();goBack()}
+  for(const group of groups){
+    const label=group.querySelector('[scope=rowgroup]').textContent
+    const button=el('button','metric-button')
+    button.type='button'
+    button.dataset.campaignMetric=label
+    button.classList.toggle('primary-metric',keyMetrics.has(label))
+    button.append(el('span','',label))
+    const rows=[...group.rows].map(row=>[row.querySelector('[scope=row]').textContent,row.querySelectorAll('td')[index]?.textContent??'—'])
+    if(rows.length===1)button.append(el('b','',rows[0][1]))
+    button.onclick=()=>{
+      selected=button
+      position=dialog.scrollTop
+      title.textContent=label
+      day.hidden=false
+      const section=el('section','metric-date')
+      section.dataset.date=date
+      if(rows.every(([,value])=>value.trim()==='—'))section.append(el('small','','Нет данных за этот день'))
+      for(const [name,value] of rows)section.append(metric(name,value))
+      detail.replaceChildren(section)
+      menu.hidden=true
+      detail.hidden=false
+      dialog.scrollTop=0
+      back.focus({preventScroll:true})
+    }
+    menu.append(button)
+  }
+  dialog.append(bar,menu,detail)
   document.body.append(dialog)
   document.documentElement.classList.add('metric-open')
   dialog.onclose=()=>{
     dialog.remove()
     document.documentElement.classList.remove('metric-open')
     if(!root.isConnected||root.closest('[hidden]'))return
-    const current=[...root.querySelectorAll('[data-campaign-metric]')].find(b=>b.dataset.campaignMetric===label)
+    const current=opener.isConnected?opener:root.querySelector('[data-campaign-day="'+date+'"]')
     if(!current||current.closest('[hidden]'))return
     current.focus({preventScroll:true})
     window.scrollTo({left:0,top:scroll,behavior:'instant'})
@@ -131,23 +154,25 @@ function showMetric(root,button,columns,group){
   back.focus({preventScroll:true})
 }
 function campaignMenu(root,list,groups,columns){
-  const buttons=el('div','campaign-menu')
-  const dates=columns.map(header=>header.querySelector('time')?.dateTime).filter(Boolean)
-  const count=groups[0].rows.length
+  const days=columns.map((header,index)=>({header,index,date:header.querySelector('time')?.dateTime}))
+    .filter(x=>x.date).sort((a,b)=>b.date.localeCompare(a.date))
+  const count=groups[0]?.rows.length??0
   const heading=el('header')
-  heading.append(el('h2','','По кампаниям'),el('small','',periodLabel(dates)+' · '+count+' камп.'))
+  heading.append(el('h2','','По дням'),el('small','',count+' камп.'))
   list.append(heading)
-  const total=columns.findIndex(header=>!header.querySelector('time'))
-  for(const group of [...groups].sort((a,b)=>Number(keyMetrics.has(b.querySelector('[scope=rowgroup]').textContent))-Number(keyMetrics.has(a.querySelector('[scope=rowgroup]').textContent)))){
-    const label=group.querySelector('[scope=rowgroup]').textContent
+  const buttons=el('div','campaign-menu campaign-days')
+  const sorted=[...groups].sort((a,b)=>Number(keyMetrics.has(b.querySelector('[scope=rowgroup]').textContent))-Number(keyMetrics.has(a.querySelector('[scope=rowgroup]').textContent)))
+  for(const {date,index} of days){
     const button=el('button','metric-button')
     button.type='button'
-    button.dataset.campaignMetric=label
+    button.dataset.campaignDay=date
     button.setAttribute('aria-haspopup','dialog')
-    button.classList.toggle('primary-metric',keyMetrics.has(label))
-    button.append(el('span','',label))
-    if(count===1&&total>=0)button.append(el('b','',group.rows[0].querySelectorAll('td')[total].textContent))
-    button.onclick=()=>showMetric(root,button,columns,group)
+    const time=el('time','',fullDate(date))
+    time.dateTime=date
+    button.append(time)
+    if(!groups.some(group=>[...group.rows].some(row=>row.querySelectorAll('td')[index]?.textContent.trim()!=='—')))
+      button.append(el('small','','Нет данных'))
+    button.onclick=()=>showCampaignDay(root,button,date,sorted,index)
     buttons.append(button)
   }
   list.append(buttons)
@@ -391,6 +416,7 @@ export function watchReports(root){
   new MutationObserver(()=>{
     for(const table of root.querySelectorAll('table:not([hidden])')){
       if(table.classList.contains('campaign-compare')||!table.tHead||table.closest('[hidden]')||table.dataset.promotionTable)continue
+      if(table.matches(".daily-funnel-table,.wb-funnel-table")){funnelCards(table);continue}
       const labels=[...table.tHead.rows[table.tHead.rows.length-1].cells].map(c=>c.textContent.trim())
       if(!labels.length)continue
       table.classList.add('mobile-results')

@@ -783,3 +783,49 @@ html.dark .mobile .order-photo img{filter:none}
 .mobile .marketplace-orders:has(#orders-refresh:enabled) #orders-progress[data-feed=ready]:not(:empty){
  background:#ddf2e7;color:#19533f
 }
+
+/* Funnel navigation keeps the report and its selection mounted under the dialog. */
+.mobile .funnel-list{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:12px 0}
+.mobile .funnel-fold{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;position:sticky;top:0;background:#f7f5fb;padding:5px 0;z-index:1}
+.mobile #analytics-workspace .funnel-fold button{padding:8px 4px;min-height:48px;font-size:13px;border:0;border-radius:22px;background:var(--chip);color:var(--accent)}
+.mobile .funnel-group{background:white;border-radius:20px;overflow:hidden;padding:0;border:1px solid var(--chip)}
+.mobile .funnel-group summary{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:54px;
+  padding:10px 16px;box-sizing:border-box;font-size:15px;line-height:1.35;color:var(--accent);
+  font-weight:650;overflow-wrap:anywhere;list-style:none;background:var(--wash);cursor:pointer
+}
+.mobile .funnel-group summary::-webkit-details-marker{display:none}
+.mobile .funnel-group summary:after,.mobile .funnel-open:after{
+  content:"";display:block;width:8px;height:8px;flex:none;border:solid currentColor;
+  border-width:0 2px 2px 0;transform:rotate(45deg);margin:0 3px 4px 0
+}
+.mobile .funnel-group[open] summary:after{transform:rotate(225deg);margin-bottom:-4px}
+.mobile #analytics-workspace button.funnel-open{
+  width:100%;display:flex;align-items:center;gap:10px;justify-content:space-between;
+  min-height:52px;color:var(--caption);background:white;box-shadow:none;padding:12px 16px;
+  border:0;border-radius:0;font-size:14px;text-align:left;overflow-wrap:anywhere;line-height:1.35
+}
+.mobile #analytics-workspace .funnel-list>button.funnel-open{border-radius:18px;background:var(--accent);color:white}
+.mobile .funnel-open:after{transform:rotate(-45deg);margin-bottom:0}
+.mobile .funnel-open small{margin-left:auto;text-align:right;font-size:13px;line-height:1.35;max-width:48%;color:inherit;font-weight:500}
+.mobile #analytics-workspace .funnel-group button.funnel-open+.funnel-open,.mobile .funnel-product-row+.funnel-product-row{border-top:1px solid var(--wash)}
+.mobile .funnel-product-row{display:flex;align-items:center;gap:6px;padding:4px 8px}
+.mobile .funnel-product-row .table-product-image{width:44px;height:48px;flex:none;overflow:hidden;border-radius:12px}
+.mobile .funnel-product-row .table-product-photo{width:100%;height:100%;object-fit:contain}
+.mobile #analytics-workspace .funnel-product-row button.funnel-open{
+  display:grid;grid-template-columns:minmax(0,1fr) 12px;gap:3px 6px;padding:6px;min-width:0
+}
+.mobile .funnel-product-row .funnel-open:after{grid-column:2;grid-row:1/3}
+.mobile .funnel-product-row .funnel-open small{grid-column:1;max-width:none;text-align:left;margin:0;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.mobile .funnel-product-row .sku-copy-button{width:48px;height:48px;flex:none}
+.mobile .funnel-detail .metric-toolbar h2{flex:1;min-width:0}
+.mobile .funnel-scope{overflow-wrap:anywhere;margin:0;font-size:14px}
+.mobile .funnel-detail .report-value span{line-height:1.35}
+body.mobile:has(.funnel-list){overflow-x:clip}
+.mobile #funnel-market-report:has([data-funnel-stop]:not([hidden])) .funnel-list{opacity:.55;pointer-events:none}
+.mobile .campaign-day-detail .campaign-menu{padding:16px;gap:8px}
+.mobile .campaign-day-detail .metric-toolbar>div{min-width:0}
+.mobile .campaign-days .metric-button{min-height:50px;color:var(--accent)}
+.mobile .campaign-days time{font-weight:650;font-size:14px}
+.mobile .campaign-days small{font-size:12px;font-weight:450}

@@ -108,7 +108,10 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
     fun dismissReportDialog(onAbsent:()->Unit){
         if(!ready || closed){onAbsent();return}
         web.evaluateJavascript("""(()=>{const picker=document.querySelector('dialog.product-sheet[open],dialog.order-photo[open],dialog.campaign-detail[open]');
-            if(!picker)return false;picker.close();return true})()"""){ result ->
+            if(!picker)return false;
+            const back=picker.querySelector('[data-campaign-back]');
+            if(back)back.click();else picker.close();
+            return true})()"""){ result ->
             if(!closed && result!="true")onAbsent()
         }
     }
