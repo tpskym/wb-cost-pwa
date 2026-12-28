@@ -242,7 +242,7 @@ async function readRecent(call,job,ids){
  };
 }
 
-export async function loadOzonPerformance(ids,period,credentials,request,{signal,onProgress=()=>{},onCampaigns,wait=pause,today,allowArchiveFallback=true}={}){
+export async function loadOzonPerformance(ids,period,credentials,request,{signal,onProgress=()=>{},onCampaigns,onBatch,wait=pause,today,allowArchiveFallback=true}={}){
  const {from,to}=period;
  const days=dateRange(from,to);
  if(validDay(today)&&to>today)throw Error('Дата окончания не может быть позже сегодняшней.');
@@ -327,6 +327,7 @@ export async function loadOzonPerformance(ids,period,credentials,request,{signal
    lookup.productRows+=report.productRows;
    lookup.matchedRows+=report.matchedRows;
    rows.push(...report.rows);
+   onBatch?.(report.rows);
   }
   if(limited){
    for(const pending of jobs.slice(index+1))for(const id of pending.campaigns)unavailable.add(id);

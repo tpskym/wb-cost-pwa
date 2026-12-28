@@ -1294,3 +1294,94 @@ test('ДРР · доля от сумм включает варианты, арх
  rows[1].modelOrders=2
  assert.equal(adRatio(promotionSummaryDays(rows).get(dates.from).totals),null)
 })
+
+import {setPerformanceRecovery} from '../ozon-promotion-ui.js'
+import {makePerformanceRecovery} from '../desktop-copy.js'
+
+test('Ozon CPC · 60 seconds on part 5/8 offers Firebase, missing dates are not zeros and Stop does not prompt',async t=>{
+ const {window}=new JSDOM('<main></main>',{url:'https://example.invalid/'})
+ const root=window.document.querySelector('main'),find=s=>root.querySelector(s)
+ const product={id:'stand',name:'Подставка',sku:article}
+ let data={products:[]},asked=0,reads=0,accept=true,block=false
+ const flush=()=>new Promise(resolve=>setImmediate(resolve))
+ const at=Date.parse('2026-12-28T12:00:00Z')
+ const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('analytics-account:'+access.id))
+ const account=Array.from(new Uint8Array(hash)).join('-')
+ const campaigns=Array.from({length:31},(_,i)=>cpc(String(1010+i)))
+ const raw=date=>({account,byCampaign:Object.fromEntries(campaigns.map(({id},i)=>[id,i?[]:[{campaignId:id,date,sku:'444',clicks:17,expense:25}]]))})
+ const docs={'analytics-index':{account,campaigns},'analytics-ads-2026-12':{'2026-12-22':raw('2026-12-22'),'2026-12-28':raw('2026-12-28'),'2026-12-23':raw('2026-12-23')}}
+ delete docs['analytics-ads-2026-12']['2026-12-23'].byCampaign['1040']
+ savePerformanceCredentials(window,access)
+ t.mock.timers.enable({apis:['Date','setTimeout','setInterval'],now:at})
+ setPerformanceRecovery(makePerformanceRecovery({
+  confirm:async(text,options)=>{asked++;assert.match(text,/22.*28/);assert.match(text,/предварительные/);assert.equal(options.accept,'Проверить Firebase');return accept},
+  reader:async()=>async name=>{reads++;return {data:docs[name],at}}
+ }))
+ t.after(()=>setPerformanceRecovery(null))
+ const dispose=mountOzonPromotion({
+  root,state:{tab:'daily',filters:{from:'2026-12-22'}},getProducts:()=>[product],getSelectedProductId:()=>product.id,
+  getCredentials:()=>({ozonClient:'42',ozonKey:'synthetic'}),getPromotion:()=>data,savePromotion:next=>{data=next},
+  request:async()=>({items:[{offer_id:article,sku:444}]}),
+  requestPerformance:async(_w,op)=>{
+   if(block)return new Promise(()=>{})
+   if(op==='ping')return {version:2}
+   if(op==='token')return {access_token:'test'}
+   if(op==='campaigns')return {list:campaigns}
+   if(op==='recent')return {rows:[{campaignId:'1010',date:'2026-12-28',sku:444,clicks:10,expense:20}]}
+   if(op==='submit')return new Promise(()=>{})
+   assert.fail(op)
+  }
+ })
+ t.after(()=>{dispose();window.close()})
+ const status=find('[data-promotion-status]')
+ await flush()
+ assert.match(status.textContent,/часть 5 из 8/)
+ t.mock.timers.tick(60000)
+ for(let i=0;i<30&&find('[data-load-performance]').disabled;i++)await new Promise(r=>setImmediate(r))
+ assert.equal(asked,1)
+ assert.equal(reads,2)
+ assert.match(status.textContent,/Firebase.*2026-12-23.*предварительные/)
+ assert.deepEqual(data.products[0].performance.rows.map(r=>r.day).sort(),['2026-12-22','2026-12-28'])
+ assert.equal(data.products[0].performance.rows.find(r=>r.day==='2026-12-22').clicks,17)
+ assert.equal(data.products[0].performance.rows.find(r=>r.day==='2026-12-28').clicks,10)
+ const saved=data
+ block=true
+ const load=find('[data-load-performance]')
+ const manual=load.onclick()
+ find('[data-stop-performance]').click()
+ await manual
+ assert.equal(asked,1)
+ accept=false
+ const retry=load.onclick()
+ t.mock.timers.tick(60000)
+ await retry
+ assert.equal(asked,2)
+ assert.equal(reads,2)
+ assert.equal(data,saved)
+})
+
+test('Performance backup · cancel and mismatched account do not read campaign data',async()=>{
+ const opts={period:dates,today:dates.to,client:access.id,verify:()=>{},progress:()=>{},error:{status:429}}
+ let reads=0
+ const reader=()=>async name=>{assert.equal(name,'analytics-index');reads++;return {data:{account:'wrong',campaigns:[]}}}
+ assert.equal(await makePerformanceRecovery({confirm:()=>false,reader})(opts),null)
+ assert.equal(reads,0)
+ await assert.rejects(makePerformanceRecovery({confirm:()=>true,reader})(opts),/другой кабинет/)
+ assert.equal(reads,1)
+})
+
+test('Performance 429 · rows without metrics and intraday publications cannot close yesterday',async()=>{
+ const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('analytics-account:'+access.id))
+ const account=Array.from(new Uint8Array(hash)).join('-')
+ const date='2026-12-27',campaignId='1010',campaigns=[cpc(campaignId)]
+ const rows=[{date,campaignId,sku:'444',clicks:0},{date,campaignId,sku:'555'}]
+ const doc={[date]:{account,byCampaign:{[campaignId]:rows}}}
+ let at=Date.parse('2026-12-28T07:00Z')
+ const load=makePerformanceRecovery({confirm:()=>true,reader:()=>async name=>({at,data:name==='analytics-index'?{account,campaigns}:doc})})
+ const options={period:{from:date,to:date},today:'2026-12-28',client:access.id,verify:()=>{},progress:()=>{},error:{status:429}}
+ await assert.rejects(load(options),/нет подходящей/)
+ rows.pop()
+ assert.equal((await load(options)).rows[0].clicks,0)
+ at=Date.parse('2026-12-27T18:00Z')
+ await assert.rejects(load(options),/нет подходящей/)
+})

@@ -1,5 +1,7 @@
 import {setLimitHandler} from './relay.js?v=0.2.587';
-import {makeLimitHandler} from './desktop-copy.js?v=0.2.589';
+import {setPerformanceRecovery} from './ozon-promotion-ui.js?v=0.2.542';
+import {makePerformanceRecovery,makeLimitHandler} from './desktop-copy.js?v=0.2.590';
+setPerformanceRecovery(makePerformanceRecovery({confirm:confirmAction}));
 setLimitHandler(makeLimitHandler({credentials:getMarketplaceCredentials,confirm:confirmAction,notify:toast}));
 import {phoneSetupDialog} from './phone-setup.js?v=0.2.577';
 import {performanceCredentials as phoneAds} from './ozon-performance.js?v=0.2.430';
@@ -36,7 +38,7 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {androidCosts,openCostReport} from './cost-report.js?v=0.2.535';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.573';
-import {mountReleaseHistory} from './release-history.js?v=0.2.589';
+import {mountReleaseHistory} from './release-history.js?v=0.2.590';
 import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,roiDrrLabel,roiDrrPercent,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.543';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
@@ -53,7 +55,7 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.589';
+const APP_VERSION='0.2.590';
 // Desktop clients use seller APIs. Only the Android entry point enables Firebase readers.
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.570';

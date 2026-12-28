@@ -173,3 +173,77 @@ export function makeLimitHandler({credentials,confirm,notify,reader=desktopReade
   return task
  }
 }
+
+import {parseOzonRecentPerformanceRows} from './ozon-promotion.js?v=0.2.542'
+
+// Performance stores a separate account fingerprint and rows per campaign.
+// A day is usable only if the entire requested campaign set is covered.
+const adCounts=['views','clicks','toCart','orders','modelOrders']
+const adAmounts=['expense','sales','modelSales','totalSales']
+function usableAdRow(row){
+ return row&&(adCounts.some(k=>Number.isSafeInteger(row[k])&&row[k]>=0)||
+  adAmounts.some(k=>Number.isFinite(row[k])&&row[k]>=0))
+}
+export function makePerformanceRecovery({confirm,reader=desktopReader}){
+ return async function recoverAds({period,keys,client,listed,today,verify,progress,error}){
+  const dates=range(period.from,period.to)
+  const reason=error.status===429?'Достигнут лимит Ozon Performance.':'Ozon Performance не успел подготовить отчёт.'
+  verify()
+  if(!await confirm(reason+' Проверить Firebase за '+period.from+' — '+period.to+' и добавить пропущенные данные за доступные дни? Сохранённые значения останутся.'+
+   (dates.includes(today)?' За сегодня данные предварительные.':''),{title:'Оплата за клик по дням',accept:'Проверить Firebase'}))return null
+  verify()
+  progress('Проверяю кампании и даты в Firebase…')
+  const read=await reader(keys)
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('analytics-account:'+client))
+  const account=Array.from(new Uint8Array(digest)).join('-')
+  verify()
+  const {data:index}=await read('analytics-index')
+  verify()
+  if(!index?.account||!Array.isArray(index.campaigns))throw Error('В Firebase нет списка рекламных кампаний. Сохранённые данные не изменились.')
+  if(index.account!==account)throw Error('В Firebase другой кабинет Ozon Performance. Сохранённые данные не изменились.')
+  const campaigns=listed??index.campaigns.filter(c=>{
+   const payment=String(c.paymentType??'').trim().toUpperCase().replace(/^CAMPAIGN_TYPE_/,'')
+   const object=String(c.advObjectType??'').trim().toUpperCase()
+   return object==='SKU'&&['','INVALID','CPC'].includes(payment)||!object&&payment==='CPC'
+  })
+  if(!campaigns.length)throw Error('В Firebase нет кампаний с оплатой за клик.')
+  const rows=[],missing=[],docs=new Map()
+  let oldest=Date.now(),productRows=0
+  for(const date of dates){
+   const m=month(date)
+   if(!docs.has(m)){
+    verify()
+    docs.set(m,await read('analytics-ads-'+m))
+    verify()
+   }
+   const {data,at}=docs.get(m),part=data?.[date]
+   const needed=campaigns.filter(c=>{
+    const created=String(c.createdAt??'').slice(0,10)
+    return (!validDay(created)||created<=date)&&
+     !(c.state==='CAMPAIGN_STATE_FINISHED'&&validDay(c.toDate)&&c.toDate<date)
+   })
+   if(!needed.length)continue
+   if(!Number.isSafeInteger(at)||(date===today?day(at)!==today:day(at)<=date)||part?.account!==account||
+    !needed.every(c=>Array.isArray(part.byCampaign?.[c.id])&&part.byCampaign[c.id].every(usableAdRow))){
+    missing.push(date)
+    continue
+   }
+   oldest=Math.min(oldest,at)
+   for(const {id} of needed){
+    const raw=part.byCampaign[id]
+    if(raw.some(r=>r.date!==date||r.campaignId!==id))throw Error('В Firebase не совпали даты или кампании Ozon.')
+    const result=parseOzonRecentPerformanceRows(raw,{ids:null,campaignId:id,from:date,to:date})
+    if(result.productRows!==raw.length||raw.length&&!result.rows.length)throw Error('В Firebase неполная статистика Ozon.')
+    productRows+=result.productRows
+    rows.push(...result.rows)
+   }
+  }
+  verify()
+  if(!rows.length)throw Error('В Firebase нет подходящей статистики за выбранные дни. Сохранённые данные не изменились.')
+  return {...period,client,rows,archived:0,campaigns:campaigns.map(c=>({id:c.id,title:c.title||''})),
+   lookup:{listed:index.campaigns.length,clickCampaigns:campaigns.length,requested:campaigns.length,productRows,matchedRows:productRows,unavailable:[]},
+   copyNotice:'Firebase · публикация '+new Date(oldest).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК.'+
+    (missing.length?' Пропущены даты без полной копии: '+missing.join(', ')+'.':'')+
+    (rows.some(r=>r.day===today)?' За сегодня данные предварительные.':'')}
+ }
+}
