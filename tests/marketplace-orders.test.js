@@ -788,7 +788,7 @@ test('WB · при 429 статистика заказов ждёт локаль
  }
 });
 
-test('Подготовка заказов · фильтр по площадке и общий список возвратов и отмен с разными метками',async()=>{
+test('Подготовка заказов · только фильтр площадки без переключателя возвратов',async()=>{
  const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
  const make=(source,id,status,substatus='',rawStatus='')=>({source,id,orderId:id,sku:'demo',name:'Тест',quantity:1,price:200,currency:'RUB',orderedAt:date(),status,substatus,rawStatus,shipmentAt:'',eventAt:''});
  const rows=[
@@ -804,10 +804,6 @@ test('Подготовка заказов · фильтр по площадке 
  try{
   const $=s=>root.querySelector(s),buttons=k=>$('[data-sales-view="'+k+'"]');
   const count=s=>root.querySelectorAll(s).length;
-  buttons('exceptions').click();
-  assert.equal(count('.stock-item-row'),4);
-  assert.equal(count('[data-outcome=return]'),2);
-  assert.equal(count('[data-outcome=cancel]'),2);
   assert.equal(count('.stock-market-group'),2);
   assert.match($('.sale-route').textContent,/Склад тест.*Тестовый край/);
   buttons('ozon').click();
@@ -815,14 +811,14 @@ test('Подготовка заказов · фильтр по площадке 
   assert.equal(count('.stock-market-group[data-market=wb]'),0);
   assert.equal(count('#orders-sync-status p'),2);
   assert.match($('.sale-route').textContent,/Кластер отгрузки · Запад.*Кластер доставки · Восток/);
-  assert.equal(buttons('exceptions').getAttribute('aria-pressed'),'true');
+  assert.equal(buttons('exceptions'),null);
   assert.equal($('#orders-source').value,'ozon');
   buttons('wb').click();
   $('#orders-attention').click();
   assert.equal(count('.stock-item-row'),1);
   assert.equal(count('.sale-outcome'),0);
-  assert.equal(buttons('exceptions').getAttribute('aria-pressed'),'false');
-  buttons('orders').click();
+  assert.equal(buttons('orders'),null);
+  $('#orders-attention').click();
   assert.equal(count('.stock-item-row'),3);
   assert.equal(count('[data-order-print]'),3);
   buttons('all').click();

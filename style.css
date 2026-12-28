@@ -2156,9 +2156,8 @@ dialog.backup-result{width:min(510px,calc(100vw - 28px));background:#fff;color:#
 .sales-views button[aria-pressed=true]{color:#fff;border-color:#304838;background:#48654c}
 .sales-views [data-sales-view=wb][aria-pressed=true]{background:#73468a}
 .sales-views [data-sales-view=ozon][aria-pressed=true]{background:#315c9d}
-.sales-views [data-sales-view=exceptions][aria-pressed=true]{background:#805421}
-#orders-table .sale-outcome{display:block;width:fit-content;max-width:100%;margin-bottom:6px;border-radius:18px;padding:5px 12px;color:#795118;background:#ffedc8;font-size:13px;font-weight:700}
-#orders-table .sale-outcome[data-outcome=cancel]{background:#ece8f0;color:#594b66}
+.day-ledger .day-card .sale-outcome{display:block;width:fit-content;max-width:100%;margin-bottom:6px;border-radius:18px;padding:5px 12px;color:#795118;background:#ffedc8;font-size:13px;font-weight:700}
+.day-ledger .day-card .sale-outcome[data-outcome=cancel]{background:#ece8f0;color:#594b66}
 #orders-table .order-data-table small.sale-route{white-space:normal;overflow-wrap:anywhere;line-height:1.45;font-size:13px;font-weight:600;margin:0 0 6px;color:#405d45}
 #orders-table .stock-market-group[data-market=wb] .stock-platform-heading th{background:#f5eef9;color:#663c7a;border-left:5px solid #9163aa}
 #orders-table .stock-market-group[data-market=ozon] .stock-platform-heading th{background:#ebf2ff;color:#2d5188;border-left:5px solid #537fc5}
@@ -2171,3 +2170,6 @@ dialog.backup-result{width:min(510px,calc(100vw - 28px));background:#fff;color:#
 .sales-views button::before{content:"✓";display:inline-block;width:1em;margin-right:4px;visibility:hidden}
 .sales-views button[aria-pressed=true]::before{visibility:visible}
 .sales-views button:focus-visible{outline:3px solid #446e4b;outline-offset:2px}
+
+.day-ledger .day-switch:has(button:nth-child(3)){display:flex;flex-wrap:wrap;max-width:620px}
+.day-ledger .day-switch:has(button:nth-child(3)) button{flex:1 1 auto;min-height:44px}

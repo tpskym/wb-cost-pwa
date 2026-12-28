@@ -118,7 +118,7 @@ test('Детали ПК · товар без вложения показывае
   return {date,buyouts:[{sku:'333',imageUrl:url,quantity:1,paid:20000}]}
  }})
  try{
-  root.querySelector('.day-switch button:last-child').click()
+  root.querySelector('.day-switch button:nth-child(2)').click()
   root.querySelector('select').value='ozon'
   await root.querySelector('.day-load').onclick()
   for(let i=0;i<150&&!root.querySelector('.day-card img');i++)await new Promise(resolve=>setTimeout(resolve,5))
@@ -147,7 +147,7 @@ test('Детали ПК · сохранённый день и готовый о�
  try{
   const input=root.querySelector('input[type=date]'),market=root.querySelector('select')
   input.value=date;input.oninput()
-  root.querySelector('.day-switch button:last-child').click()
+  root.querySelector('.day-switch button:nth-child(2)').click()
   assert.match(root.querySelector('.day-card').textContent,/Нет фото/)
   assert.equal(reads,0)
   market.value='wb';market.onchange()
@@ -170,4 +170,73 @@ test('Детали ПК · снимки заказов и остатков с в
  assert.equal(get(keys).imageUrl,imageUrl)
  const foreign=get({...keys,ozonClient:'other'})
  assert.ok(!foreign.origin&&!foreign.destination&&!foreign.imageUrl)
+})
+
+test('ПК · возвраты и отмены рядом с выкупами, приоритет возврата, дата, поиск и площадка',async()=>{
+ const dom=new JSDOM('<div></div>'),root=dom.window.document.querySelector('div')
+ const samples=[
+  ['wb-fbw','Продан','','saleID=R22'],['wb-fbs','Отменён'],
+  ['ozon-fbs','Отменён','posting_returned_to_warehouse','cancelled'],
+  ['ozon-fbo','В пути','Отменено'],['wb-fbs','Заказан']
+ ].map(([source,status,substatus='',rawStatus=''],i)=>({...row,source,status,substatus,rawStatus,orderId:String(i),sku:'demo'+i,currency:'RUB'}))
+ const database={products:[],orderSnapshots:[...new Set(samples.map(r=>r.source))].map(source=>({source,from:date,to:date,rows:samples.filter(r=>r.source===source)}))}
+ const calls=[]
+ const stop=mountDailyOrders({root,database,getCredentials:()=>keys,standalone:true,read:async(source,d,db,k,signal,kind)=>{
+  calls.push([source,d,kind]);return {rows:samples.filter(r=>r.source===source)}
+ }})
+ try{
+  const find=s=>root.querySelector(s),count=s=>root.querySelectorAll(s).length
+  const input=find('[type=date]'),tabs=root.querySelectorAll('.day-switch button')
+  input.value=date;input.oninput()
+  assert.equal(count('.day-card'),5)
+  assert.equal(tabs[2].textContent,'Возвраты и отмены')
+  tabs[2].click()
+  assert.equal(count('.day-card'),4)
+  assert.equal(count('[data-outcome=return]'),2)
+  assert.equal(count('[data-outcome=cancel]'),2)
+  assert.equal(count('.day-market'),2)
+  assert.equal(input.value,date)
+  assert.doesNotMatch(find('.day-list').textContent,/Выкуплен/)
+  const market=find('select'),search=find('[type=search]')
+  market.value='ozon';market.onchange()
+  assert.equal(count('.day-card'),2)
+  search.value='demo2';search.oninput()
+  assert.equal(count('.day-card'),1)
+  assert.equal(find('.sale-outcome').textContent,'Возврат')
+  assert.deepEqual(calls,[])
+  await find('.day-load').onclick()
+  assert.deepEqual(calls.sort(),[['ozon-fbo',date,'exceptions'],['ozon-fbs',date,'exceptions']])
+  find('.day-step button').click()
+  assert.equal(count('.day-card'),0)
+  tabs[0].click()
+  assert.equal(count('.sale-outcome'),0)
+ }finally{stop();dom.window.close()}
+})
+
+test('WB · обычные заказы не затирают возвраты и не подменяют отдельный отчёт',()=>{
+ const source='wb-fbw'
+ const order={...row,source,status:'Заказан'}
+ const returned={...order,status:'Возврат',eventAt:today+'T15:00:00'}
+ const live={[source]:{rows:[order]}}
+ const view=database=>dailyRows(database,keys,date,today,'exceptions','wb',live)
+ assert.ok(view({}).missing.includes('WB · возвраты'))
+ live.wbExceptions={rows:[returned]}
+ assert.equal(view({}).rows[0].outcome,'return')
+ assert.equal(dailyRows({},keys,date,today,'orders','wb',live).rows[0].status,'Заказан')
+ live.wbExceptions={rows:[order]}
+ assert.equal(view({orderSnapshots:[{source,from:date,to:today,rows:[returned]}]}).rows[0].outcome,'return')
+})
+
+test('WB · известная дата заказа исключает повтор возврата в день события, FBS получает маршрут',()=>{
+ const order={...row,source:'wb-fbw',status:'Заказан'}
+ const event={...order,orderedAt:'',eventAt:today+'T15:00:00',status:'Возврат'}
+ const first={'wb-fbw':{rows:[order]}}
+ const second={'wb-fbw':{rows:[],routes:()=>({destination:'Регион'})},wbExceptions:{rows:[event],routes:()=>({origin:'Склад'})},'wb-fbs':{rows:[{...row,orderedAt:today+'T12:00:00',status:'Отменён'}]}}
+ const view=(d,live)=>dailyRows({},keys,d,today,'exceptions','wb',live).rows
+ assert.equal(view(today,second).length,2)
+ const current=view(today,{...second,history:[first]})
+ assert.equal(current.length,1)
+ assert.equal(current[0].origin,'Склад')
+ assert.equal(current[0].destination,'Регион')
+ assert.equal(view(date,{...first,history:[second]})[0].outcome,'return')
 })

@@ -4,7 +4,7 @@ import {dayKey,validDay,parseAccrualTypes,fetchAccrualDay} from './ozon-analytic
 import {wbSellerId} from './wb-analytics.js?v=0.2.535'
 import {matchingOrder,routeText,wbRoutes,ownedSnapshots,orderOwner} from './order-route.js?v=0.2.595'
 import {tableProductPhoto,bindTablePhotos,enrichRowPhotos,mainPhoto,productMainPhoto} from './marketplace-metrics.js?v=0.2.392'
-import {orderRequest,loadOrderSource,orderPeriod,orderSources,normalizeWBReports} from './marketplace-orders.js?v=0.2.595'
+import {orderRequest,loadOrderSource,orderPeriod,orderSources,orderException,normalizeWBReports} from './marketplace-orders.js?v=0.2.596'
 import {marketRequest} from './marketplace-api.js?v=0.2.553'
 import {skuCopyButton} from './sku-copy.js?v=0.2.392'
 
@@ -32,27 +32,78 @@ function scopedDatabase(db,keys,changed=new Set()){
   stockSnapshots:(db.stockSnapshots||[]).filter(allowed)}
 }
 
+// A regular WB order report has no sales events. Keep the combined report
+// separate so switching tabs cannot silently discard confirmed returns.
+const daySlot=(kind,source)=>kind==='exceptions'&&source==='wb-fbw'?'wbExceptions':source
+
+function wbExceptionsForDay(entries,all,date){
+ // WB may report a later return without its original order date. Resolve it
+ // only against the same posting and article, never against the article alone.
+ const key=r=>r.orderId&&r.sku?JSON.stringify([r.orderId,r.sku]):null
+ const orders=new Map(),returns=new Map()
+ for(const r of all){
+  if(r.source!=='wb-fbw'||!key(r))continue
+  if(dateOf(r.orderedAt)){
+   const old=orders.get(key(r))
+   if(old===undefined)orders.set(key(r),r)
+   else if(old&&dateOf(old.orderedAt)!==dateOf(r.orderedAt))orders.set(key(r),null)
+  }
+  if(orderException(r)==='return'&&dateOf(r.eventAt)>date)returns.set(key(r),r)
+ }
+ const resolved=entries.map(r=>{
+  const order=orders.get(key(r))
+  return !r.orderedAt&&order?{...order,...r,orderedAt:order.orderedAt}:r
+ })
+ for(const [id,event] of returns){
+  const order=orders.get(id)
+  if(!order||dateOf(order.orderedAt)!==date)continue
+  const row={...order,...event,orderedAt:order.orderedAt}
+  const index=resolved.findIndex(r=>key(r)===id)
+  if(index<0)resolved.push(row)
+  else resolved[index]=row
+ }
+ return resolved
+}
+function wbDayRoute(day,r,kind){
+ const orders=day['wb-fbw']?.routes?.(r)
+ const events=day.wbExceptions?.routes?.(r)
+ return kind==='exceptions'?{...orders,...events}:{...events,...orders}
+}
+
 export function dailyRows(db,keys,date,today,kind,market,live={},mobile=false){
  if(!mobile)db=scopedDatabase(db,keys,live.changedMarkets)
  const {lookup}=priceList(db)
  const stored=(db.orderSnapshots||[]).flatMap(s=>s.rows)
  // The daily screen keeps manually loaded days in memory, separate from the
  // saved order list. A posting can have been ordered before the buyout date.
- const recent=mobile?[]:[live,...(live.history||[])].flatMap(day=>Object.keys(orderSources).flatMap(source=>
-  (day[source]?.rows||[]).filter(r=>r.source===source).map(r=>source==='wb-fbs'?{...r,...day['wb-fbw']?.routes?.(r)}:r)))
+ const recent=mobile?[]:[live,...(live.history||[])].flatMap(day=>[...(day.wbExceptions?.rows||[]),...Object.keys(orderSources).flatMap(source=>
+  (day[source]?.rows||[]).filter(r=>r.source===source).map(r=>source==='wb-fbs'?{...r,...wbDayRoute(day,r,kind)}:r))])
  const all=mobile?stored:[...recent,...stored]
- const sources=Object.keys(kind==='orders'?orderSources:{wb:1,ozon:1}).filter(s=>market==='all'||s.startsWith(market))
+ const sources=Object.keys(kind!=='buyouts'?orderSources:{wb:1,ozon:1}).filter(s=>market==='all'||s.startsWith(market))
  const missing=[],rows=[],times=[]
  const selected=mobile?db:{...db,wbBuyouts:db.wbBuyouts?.[wbSellerId(keys.wbToken)]}
  const {sales,ozon}=financeReports(selected,keys,today)
  for(const source of sources){
   const m=source.split('-')[0]
-  if(kind==='orders'){
-   const snap=live[source]||db.orderSnapshots?.find(s=>s.source===source&&s.from<=date&&s.to>=date)
+  if(kind!=='buyouts'){
+   const saved=db.orderSnapshots?.find(s=>s.source===source&&s.from<=date&&s.to>=date)
+   const slot=daySlot(kind,source)
+   const snap=live[slot]||saved||live[source]
    if(!snap){missing.push(labels[source]);continue}
    times.push(when(snap.updatedAt))
-   for(const r of snap.rows)if(dateOf(r.orderedAt)===date)rows.push({...r,m,time:r.orderedAt,total:sum(r),
-    ...(!mobile&&source==='wb-fbs'&&live['wb-fbw']?.routes?.(r))})
+   let entries=snap.rows
+   if(slot!==source){
+    if(!live[slot]&&!saved)missing.push('WB · возвраты')
+    entries=wbExceptionsForDay(entries,all,date)
+   }
+   for(const r of entries){
+    const outcome=kind==='exceptions'?orderException(r):''
+    if(kind==='exceptions'&&!outcome)continue
+    const time=r.orderedAt||(outcome&&r.eventAt)
+    if(dateOf(time)!==date)continue
+    rows.push({...r,m,time:r.orderedAt||time,outcome,total:sum(r),
+    ...(!mobile&&source==='wb-fbs'&&wbDayRoute(live,r,kind))})
+   }
    continue
   }
   const report=live[m]||(m==='wb'?(date===today?selected.wbBuyouts?.preview:sales.get(date)):ozon.get(date))
@@ -92,7 +143,7 @@ export function dailyRows(db,keys,date,today,kind,market,live={},mobile=false){
  return {rows:rows.sort((a,b)=>(stamp(b.time)||0)-(stamp(a.time)||0)),missing,times:[...new Set(times.filter(Boolean))]}
 }
 
-async function readDay(source,date,db,keys,signal){
+async function readDay(source,date,db,keys,signal,kind){
  const call=(op,body)=>{signal.throwIfAborted();return marketRequest('ozon',op,keys,body)}
  const request=(op,body)=>{signal.throwIfAborted();return orderRequest(op,keys,body)}
  if(source==='wb')return wbDay(await request('wbReportSales',{dateFrom:date,flag:1}),date)
@@ -108,11 +159,13 @@ async function readDay(source,date,db,keys,signal){
  if(source==='wb-fbw'){
   const raw=await request('wbReportOrders',{dateFrom:date,flag:1})
   if(!Array.isArray(raw))throw Error('WB')
-  rows=normalizeWBReports(raw,[])
+  const sales=kind==='exceptions'?await request('wbReportSales',{dateFrom:date,flag:1}):[]
+  if(!Array.isArray(sales))throw Error('WB')
+  rows=normalizeWBReports(raw,sales)
   routes=wbRoutes(raw)
   applyLivePhotos(keys,source,rows)
  }else rows=await loadOrderSource(source,period,request)
- const names=source==='wb-fbs'?['wbOrders','wbStatuses']:source==='wb-fbw'?['wbReportOrders']:[source]
+ const names=source==='wb-fbs'?['wbOrders','wbStatuses']:source==='wb-fbw'?(kind==='exceptions'?['wbReportOrders','wbReportSales']:['wbReportOrders']):[source]
  return {rows,routes,updatedAt:new Date(liveEvidence(keys,names).at??Date.now()).toISOString()}
 }
 
@@ -122,7 +175,7 @@ export function mountDailyOrders({root,database,getCredentials,mobile=false,stan
  panel.className='day-ledger'
  panel.innerHTML=`<summary>Заказы и выкупы за день</summary>
  <div class="day-body">
- <div class="day-switch"><button type="button" aria-pressed="true">Заказы</button><button type="button" aria-pressed="false">Выкупы</button></div>
+ <div class="day-switch"><button type="button" aria-pressed="true">Заказы</button><button type="button" aria-pressed="false">Выкупы</button>${mobile?'':'<button type="button" aria-pressed="false">Возвраты и отмены</button>'}</div>
  <div class="day-fields"><div class="day-date">Дата · МСК<span class="day-step"><button type="button" aria-label="Предыдущий день">‹</button><input type="date" aria-label="Дата по Москве"><button type="button" aria-label="Следующий день">›</button></span></div><label>Площадка<select class="ui-select"><option value="all">Все площадки</option><option value="wb">WB</option><option value="ozon">Ozon</option></select></label>
  <label>Поиск<input type="search" placeholder="Товар, артикул, номер"></label></div>
  <button type="button" class="day-load">Обновить день</button>
@@ -174,6 +227,11 @@ export function mountDailyOrders({root,database,getCredentials,mobile=false,stan
   const body=add(el,'span','')
   add(body,'small',[labels[r.source],when(r.time)].filter(Boolean).join(' · '))
   if(!mobile){
+   if(r.outcome){
+    const badge=add(body,'span',r.outcome==='return'?'Возврат':'Отмена')
+    badge.className='sale-outcome'
+    badge.dataset.outcome=r.outcome
+   }
    const route=routeText(r)
    if(route)add(body,'span',route).className='day-route'
   }
@@ -181,17 +239,17 @@ export function mountDailyOrders({root,database,getCredentials,mobile=false,stan
   const sku=add(body,'span',r.sku||'Артикул не указан')
   sku.insertAdjacentHTML('beforeend',skuCopyButton(r.sku))
   add(body,'strong',!r.quantity?'Количество не указано · '+money(r.total,r.currency):r.quantity+' шт. × '+money(r.price,r.currency)+(r.quantity>1?' = '+money(r.total,r.currency):''))
-  add(body,'span',[r.status,r.substatus].filter(Boolean).join(' · '))
+  if(!r.outcome)add(body,'span',[r.status,r.substatus].filter(Boolean).join(' · '))
   add(body,'small','Подробнее')
-  const event=kind==='orders'?'Заказан':'Выкуплен'
+  const event=kind==='buyouts'?'Выкуплен':r.orderedAt?'Заказан':'Событие'
   for(const [key,value] of [['Товар',r.title],['Площадка',labels[r.source]],
     [event,when(r.time)?when(r.time)+' МСК':date.value.split('-').reverse().join('.')+' · время не передано'],
     ['Количество',r.quantity?r.quantity+' шт.':'Не указано'],['Цена за штуку',money(r.price,r.currency)],
     ['Сумма',money(r.total,r.currency)],['Номер заказа / отправления',r.orderId],
-    ['Дата заказа',kind!=='orders'&&when(r.orderedAt)],['Отгрузка',when(r.shipmentAt)],['Событие',when(r.eventAt)],
+    ['Дата заказа',kind==='buyouts'&&when(r.orderedAt)],['Отгрузка',when(r.shipmentAt)],['Событие',event!=='Событие'&&when(r.eventAt)],
     ['Цена заказа',r.orderPrice!=null&&money(r.orderPrice,r.orderCurrency)],[r.calculated?'Расчётная цена продавца за шт.':'Цена продавца за шт.',r.sellerPrice!=null&&money(r.sellerPrice,r.currency)],
     ['Склад',r.warehouse],['Тип склада',r.warehouseType],['Регион',r.region],['Артикул площадки',r.marketSku||r.ozonSku],
-    ['Штрихкод',r.barcode],['Выкуп',r.saleID||r.accrualId],['RID',r.wbRid],['Код статуса',kind==='orders'&&r.rawStatus]])
+    ['Статус площадки',r.outcome&&[r.status,r.substatus].filter(Boolean).join(' · ')],['Штрихкод',r.barcode],['Выкуп',r.saleID||r.accrualId],['RID',r.wbRid],['Код статуса',kind==='orders'&&r.rawStatus]])
    if(value)add(detail,'div',key+' · '+value)
 
  }
@@ -206,7 +264,7 @@ export function mountDailyOrders({root,database,getCredentials,mobile=false,stan
   const {rows,missing,times}=dayRows(keys)
   const q=search.value.trim().toLowerCase()
   const shown=rows.filter(r=>[r.sku,r.title,r.orderId,r.marketSku,r.saleID,r.accrualId].join(' ').toLowerCase().includes(q))
-  status.textContent=[message,missing.length?'Нет полных данных: '+missing.join(', '):'',times.length?'Обновлено (МСК): '+times.join(' · '):'',
+  status.textContent=[message,kind==='exceptions'?'По дате заказа. Если она неизвестна, по дате события.':'',missing.length?'Нет полных данных: '+missing.join(', '):'',times.length?'Обновлено (МСК): '+times.join(' · '):'',
    date.value===today()?'День ещё идёт':''].filter(Boolean).join(' · ')
   if(!shown.length){total.textContent=q?'Совпадений нет':missing.length?'Нажмите «Обновить день»':'За этот день записей нет';return}
   const amounts=new Map()
@@ -243,7 +301,7 @@ export function mountDailyOrders({root,database,getCredentials,mobile=false,stan
   message='';render()
  }
  tabs.forEach((button,i)=>button.onclick=()=>{
-  kind=i?'buyouts':'orders'
+  kind=['orders','buyouts','exceptions'][i]
   tabs.forEach(t=>t.setAttribute('aria-pressed',String(t===button)))
   reset()
  })
@@ -253,7 +311,7 @@ export function mountDailyOrders({root,database,getCredentials,mobile=false,stan
  async function loadDay(bypass){
   const keys=orderScope(credentials(),{direct:bypass}),day=date.value
   if(controller)return
-  const sources=Object.keys(kind==='orders'?orderSources:{wb:1,ozon:1}).filter(s=>(market.value==='all'||s.startsWith(market.value))&&(s.startsWith('wb')?keys.wbToken:keys.ozonKey&&keys.ozonClient))
+  const sources=Object.keys(kind!=='buyouts'?orderSources:{wb:1,ozon:1}).filter(s=>(market.value==='all'||s.startsWith(market.value))&&(s.startsWith('wb')?keys.wbToken:keys.ozonKey&&keys.ozonClient))
   if(!sources.length){message='Подключите площадку в настройках API';render();return}
   photos?.abort()
   const {signal}=photos=controller=new AbortController()
@@ -263,9 +321,9 @@ export function mountDailyOrders({root,database,getCredentials,mobile=false,stan
   const errors=[]
   await Promise.all(sources.map(async s=>{
    try{
-    const result=await read(s,day,database,keys,signal)
+    const result=await read(s,day,database,keys,signal,kind)
     credentials()
-    if(!signal.aborted)live[s]=result
+    if(!signal.aborted)live[daySlot(kind,s)]=result
    }catch(e){errors.push(labels[s]+(e.status===429?' (лимит запросов)':''))}
   }))
   credentials()
@@ -278,14 +336,14 @@ export function mountDailyOrders({root,database,getCredentials,mobile=false,stan
   if(evidence.at)return
   const {rows}=dayRows(keys)
   await Promise.all(['wb','ozon'].map(async m=>{
-   const need=rows.filter(r=>r.m===m&&!r.product?.imageUrl&&!r.imageUrl&&live[kind==='orders'?r.source:m])
+   const need=rows.filter(r=>r.m===m&&!r.product?.imageUrl&&!r.imageUrl&&live[kind!=='buyouts'?daySlot(kind,r.source):m])
    if(!need.length)return
    try{
     await enrichRowPhotos(m,need,[],(op,body)=>{signal.throwIfAborted();return marketRequest(m,op,keys,body)})
     credentials()
     if(signal.aborted||day!==date.value)return
     for(const r of need)if(r.imageUrl){
-     const result=live[kind==='orders'?r.source:m]
+     const result=live[kind!=='buyouts'?daySlot(kind,r.source):m]
      for(const item of result?.rows||result?.items||result?.buyouts||[])if((item.article||item.sku)===r.sku||(!mobile&&m==='ozon'&&!item.article&&r.marketSku&&String(item.sku)===String(r.marketSku)))item.imageUrl=r.imageUrl
     }
     if(!controller)render()
