@@ -5,6 +5,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LiveSummaryTest {
+    @Test fun moscowMidnightAndNightDelay(){
+        val at=java.time.Instant.parse("2026-12-27T20:59:00Z").toEpochMilli()
+        assertEquals("27.12.2026 23:59",serverTime(at))
+        assertEquals("28.12.2026 00:00",serverTime(at+60000))
+        assertEquals("нет данных",serverTime(0))
+        assertFalse(serverLate(at,at+20*60000))
+        assertTrue(serverLate(at,at+20*60000+1))
+        assertFalse(serverLate(0,at))
+    }
     @Test fun noCredentialsInUrl(){
         val url="https://firestore.googleapis.com/v1/projects/masterskaya-513511/databases/(default)/documents/live/"+"a".repeat(64)
         assertTrue(liveReadAllowed(url,"GET",""))

@@ -12,6 +12,7 @@ import org.json.JSONObject
 
 /** Isolated emulator-only smoke test. Never import or write production credentials. */
 class NoticeCheck: Instrumentation() {
+    private var statusPreview=false
     private var liveOnly=false
     private var navigationOnly=false
     private var iconsOnly=false
@@ -20,7 +21,8 @@ class NoticeCheck: Instrumentation() {
     private var filesOnly=false
     private var updatesOnly=false
     override fun onCreate(arguments:Bundle?){
-        liveOnly=arguments?.getString("mode")=="live"
+        statusPreview=arguments?.getString("mode")=="server"
+        liveOnly=statusPreview||arguments?.getString("mode")=="live"
         navigationOnly=arguments?.getString("mode")=="navigation"
         iconsOnly=arguments?.getString("mode")=="icons"
         workerOnly=arguments?.getString("mode")=="worker"
@@ -51,6 +53,9 @@ class NoticeCheck: Instrumentation() {
         add("ozonDays",days)
         val source=JSONObject().put("version",1).put("today",day.toString()).put("from",day.minusDays(6).toString())
             .put("at",now).put("parts",parts)
+        source.put("server",JSONObject().put("at",now).put("wb",now-21*60000).put("ozon",now)
+            .put("recovery",JSONObject().put("from",day.minusDays(3).toString()).put("to",day.minusDays(1).toString())
+                .put("total",3).put("done",2).put("complete",false).put("truncated",false)))
         return sealedDocument(keys,source)
     }
 
@@ -123,7 +128,16 @@ class NoticeCheck: Instrumentation() {
                 val host=android.widget.FrameLayout(app)
                 val view=widgetView(app,10,data).apply(app,host)
                 check(view.findViewById<android.widget.TextView>(R.id.c1).text.toString()=="1")
-                check(view.findViewById<android.widget.TextView>(R.id.fresh).text.toString().startsWith("Сервер"))
+                check(view.findViewById<android.widget.TextView>(R.id.fresh).text.toString()=="Сервер · догрузка 2/3")
+                val buyouts=JSONObject().put("server",data.getJSONObject("server"))
+                    .put("buyouts",JSONObject().put("day",day.toString()).put("stamp",now).put("days",7).put("live",true))
+                val footer=widgetView(app,17,buyouts).apply(app,host).findViewById<android.widget.TextView>(R.id.fresh)
+                check(footer.text.contains("сегодня предварительно")&&footer.text.contains("догрузка 2/3"))
+                check(app.serverSnapshot(keys.space)?.optLong("at")==now)
+                check(app.serverSnapshot(Keys(client="18",ozon="demo").space)==null)
+                val status=data.getJSONObject("server")
+                check(serverWidget(status,"",now+21*60000)=="Сервер · задержка")
+                check(serverWidget(status.put("offline",true),"",now+21*60000).startsWith("Нет связи"))
                 check(keys.publicConfig().getString("adsId").isNotBlank())
                 val web=java.util.concurrent.atomic.AtomicReference<android.webkit.WebView>()
                 runOnMainSync{
@@ -142,6 +156,15 @@ class NoticeCheck: Instrumentation() {
                 }
                 runOnMainSync{web.get().evaluateJavascript("localStorage.removeItem('workshop-direct-v1')",null)}
                 check(done.get()&&!denied.get()&&attempts.get()==2){"Prepared analytics GET failed, requests "+attempts.get()}
+                if(statusPreview){
+                    startActivitySync(Intent(app,MainActivity::class.java).setAction("workshop.settings").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    Thread.sleep(1500)
+                    waitForIdleSync()
+                    check(app.tab==2)
+                    val shot=checkNotNull(uiAutomation.takeScreenshot())
+                    File(app.cacheDir,"server.png").outputStream().use{out->shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out)}
+                    shot.recycle()
+                }
                 result.putString("result","PASS live and prepared ads GET only, no seller credentials, direct preference ignored, shared request, widgets")
                 return@runCatching
             }

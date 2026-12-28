@@ -160,8 +160,33 @@ class ReportWorker(context:Context,params:WorkerParameters):Worker(context,param
 private fun file(app:Context,space:String)=AtomicFile(File(app.noBackupFilesDir,"widget-$space.json"))
 @Synchronized internal fun saveSnapshot(app:Workshop,space:String,value:String,scoped:Boolean=false) {
     if(space!=app.keys.space)return
-    WidgetFeedback.writeFailed=runCatching{file(app,space).replace(value.toByteArray())}.isFailure
+    WidgetFeedback.writeFailed=runCatching {
+        val target=file(app,space)
+        val data=JSONObject(value)
+        // Initial draws precede the Firebase read. Retain the last known time only as cached.
+        if(!data.has("server"))runCatching{JSONObject(String(target.readFully())).optJSONObject("server")}
+            .getOrNull()?.let{data.put("server",it.put("offline",true))}
+        target.replace(data.toString().toByteArray())
+    }.isFailure
     if(!scoped)app.refreshWidgets()
+}
+@Synchronized internal fun Workshop.serverSnapshot(space:String):JSONObject? {
+    if(space!=keys.space)return null
+    return runCatching{JSONObject(String(file(this,space).readFully())).optJSONObject("server")}.getOrNull()
+}
+
+internal fun serverLate(at:Long,now:Long)=at>0 && now-at>20*60_000L
+internal fun serverTime(at:Long):String=if(at<=0)"нет данных" else
+    DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(zone).format(Instant.ofEpochMilli(at))
+
+internal fun serverWidget(server:JSONObject?,updated:String,now:Long):String {
+    val r=server?.optJSONObject("recovery")
+    return when {
+        server?.optBoolean("offline")==true->"Нет связи · сохранено"
+        serverLate(server?.optLong("at")?:0,now)->"Сервер · задержка"
+        r!=null&&!r.optBoolean("complete")->"Сервер · догрузка ${r.optInt("done")}/${r.optInt("total")}"
+        else->"Сервер · "+updated.removePrefix("Обновлено в ")
+    }
 }
 internal fun Workshop.queueLiveRefresh(space:String) {
     if(space!=keys.space)return
@@ -277,10 +302,13 @@ internal fun widgetView(c:Context,index:Int,db:JSONObject,widgetId:Int=0):Remote
     val updated=widgetStatus(loading,connected,stamp,current,d.optBoolean("partial"),
         d.optBoolean("failed"),d.optString("reason",""),manual,feedback.problem,WidgetFeedback.writeFailed)
     view.setTextViewText(R.id.fresh,if(finance && !current && !loading && connected && feedback.problem.isBlank())"Ждём отчёт за вчера" else updated)
-    if(buyouts&&updated.startsWith("Обновлено в "))view.setTextViewText(R.id.fresh,
-        "За "+d.optInt("days")+" дн. · сегодня предварительно · "+updated.removePrefix("Обновлено в ").removeSuffix(" МСК"))
-    if(d.optBoolean("live")&&current&&!loading&&updated.startsWith("Обновлено в "))
-        view.setTextViewText(R.id.fresh,"Сервер · "+updated.removePrefix("Обновлено в "))
+    if(current&&!loading&&updated.startsWith("Обновлено в ")){
+        val label=if(d.optBoolean("live"))serverWidget(db.optJSONObject("server"),updated,System.currentTimeMillis())
+            else updated.removePrefix("Обновлено в ")
+        if(buyouts)view.setTextViewText(R.id.fresh,
+            "За ${d.optInt("days")} дн. · сегодня предварительно · "+label.removeSuffix(" МСК"))
+        else if(d.optBoolean("live"))view.setTextViewText(R.id.fresh,label)
+    }
     if(finance){
         view.setInt(R.id.financeTotal,"setBackgroundResource",if(current && d.optLong("net")<0)R.drawable.badge_loss else R.drawable.badge_4)
         val label=d.optString("costLabel","").takeIf{current && it.isNotBlank()}?:"Себестоимость выкупов"

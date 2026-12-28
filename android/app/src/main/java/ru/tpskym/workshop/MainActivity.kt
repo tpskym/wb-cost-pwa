@@ -265,13 +265,66 @@ class MainActivity: ComponentActivity() {
         }
     }
 
+    @Composable private fun ServerStatus(k:Keys)=key(k.space) {
+        val reading by produceState<Pair<org.json.JSONObject?,Long>?>(null) {
+            while(true){
+                val data=withContext(Dispatchers.IO){app.serverSnapshot(k.space)}
+                value=data to System.currentTimeMillis()
+                kotlinx.coroutines.delay(5000)
+            }
+        }
+        val server=reading?.first
+        val now=reading?.second?:0L
+        val offline=server?.optBoolean("offline")==true
+        val at=server?.optLong("at")?:0L
+        val title=when {
+            at==0L->"Ожидаем данные Firebase"
+            offline->"Сохранённая копия · связь не подтверждена"
+            serverLate(at,now)->"Больше 20 минут без обновлений"
+            else->"Сервер на связи"
+        }
+        Card(colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.secondaryContainer),
+            shape=RoundedCornerShape(24.dp)) {
+            Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                Text("Сервер Mac",style=MaterialTheme.typography.titleLarge)
+                Text(title,style=MaterialTheme.typography.titleMedium)
+                if(server!=null){
+                    Text("Последнее обновление · ${serverTime(at)} МСК")
+                    Text("Успешные проверки · МСК",style=MaterialTheme.typography.labelLarge)
+                    for((name,stamp) in listOf("WB" to server.optLong("wb"),"Ozon" to server.optLong("ozon"))){
+                        if(if(name=="WB")k.wb.isBlank() else k.client.isBlank())continue
+                        val delay=if(!offline&&serverLate(stamp,now))" · задержка" else ""
+                        Text("$name · ${serverTime(stamp)}$delay")
+                    }
+                    server.optJSONObject("recovery")?.let { r->
+                        val done=r.optInt("done")
+                        val total=r.optInt("total")
+                        val complete=r.optBoolean("complete")
+                        val label=if(complete)"Восстановление завершено" else "Восстановление"
+                        HorizontalDivider()
+                        Text("$label · $done из $total дн.",style=MaterialTheme.typography.titleMedium)
+                        if(!complete&&total>0)LinearProgressIndicator(progress={done.toFloat()/total},modifier=Modifier.fillMaxWidth())
+                        fun date(field:String)=java.time.LocalDate.parse(r.getString(field))
+                            .format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy"))
+                        Text("${date("from")} – ${date("to")}")
+                        Text("Заказы, выкупы и финансы по дням",style=MaterialTheme.typography.bodyMedium)
+                        if(r.optBoolean("truncated"))Text("Только последние 30 дней. Более ранние даты не входят в восстановление.")
+                    }
+                }
+            }
+        }
+    }
+
     @Composable private fun Settings(){
         var pending by remember { mutableStateOf<Keys?>(null) }
         var error by remember { mutableStateOf("") }
         val k=app.keys
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=12.dp),
             verticalArrangement=Arrangement.spacedBy(16.dp)) {
-            if(k.wb.isNotEmpty()||k.client.isNotEmpty())OrderControls(app)
+            if(k.wb.isNotEmpty()||k.client.isNotEmpty()){
+                ServerStatus(k)
+                OrderControls(app)
+            }
             else Text("Заказы и выкупы · подключите WB или Ozon Seller",style=MaterialTheme.typography.titleMedium)
             Card(colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.secondaryContainer),
                 shape=MaterialTheme.shapes.medium) {

@@ -2895,3 +2895,34 @@ test('Корзина · 14 горизонтальных полос с после
    assert.equal(root.querySelector('strong').textContent,'—')
  }finally{a.w.close()}
 })
+
+test('Сервер Mac · старая версия, задержка источника и автономная копия',async()=>{
+  const {markLiveWidgets}=await import('../web/live-widgets.js')
+  const now=Date.parse('2026-12-28T00:05:00+03:00')
+  const data={wb:{day:'2026-12-28',stamp:now}}
+  const part={at:now-600000,from:'2026-12-26',to:'2026-12-27'}
+  const parts={wbOrders:part,wbStatuses:part,wbReportOrders:part}
+  markLiveWidgets(data,keys,{at:now,offline:true,parts},now)
+  assert.deepEqual(data.server,{at:now,wb:0,ozon:0,offline:true})
+  assert.equal(data.wb.live,undefined)
+  assert.deepEqual(Object.keys(data.server),['at','wb','ozon','offline'])
+})
+test('Сервер Mac · 30 дней, незавершённые дни, отдельные проверки и допустимые поля',async()=>{
+  const {serverSummary}=await import('../web/live-widgets.js')
+  const now=Date.parse('2026-12-31T12:00:00+03:00')
+  const recovery={from:'2026-12-01',to:'2026-12-30',total:30,done:28,complete:true,truncated:true}
+  const server={at:now-5000,wb:now-10000,ozon:0,recovery,extra:'demo'}
+  const summary=()=>serverSummary({at:now,server},now)
+  assert.deepEqual(summary(),{at:server.at,wb:server.wb,ozon:0,offline:false,recovery:{...recovery,complete:false}})
+  recovery.done=30
+  assert.deepEqual(summary().recovery,recovery)
+  recovery.done=31
+  assert.equal(summary().recovery,undefined)
+  recovery.done=1
+  recovery.to='2026-12-31'
+  assert.equal(summary().recovery,undefined)
+  recovery.to='2026-02-30'
+  assert.equal(summary().recovery,undefined)
+  server.wb=now+600000
+  assert.equal(summary().wb,0)
+})
