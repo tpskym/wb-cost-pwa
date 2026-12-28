@@ -15,7 +15,7 @@ export function updateFreshness(root,now=Date.now()){
  for(const item of root.querySelectorAll('.data-freshness[data-updated-at]')){
   const state=freshnessState(item.dataset.updatedAt,now);
   item.dataset.freshnessState=state;
-  item.querySelector('.freshness-reminder').hidden=state!=='stale';
+  item.querySelector('.freshness-reminder').hidden=state!=='stale'||item.hasAttribute('data-refresh-deferred');
  }
 
  const results=root.querySelector('.table-results');
@@ -28,7 +28,7 @@ export function updateFreshness(root,now=Date.now()){
    button.onclick=async()=>{const primary=root.querySelector('#stock-refresh, #orders-refresh, #prices-refresh');if(!primary||primary.disabled||button.disabled)return;button.disabled=true;button.textContent='Обновление…';try{await primary.onclick?.();}finally{button.disabled=!!primary.disabled;button.textContent='Обновить';}};
    alert.append(text,button);results.prepend(alert);
   }
-  const outdated=[...root.querySelectorAll('[data-freshness-state="stale"], [data-freshness-state="missing"]')],labels=[...new Set(outdated.map(item=>item.dataset.freshnessLabel).filter(Boolean))],stale=outdated.length>0;
+  const outdated=[...root.querySelectorAll('[data-freshness-state="stale"], [data-freshness-state="missing"]')].filter(item=>!item.hasAttribute('data-refresh-deferred')),labels=[...new Set(outdated.map(item=>item.dataset.freshnessLabel).filter(Boolean))],stale=outdated.length>0;
   const title=alert.querySelector('.freshness-alert-title'),doc=root.ownerDocument||root,heading=doc.createElement('span');
   heading.className='freshness-alert-heading';heading.textContent=(root.querySelector('#stock-table')?'Остатки WB / Ozon':root.querySelector('#prices-rows')?'Цены WB / Ozon':'Продажи')+(labels.length?' · Обновите: ':' · Пора обновить');title.replaceChildren(heading);
   if(labels.length){const list=doc.createElement('span');list.className='freshness-schemes';labels.forEach((label,index)=>{if(index)list.append(doc.createTextNode(', '));const chip=doc.createElement('span');chip.className='freshness-scheme';chip.textContent=label;list.append(chip);});title.append(list);}

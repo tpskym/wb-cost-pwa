@@ -708,3 +708,82 @@ test('attention count deduplicates orders across item rows and is visible withou
  const source=root.querySelector('#orders-source');source.value='wb-fbs';source.dispatchEvent(new dom.window.Event('input'));assert.equal(root.querySelector('[data-attention-count]').textContent,'1');});
 
 test('sales rows open only their saved article label without API requests or changing orders',async()=>{const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root'),row=(sku,id)=>({source:'wb-fbs',status:'Заказан · ожидает сборки',substatus:'',rawStatus:'new',id,orderId:id,sku,name:sku,orderedAt:date(),quantity:1,price:100,currency:'RUB'}),database={products:[{sku:'first',labelPdf:{data:'data:application/pdf;base64,JVBERi0='}},{sku:'second'}],orderSnapshots:[{source:'wb-fbs',rows:[row('first','a'),row('second','b')]}]},before=structuredClone(database);let opened='',saves=0;mountMarketplaceOrders({root,database,save:()=>saves++,onOpenLabel:sku=>{opened=sku;}});const first=root.querySelector('[data-order-label-sku="first"]'),missing=root.querySelector('[data-order-label-sku="second"]');assert.equal(first.textContent,'Открыть этикетку');assert.equal(first.disabled,false);assert.equal(missing.disabled,true);assert.equal(missing.textContent,'Нет этикетки');first.click();await Promise.resolve();assert.equal(opened,'first');missing.click();await Promise.resolve();assert.equal(opened,'first');assert.equal(saves,0);assert.deepEqual(database,before);dom.window.close();});
+
+test('Продажи · при лимите FBW нет повторного напоминания, после паузы загружается только FBW',async()=>{
+ const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
+ const day=new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Moscow'});
+ const old={source:'wb-fbw',updatedAt:new Date(Date.now()-3600000).toISOString(),from:day,to:day,rows:[]};
+ const database={products:[],orderSnapshots:[old]};
+ const calls=[];
+ let limited=true;
+ const dispose=mountMarketplaceOrders({root,mode:'prepare',database,save:()=>true,requester:async op=>{
+  calls.push(op);
+  if(op==='wbReportOrders'&&limited)throw Object.assign(Error('Лимит WB'),{status:429,retryAfterMs:400});
+  if(op.startsWith('wbReport'))return [];
+  if(op==='wbOrders')return {orders:[],next:0};
+  if(op==='ozonFbo')return {postings:[],has_next:false};
+  return {postings:[],has_next:false};
+ }});
+ try{
+  const $=s=>root.querySelector(s),alert=$('.table-freshness-alert');
+  assert.equal(alert.hidden,false);
+  await $('.freshness-refresh').onclick();
+  assert.equal(database.orderSnapshots.find(s=>s.source==='wb-fbw'),old);
+  assert.equal(alert.hidden,true,$('#orders-progress').textContent);
+  const retry=$('.orders-limits button');
+  assert.equal(retry.disabled,true);
+  assert.match($('.orders-limits').textContent,/WB · FBW.*Лимит WB до .*МСК.*сохранённые/);
+  const filter=$('#orders-source');
+  filter.value='wb-fbs';filter.oninput();
+  assert.equal($('.orders-limits').hidden,true);
+  filter.value='all';filter.oninput();
+  assert.equal($('.orders-limits').hidden,false);
+  calls.length=0;
+  await retry.onclick();
+  assert.deepEqual(calls,[]);
+  limited=false;
+  await new Promise(resolve=>setTimeout(resolve,450));
+  assert.equal(retry.disabled,false);
+  await retry.onclick();
+  assert.deepEqual(calls,['wbReportOrders','wbReportSales']);
+  assert.equal($('.orders-limits').hidden,true);
+  assert.equal(alert.hidden,true);
+  assert.notEqual(database.orderSnapshots.find(s=>s.source==='wb-fbw'),old);
+ }finally{dispose();dom.window.close();}
+});
+
+test('Продажи · общая кнопка во время лимита не повторяет статистику через цены FBS',async()=>{
+ const dom=new JSDOM('<div id="root"></div>'),root=dom.window.document.querySelector('#root');
+ const calls=[],database={products:[],orderSnapshots:[]};
+ const dispose=mountMarketplaceOrders({root,mode:'prepare',database,save:()=>true,requester:async op=>{
+  calls.push(op);
+  if(op==='wbOrders')return {orders:[{id:19,article:'demo',rid:'demo-id',createdAt:new Date(Date.now()-1000).toISOString(),convertedPrice:30000,convertedCurrencyCode:643}],next:0};
+  if(op==='wbStatuses')return {orders:[{id:19,wbStatus:'sold'}]};
+  if(op==='wbReportOrders')throw Object.assign(Error('Лимит WB'),{status:429,retryAfter:180});
+  return {postings:[],has_next:false};
+ }});
+ try{
+  const load=root.querySelector('#orders-refresh');
+  await load.onclick();
+  assert.equal(calls.filter(op=>op==='wbReportOrders').length,1);
+  calls.length=0;
+  await load.onclick();
+  assert.ok(calls.includes('wbOrders'));
+  assert.ok(!calls.includes('wbReportOrders'));
+  assert.equal(root.querySelector('.orders-limits button').disabled,true);
+  assert.equal(root.querySelector('.table-freshness-alert').hidden,true);
+ }finally{dispose();dom.window.close()}
+});
+test('WB · при 429 статистика заказов ждёт локальную минуту и более длинное ограничение площадки',async()=>{
+ for(const seconds of [5,180]){
+  let count=0;
+  const read=()=>orderRequest('wbReportOrders',{wbToken:'demo-'+seconds},{},async()=>{
+   count++;
+   return new Response('',{status:429,headers:{'X-Ratelimit-Retry':String(seconds),'Retry-After':'4'}});
+  });
+  const expected=Math.max(seconds,61)*1000;
+  await assert.rejects(read(),err=>err.status===429&&err.retryAfterMs===expected);
+  await assert.rejects(read(),err=>err.status===429&&err.retryAfterMs>expected-2000);
+  assert.equal(count,1);
+ }
+});

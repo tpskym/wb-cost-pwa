@@ -4,7 +4,7 @@ import {orderScope,serverAvailable,applyLivePhotos,readLiveWB,readLivePostings,l
 import {printActionIcon} from './print-action-controls.js?v=0.2.392';
 import {openStockLabelDialog} from './product-labels.js?v=0.2.429';
 import {skuCopyButton} from './sku-copy.js?v=0.2.392';
-import {renderFreshness,mountFreshness} from './data-freshness.js?v=0.2.392';
+import {renderFreshness,mountFreshness} from './data-freshness.js?v=0.2.594';
 import {marketRequest} from './marketplace-api.js?v=0.2.392';
 import {tableProductPhoto,bindTablePhotos,enrichRowPhotos} from './marketplace-metrics.js?v=0.2.392';
 import {redact} from './marketplace-api.js?v=0.2.392';
@@ -21,6 +21,10 @@ const routes={
  ozonFboGet:['ozon','POST','https://api-seller.ozon.ru/v2/posting/fbo/get','Posting FBO']
 };
 const lastRequest=new Map();
+function waitForRetry(value,now){
+ const ms=Number.isFinite(Number(value))?Number(value)*1000:Date.parse(value)-now;
+ return Number.isFinite(ms)&&ms>0?ms:0;
+}
 const fetchWithSignal=signal=>(url,options)=>fetch(url,{
  ...options,signal:AbortSignal.any([signal,options.signal].filter(Boolean))
 });
@@ -37,7 +41,9 @@ export async function orderRequest(operation,credentials,body={},fetcher=fetch,c
   if(copy!==undefined)return copy;
  }
  const limited=error=>{if(desktopFirst())error.noRetry=true;throw error;};
- if(operation.startsWith('wbReport')){const stamp=lastRequest.get(operation+key)||0;const retryAfterMs=stamp+61000-Date.now();if(retryAfterMs>0)return limited(Object.assign(Error('Лимит WB: повторите чтение этого отчёта через минуту.'),{status:429,retryAfterMs}));lastRequest.set(operation+key,Date.now());}
+ // The Android bundler removes the local guard; its transport owns the deadline.
+ let pauseReport;
+ if(operation.startsWith('wbReport')){const stamp=lastRequest.get(operation+key)||0;pauseReport=until=>lastRequest.set(operation+key,until);const now=Date.now();if(stamp>now)return limited(Object.assign(Error('Лимит WB. Повторите чтение отчёта позже.'),{status:429,retryAfterMs:stamp-now}));pauseReport(now+61000);}
  const url=new URL(address);
  if(method==='GET')for(const [name,value] of Object.entries(body))url.searchParams.set(name,String(value));
  const marketplace=market==='wb'?'WB':'Ozon';
@@ -54,9 +60,12 @@ export async function orderRequest(operation,credentials,body={},fetcher=fetch,c
   if(error.name==='AbortError')throw error;
   throw Error('Не удалось подключиться к API '+marketplace+' ('+url.hostname+').');
  }
- if(response.status===429&&operation==='wbReportSales'){
-  const retryAfter=response.headers?.get('X-Ratelimit-Retry')||response.headers?.get('Retry-After');
-  return limited(Object.assign(Error('WB ограничил частоту запросов выкупов. Повторите позже.'),{status:429,retryAfter,retryAfterMs:Math.max(61000,Number(retryAfter)*1000||0)}));
+ if(response.status===429&&operation.startsWith('wbReport')){
+  const now=Date.now();
+  const retryAfterMs=Math.max(61000,...['X-Ratelimit-Retry','Retry-After'].map(name=>waitForRetry(response.headers?.get(name),now)));
+  pauseReport?.(now+retryAfterMs);
+  const title=operation==='wbReportSales'?'выкупов':'заказов';
+  return limited(Object.assign(Error('WB ограничил частоту запросов '+title+'. Повторите позже.'),{status:429,retryAfter:Math.ceil(retryAfterMs/1000),retryAfterMs}));
  }
  if(response.status===429)return limited(Object.assign(Error('API '+marketplace+' · HTTP 429. Лимит запросов. Повторите позже.'),{status:429,retryAfter:response.headers?.get('Retry-After')||response.headers?.get('X-Ratelimit-Retry')}));
  if(!response.ok)throw Error('API '+marketplace+' · HTTP '+response.status+'. Доступ «'+role+'».'+
@@ -1108,6 +1117,67 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
   $('.table-rail-intro h2').textContent='Подготовка заказов';
   $('.table-rail-intro p').textContent='Отметки печати сохраняются на этом устройстве. Принтеры можно добавить в «Расходах».';
  }
+ // A rejected read does not advance the snapshot clock. Keep its reason
+ // next to the results instead of inviting an immediate identical request.
+ const limits=new Map();
+ let retrySource,limitTimer;
+ function showLimits(){
+  if(mode!=='prepare')return;
+  clearTimeout(limitTimer);
+  const selected=$('#orders-source').value;
+  const panel=$('.orders-limits');
+  const current=Date.now();
+  let next=Infinity;
+  for(const [id,entry] of limits){
+   const visible=selected==='all'||selected===id;
+   entry.line.hidden=!visible;
+   if(!visible)continue;
+   const paused=current<entry.until;
+   entry.button.disabled=refreshButton.disabled||paused;
+   entry.label.textContent=orderSources[id]+' · '+(paused?'Лимит WB до '+entry.time+' МСК':'Можно повторить загрузку')+
+    (database.orderSnapshots.some(s=>s.source===id)?' · показаны сохранённые данные':' · данные не загружены');
+   if(paused)next=Math.min(next,entry.until);
+  }
+  panel.hidden=![...limits.values()].some(e=>!e.line.hidden);
+  for(const item of root.querySelectorAll('#orders-sync-status [data-freshness-label]')){
+   item.toggleAttribute('data-refresh-deferred',[...limits.keys()].some(id=>orderSources[id]===item.dataset.freshnessLabel));
+  }
+  if(Number.isFinite(next)){
+   limitTimer=setTimeout(()=>{if(root.isConnected)showLimits();},Math.min(next-current,2147483647));
+   limitTimer.unref?.();
+  }
+ }
+ function clearLimit(id){
+  limits.get(id)?.line.remove();
+  limits.delete(id);
+ }
+ function recordLimit(id,error){
+  if(mode!=='prepare'||!id.startsWith('wb-')||error.status!==429)return;
+  const current=Date.now(),retry=error.retryAfter;
+  const header=waitForRetry(retry,current);
+  const delay=Math.max(Number(error.retryAfterMs)||0,header||0);
+  const until=current+(Number.isFinite(delay)&&delay>0?delay:61000);
+  const time=new Date(until).toLocaleTimeString('ru-RU',{timeZone:'Europe/Moscow',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  clearLimit(id);
+  const doc=root.ownerDocument,line=doc.createElement('div'),label=doc.createElement('span'),button=doc.createElement('button');
+  button.type='button';
+  button.textContent='Повторить '+orderSources[id];
+  button.onclick=()=>{
+   if(button.disabled||refreshButton.disabled||Date.now()<until||line.hidden)return;
+   retrySource=id;
+   try{return refreshButton.onclick();}finally{retrySource=null;}
+  };
+  line.append(label,button);
+  $('.orders-limits').append(line);
+  limits.set(id,{line,label,button,until,time});
+ }
+ if(mode==='prepare'){
+  const panel=root.ownerDocument.createElement('div');
+  panel.className='orders-limits';
+  panel.hidden=true;
+  panel.setAttribute('role','status');
+  $('#orders-progress').before(panel);
+ }
  const attentionButton=$('#orders-attention');
  function syncActionStatusFilters(available){
   for(const market of ['wb','ozon']){
@@ -1144,6 +1214,7 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
  updateChartPeriods();
  onChartData?.({snapshots,rows:all,coverage:chartCoverage,hasProcessingDates});
  }
+ showLimits();
  if(mode==='report'){mountFreshness(root);return;}
  const available=database.orderSnapshots.flatMap(s=>s.rows),statusRoot=$('#orders-status');
  if(actionOnly)syncActionStatusFilters(available);
@@ -1195,6 +1266,7 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
   const earliest=new Date(Date.parse(to)-89*86400000).toISOString().slice(0,10);
   const selection=$('#orders-source').value;
   const sources=selection==='all'?Object.keys(orderSources):[selection];
+  if(retrySource)sources.splice(0,sources.length,retrySource);
   const plans=new Map(sources.map(id=>{
    const saved=database.orderSnapshots.find(snapshot=>snapshot.source===id);
    return [id,{saved,...orderRefreshRange(saved,id,firstFrom,to,earliest)}];
@@ -1222,6 +1294,7 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
   const {signal}=refreshController;
   const fetcher=fetchWithSignal(signal);
   refreshButton.disabled=true;
+  showLimits();
   status.textContent='Запрашиваем заказы…';
   const progress=(id,message)=>{
    if(signal.aborted||!root.isConnected)return;
@@ -1237,6 +1310,8 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
   let wbOrdersReport;
   const readWBOrdersReport=()=>{
    if(!wbOrdersReport){
+    const pause=limits.get('wb-fbw');
+    if(pause?.until>Date.now())return Promise.reject(Object.assign(Error('Лимит WB до '+pause.time+' МСК'),{status:429,retryAfterMs:pause.until-Date.now()}));
     const dateFrom=wbReportFrom+'T00:00:00.000';
     wbOrdersReport=Promise.resolve().then(()=>request('wbReportOrders',{dateFrom,flag:0})).then(checkedWBReport);
    }
@@ -1255,6 +1330,10 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
     const market=id.startsWith('wb-')?'wb':'ozon';
     if(signal.aborted||!root.isConnected)return;
     try{
+     if(limits.get(id)?.until>Date.now()){
+      progress(id,orderSources[id]+' · ожидаем снятия лимита WB');
+      continue;
+     }
      const {saved,from,limited,gap}=plans.get(id);
      const period=orderPeriod(from,to,clickedAt.getTime());
      if(!requester)period.credentials=credentials;
@@ -1309,6 +1388,7 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
        throw error;
       }
       if(signal.aborted||!root.isConnected)return;
+      clearLimit(id);
       loaded.push({snapshot,refreshed});
       const dates=chartDate(from)+(from===to?'':' — '+chartDate(to));
       const windowNote=limited?' · начало ограничено 90 днями · прежние заказы сохранены':'';
@@ -1320,6 +1400,8 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
      saves=persist.catch(()=>{});
      await persist;
     }catch(error){
+     clearLimit(id);
+     recordLimit(id,error);
      const saved=database.orderSnapshots.some(old=>old.source===id);
      progress(id,orderSources[id]+' · '+redact(error.message,credentials)+(saved?' · показаны сохранённые данные':''));
     }
@@ -1345,6 +1427,7 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
   }finally{
    refreshController=null;
    refreshButton.disabled=false;
+   if(mode==='prepare'&&root.isConnected){showLimits();mountFreshness(root);}
    const evidence=liveEvidence(credentials);
 
    if(evidence.notice)status.textContent=[status.textContent,evidence.notice].filter(Boolean).join('\n');
@@ -1360,6 +1443,7 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
  draw();
  const stopPrinters=mode==='prepare'?watchPrinters(database,draw):null;
  return ()=>{
+  clearTimeout(limitTimer);
   stopPrinters?.();
   stopChartAnimation();
   chartResize?.disconnect();

@@ -1,5 +1,5 @@
 import {mountBuyouts,orderTrend} from './buyout-report.js?v=0.2.546';
-import {mountMarketplaceOrders} from './marketplace-orders.js?v=0.2.578';
+import {mountMarketplaceOrders} from './marketplace-orders.js?v=0.2.594';
 import {calculateManual} from './calc.js?v=0.2.430';
 const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const rub=value=>value===null?'—':new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'}).format(value),round=value=>Math.round((value+Number.EPSILON)*100)/100;

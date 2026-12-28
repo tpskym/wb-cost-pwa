@@ -2145,3 +2145,5 @@ dialog.backup-result{width:min(510px,calc(100vw - 28px));background:#fff;color:#
   .expense-switch button,.printer-actions button {flex-grow:1}
   .printer-fields input {font-size:16px}
 }
+.marketplace-orders .orders-limits>div:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;margin:0 0 12px;padding:8px 14px;border:1px solid #dfe5d8;border-radius:12px;background:#f7f9f4;color:#485c46;font-size:14px}
+.marketplace-orders .orders-limits button{min-height:44px;padding:8px 14px;border-radius:12px;font-size:14px}
