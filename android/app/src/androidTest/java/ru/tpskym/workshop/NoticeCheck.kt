@@ -12,6 +12,7 @@ import org.json.JSONObject
 
 /** Isolated emulator-only smoke test. Never import or write production credentials. */
 class NoticeCheck: Instrumentation() {
+    private var updateScroll=false
     private var releaseMode:String?=null
     private var campaignsOnly=false
     private var funnelOnly=false
@@ -26,6 +27,7 @@ class NoticeCheck: Instrumentation() {
     private var updatesOnly=false
     private var updatesBlocked=false
     override fun onCreate(arguments:Bundle?){
+        updateScroll=arguments?.getString("mode")=="updateScroll"
         releaseMode=arguments?.getString("mode")?.takeIf{it=="release"||it=="releaseBlocked"}
         statusPreview=arguments?.getString("mode")=="server"
         funnelOnly=arguments?.getString("mode")=="funnel"
@@ -243,6 +245,89 @@ class NoticeCheck: Instrumentation() {
         capture("funnelCollapsed")
     }
 
+    // Synthetic, account-scoped server state expands after the initial layout.
+    private fun checkUpdateScroll(app:Workshop) {
+        check(app.packageName.endsWith(".debug"))
+        val now=System.currentTimeMillis()
+        val keys=Keys(wb="fixture-$now",client="17",ozon="example")
+        val today=java.time.LocalDate.now(java.time.ZoneId.of("Europe/Moscow"))
+        val denied=java.util.concurrent.atomic.AtomicBoolean()
+        URL.setURLStreamHandlerFactory{protocol->
+            if(protocol!="https")null else object:URLStreamHandler(){
+                override fun openConnection(url:URL):URLConnection=object:HttpURLConnection(url){
+                    override fun connect(){}
+                    override fun disconnect(){}
+                    override fun usingProxy()=false
+                    override fun getResponseCode():Int{
+                        if(url.toString()=="https://api.github.com/repos/$repo/releases?per_page=100&page=1")return 200
+                        if(!liveReadAllowed(url.toString(),requestMethod,""))denied.set(true)
+                        return 404
+                    }
+                    override fun getInputStream()="[]".byteInputStream()
+                }
+            }
+        }
+        fun tap()=Intent(app,MainActivity::class.java).setAction(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("androidVersion","1.5.1")
+        fun capture(name:String,vararg required:String){
+            Thread.sleep(800)
+            val bounds=mutableMapOf<String,android.graphics.Rect>()
+            fun walk(node:android.view.accessibility.AccessibilityNodeInfo){
+                if(node.isVisibleToUser && node.text!=null){
+                    val rect=android.graphics.Rect()
+                    node.getBoundsInScreen(rect)
+                    if(!rect.isEmpty)bounds[node.text.toString()]=rect
+                }
+                for(i in 0 until node.childCount)node.getChild(i)?.let(::walk)
+            }
+            val until=android.os.SystemClock.elapsedRealtime()+3500
+            do {
+                Thread.sleep(150)
+                bounds.clear()
+                uiAutomation.rootInActiveWindow?.let(::walk)
+            }while(required.any{it !in bounds} && android.os.SystemClock.elapsedRealtime()<until)
+            val shot=checkNotNull(uiAutomation.takeScreenshot())
+            File(app.cacheDir,"$name.png").outputStream().use{out->shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out)}
+            shot.recycle()
+            for(text in required)check(bounds.containsKey(text)){"$name missing $text"}
+            if(required.contains("Обновление")){
+                check(bounds.getValue("Обновление").bottom<bounds.getValue("Проверить обновления").top)
+                check(bounds.getValue("Проверить обновления").bottom<bounds.getValue("Открыть выпуски на GitHub").top)
+            }
+        }
+        val update=arrayOf("Обновление","Установлена версия "+BuildConfig.VERSION_NAME,
+            "Проверить обновления","Открыть выпуски на GitHub")
+        runOnMainSync{app.keys=keys;app.tab=0}
+        startActivitySync(tap())
+        capture("updateCold",*update)
+        val server=JSONObject().put("at",now).put("wb",now-1000).put("ozon",now)
+            .put("recovery",JSONObject().put("done",42).put("total",60).put("from",today.minusDays(60).toString())
+                .put("to",today.minusDays(1).toString()).put("complete",false).put("truncated",true))
+        saveSnapshot(app,keys.space,JSONObject().put("server",server).toString(),scoped=true)
+        Thread.sleep(5400)
+        capture("updateExpanded",*update)
+        val display=app.resources.displayMetrics
+        repeat(5){
+            val x=display.widthPixels/2
+            val command="input swipe $x ${display.heightPixels/4} $x ${display.heightPixels*3/4} 240"
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(uiAutomation.executeShellCommand(command)).use{it.readBytes()}
+            Thread.sleep(300)
+        }
+        capture("updateScrolled","Сервер Mac","Восстановление · 42 из 60 дн.")
+        app.startActivity(tap())
+        capture("updateRepeat",*update)
+        runOnMainSync{app.navigate(0)}
+        capture("updateSales","Продажи")
+        app.startActivity(tap())
+        capture("updateWarm",*update)
+        runOnMainSync{app.navigate(0)}
+        Thread.sleep(500)
+        runOnMainSync{app.navigate(2)}
+        capture("updateOrdinary","Сервер Mac")
+        check(!denied.get())
+    }
+
     private fun checkRelease(app:Workshop,blocked:Boolean){
         check(app.packageName.endsWith(".debug"))
         // Instrumentation starts concurrently with Application.onCreate on a cold launch.
@@ -443,6 +528,11 @@ class NoticeCheck: Instrumentation() {
             val app=targetContext.applicationContext as Workshop
             buyoutMode?.let{mode->
                 result.putString("result","PASS "+checkBuyoutWidget(app,mode=="buyoutsOffline"))
+                return@runCatching
+            }
+            if(updateScroll){
+                checkUpdateScroll(app)
+                result.putString("result","PASS update block visible cold, delayed server recovery, drag, repeated tap, warm and ordinary navigation")
                 return@runCatching
             }
             releaseMode?.let{mode->

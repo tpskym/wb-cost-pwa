@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -334,13 +335,18 @@ class MainActivity: ComponentActivity() {
         var error by remember { mutableStateOf("") }
         val k=app.keys
         val scroll=rememberScrollState()
-        LaunchedEffect(showUpdates,scroll.maxValue){
-            if(showUpdates && scroll.maxValue!=Int.MAX_VALUE){
-                scroll.scrollTo(scroll.maxValue)
+        // UpdateSettings is the last card. Measure the viewport from that edge
+        // on notification entry so async server details cannot push it away.
+        // Consume each tap once. A drag remains under the user's control.
+        var fromUpdate by rememberSaveable { mutableStateOf(showUpdates) }
+        LaunchedEffect(showUpdates){
+            if(showUpdates){
+                fromUpdate=true
+                scroll.scrollTo(0)
                 showUpdates=false
             }
         }
-        Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(horizontal=16.dp,vertical=12.dp),
+        Column(Modifier.fillMaxWidth().verticalScroll(scroll,reverseScrolling=fromUpdate).padding(horizontal=16.dp,vertical=12.dp),
             verticalArrangement=Arrangement.spacedBy(16.dp)) {
             if(k.wb.isNotEmpty()||k.client.isNotEmpty()){
                 ServerStatus(k)

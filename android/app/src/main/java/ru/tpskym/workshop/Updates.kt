@@ -365,7 +365,8 @@ class UpdateWorker(c:Context,p:WorkerParameters):Worker(c,p){
     val busy=Updates.active
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            Text("Версия "+BuildConfig.VERSION_NAME,style=MaterialTheme.typography.titleLarge)
+            Text("Обновление",style=MaterialTheme.typography.titleLarge)
+            Text("Установлена версия "+BuildConfig.VERSION_NAME,style=MaterialTheme.typography.bodyMedium)
             if(transfer!=null){
                 Text("Загрузка Мастерской "+transfer.version,style=MaterialTheme.typography.titleMedium)
                 val percent=transfer.percent
