@@ -551,25 +551,34 @@ async function syncFinance(orders,started,yesterday,needed,finance,week){
 // general sales form for a single widget. The scheduler retains its own cycle.
 // The launcher needs the live week, never the monthly return search.
 // Merge after the last await so a concurrent history write cannot be lost.
-async function manualBuyouts(token='manual-buyouts'){
-  const started=Date.now(),today=dayKey(new Date(started)),from=shiftDay(today,-6)
-  const ids=[keys.wbToken&&'wb-buyouts',...(keys.ozonKey?['ozon-money','ozon-today','ozon-week']:[])].filter(Boolean)
+function buyoutIds(){
+  return [keys.wbToken&&'wb-buyouts',...(keys.ozonKey?['ozon-money','ozon-today','ozon-week']:[])].filter(Boolean)
+}
+async function loadWidgetWeek(recent){
+  const today=dayKey(new Date()),from=shiftDay(today,-6),ids=buyoutIds()
   const account=Android.liveKey?.()
+  const owner=pushWeek
+  const current=()=>owner===pushWeek&&account===Android.liveKey?.()
+  let applied
   try{
     if(!account)throw Error('missing')
-    const remote=await readLive(keys,true)
+    const remote=await readLive(keys,!recent)
+    if(!current())return
     if(!remote||remote.offline)throw Error('offline')
+    if(recent?.has(remote)){applied=remote;return}
     let sales
     if(keys.wbToken){
       const scoped=orderScope(keys,{read:()=>remote})
       try{sales=await readLiveWB('wbReportSales',scoped,{dateFrom:from,flag:0})}catch{}
     }
-    if(Android.liveKey?.()!==account||peekLive()!==remote)return
+    if(!current()||peekLive()!==remote)return
     if(dayKey(new Date())!==today)throw Error('busy')
     const changes={}
+    let complete=true
     if(keys.wbToken){
       const report=sales&&sales.length<80000&&wbBuyouts(sales,today,from,db.wbBuyouts)
       if(report)changes.wbBuyouts=report
+      else complete=false
       widgetResult('wb-buyouts',report?null:Error('empty'))
     }
     if(keys.ozonKey){
@@ -579,6 +588,7 @@ async function manualBuyouts(token='manual-buyouts'){
       const next=mergeOzonDays(rows)
       if(next)changes.ozonAnalytics=next
       const dates=new Set(rows.map(d=>d.date))
+      if(dates.size!==7)complete=false
       widgetResult('ozon-week',dates.size===7?null:Error('empty'))
       widgetResult('ozon-money',dates.has(financeDay(today))?null:Error('empty'))
       widgetResult('ozon-today',dates.has(today)?null:Error('empty'))
@@ -587,18 +597,55 @@ async function manualBuyouts(token='manual-buyouts'){
       if(!Android.save(JSON.stringify({...db,...changes})))throw Error('storage')
       Object.assign(db,changes)
     }
+    if(complete)applied=remote
   }catch(error){
-    for(const id of ids)widgetResult(id,error)
+    if(current())for(const id of ids)widgetResult(id,error)
   }finally{
-    try{
-      if(account===Android.liveKey?.()){
-        const data=snapshot(db,keys)
-        markLiveWidgets(data,keys,peekLive())
-        Android.snapshot(JSON.stringify(data))
-        if(!Android.inBackground?.())purchases?.draw()
-      }
-    }finally{Android.finished(started,widgetRetrySeconds(ids),token)}
+    if(current()&&!recent?.has(applied)){
+      const data=snapshot(db,keys)
+      markLiveWidgets(data,keys,peekLive())
+      Android.snapshot(JSON.stringify(data))
+      if(!Android.inBackground?.())purchases?.draw()
+    }
   }
+  return applied
+}
+
+// Share the push read and the commit, not the longer orders/history job.
+// A second push always gets a new document. Only successful push results
+// are reusable for a brief tap, never a failure or another account's data.
+let pushWeek
+const pendingTaps=new Set()
+function beginPushWeek(){
+  const task={done:false}
+  pushWeek=task
+  // A tap can precede the delayed push worker. Its old read has been
+  // invalidated by resetLive; hand off without waiting for its timeout.
+  for(const wake of pendingTaps)wake()
+  task.pending=loadWidgetWeek().then(remote=>{
+    if(remote&&remote===peekLive()){
+      task.at=Date.now()
+      task.day=remote.today
+      task.applied=new WeakSet([remote])
+    }
+  }).finally(()=>{task.done=true})
+  return task.pending
+}
+async function manualBuyouts(token='manual-buyouts'){
+  const started=Date.now(),task=pushWeek
+  try{
+    if(task&&!task.done)await task.pending
+    else{
+      const age=started-task?.at
+      const reuse=age>=0&&age<10000&&task.day===dayKey(new Date(started))&&task.applied.has(peekLive())
+      let wake
+      const superseded=new Promise(resolve=>{wake=resolve})
+      pendingTaps.add(wake)
+      try{await Promise.race([loadWidgetWeek(reuse?task.applied:null),superseded])}
+      finally{pendingTaps.delete(wake)}
+    }
+    if(pushWeek!==task&&pushWeek)await pushWeek.pending
+  }finally{Android.finished(started,widgetRetrySeconds(buyoutIds()),token)}
 }
 function sync(worker=false,diagnostic=false,scope='',manual=false,token){
   if(firebaseOnly&&manual&&scope==='buyouts')return manualBuyouts(token)
@@ -639,6 +686,7 @@ function sync(worker=false,diagnostic=false,scope='',manual=false,token){
     const saved=db.orderSnapshots.find(s=>s.source===id)
     return !!saved?.resumeFrom&&(scope!=='combined'||saved.from>shiftDay(today,-6))
   }
+  const push=liveOnly&&firebaseOnly?beginPushWeek():null
   const orders=!wantsOrders?Promise.resolve():scope||background?
     backgroundOrders(withFinance,scope,orderIds.filter(needsOrders),onlyOrders):pollOrders()
   // The cart only needs Performance when the seller API cannot provide carts.
@@ -649,7 +697,7 @@ function sync(worker=false,diagnostic=false,scope='',manual=false,token){
   const advertising=wantsAds?afterOrders(ads):null
   const cart=wantsCart?afterOrders(()=>syncCart(db,keys,commit,widgetResult,week=>campaignWeek(week,ads()),
     ['wb','ozon'].filter(m=>needed(m+'-cart')))):null
-  const money=withFinance||week||buyoutCheck?afterOrders(()=>syncFinance(orders,started,yesterday,needed,withFinance,week)):null
+  const money=push??(withFinance||week||buyoutCheck?afterOrders(()=>syncFinance(orders,started,yesterday,needed,withFinance,week)):null)
   syncing=Promise.allSettled([orders,advertising,cart,money]).then(results=>{
     if(results[0].status==='rejected')for(const id of orderIds)widgetResult(id,results[0].reason)
     if(results[1].status==='rejected'&&results[1].reason.message!=='partial')widgetResult('ads',results[1].reason)

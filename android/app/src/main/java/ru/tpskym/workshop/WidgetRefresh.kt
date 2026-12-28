@@ -18,18 +18,21 @@ internal fun widgetScope(index:Int):String=when(index){
 
 internal data class RefreshState(
     val token:String="",val start:Long=0,val visibleSince:Long=0,
-    val loading:Boolean=false,val problem:String=""
+    val loading:Boolean=false,val problem:String="",val direct:ReportRun?=null
 )
 
 internal object WidgetFeedback {
     private val states=mutableMapOf<Int,RefreshState>()
     @Volatile var writeFailed=false
     @Synchronized fun state(id:Int)=states[id]?:RefreshState()
-    @Synchronized fun begin(id:Int,token:String,start:Long,visibleSince:Long):Boolean{
+    @Synchronized fun begin(id:Int,token:String,start:Long,visibleSince:Long,direct:ReportRun?=null):Boolean{
         if(state(id).loading)return false
-        states[id]=RefreshState(token,start,visibleSince,true)
+        states[id]=RefreshState(token,start,visibleSince,true,direct=direct)
         return true
     }
+    // Retain a completed latch until the matching worker observes the outcome.
+    // The next tap, deletion or account change drops it.
+    @Synchronized fun direct(id:Int,token:String)=states[id]?.takeIf{it.token==token}?.direct
     @Synchronized fun finish(id:Int,token:String,problem:String):Boolean {
         val old=state(id)
         if(old.token!=token||!old.loading)return false

@@ -53,6 +53,24 @@ class WidgetStatusTest {
             assertEquals("Ошибка записи",widgetStatus(false,true,1,true,false,false,"",1,"",true))
         }finally{WidgetFeedback.reset()}
     }
+    @Test fun pushBusyWorkerJoinsTheTapEvenAfterCompletion(){
+        try{
+            val run=ReportRun(scope="buyouts",manualBuyouts=true)
+            check(WidgetFeedback.begin(4,"tap",10,10,run))
+            check(!WidgetFeedback.begin(4,"duplicate",11,11))
+            check(WidgetFeedback.direct(4,"tap")===run)
+            check(WidgetFeedback.direct(5,"tap")==null)
+            run.finish(65)
+            check(WidgetFeedback.finish(4,"tap",""))
+            val late=checkNotNull(WidgetFeedback.direct(4,"tap"))
+            assertEquals(0L,late.done.count)
+            assertEquals(65,late.retrySeconds)
+            check(WidgetFeedback.begin(4,"next",12,12,ReportRun()))
+            check(WidgetFeedback.direct(4,"tap")==null)
+            WidgetFeedback.reset()
+            check(WidgetFeedback.direct(4,"next")==null)
+        }finally{WidgetFeedback.reset()}
+    }
     @Test fun eachProviderRequestsOnlyItsSource(){
         assertEquals("ads sales wb ozon sales wb ozon sales wb ozon today cart combined ads finance current previous buyouts",
             (0..17).joinToString(" "){widgetScope(it)})

@@ -3486,3 +3486,67 @@ test('Направление · в другом кабинете, при кон�
  assert.equal(get([r]),r.regionName)
  for(const rows of [[],[r,{...r,regionName:'Другой край'}],[{...r,srid:''}],[{...r,supplierArticle:'other'}],[{...r,regionName:'ул. Тестовая'}]])assert.equal(get(rows),undefined)
 })
+
+test('Выкупы после пуша · нажатие во время и сразу после загрузки без второго GET, следующий пуш обновляет',async()=>{
+ const {bridge,db,response,at}=liveFixture({},parts=>{
+   parts.ozonDays.rows[0].buyouts=[{sku:'333',quantity:2,paid:13500}]
+ })
+ const a=open(db,()=>response,bridge)
+ try{
+   const done=[],w=a.w
+   w.Android.finished=(start,delay,token)=>done.push(token)
+   const tap=token=>w.mobile.sync(true,false,'buyouts',true,token)
+   await Promise.all([w.mobile.sync(true,false,'live'),tap('manual-buyouts-a')])
+   await tap('manual-buyouts-b')
+   assert.equal(a.requests.length,1)
+   assert.equal(a.data.buyouts.today,3)
+   assert.equal(a.data.buyouts.stamp,at)
+   assert.deepEqual(done.sort(),['live','manual-buyouts-a','manual-buyouts-b'])
+   await w.mobile.sync(true,false,'live')
+   assert.equal(a.requests.length,2)
+   w.mobile.invalidateLive()
+   await tap('manual-buyouts-c')
+   assert.equal(a.requests.length,3)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Выкупы после пуша · сбой не кешируется как успешное обновление',async()=>{
+ const {bridge,db,response}=liveFixture()
+ let online=false
+ const a=open(db,()=>online?response:null,bridge)
+ try{
+   await a.w.mobile.sync(true,false,'live')
+   online=true
+   await a.w.mobile.sync(true,false,'buyouts',true,'manual-buyouts-r')
+   assert.equal(a.data.buyouts.today,1)
+   assert.equal(a.requests.length,2)
+   assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+test('Выкупы после пуша · запоздалый ответ ручной загрузки не затирает успех и не держит индикатор',async()=>{
+ const x=liveFixture(),a=open(x.db,()=>x.response,x.bridge),w=a.w
+ try{
+  let release,n=0
+  const done=[]
+  w.Android.finished=(st,delay,token)=>done.push([token,delay])
+  const first=new Promise(resolve=>{
+    w.Android.request=(id,url,method)=>{
+      assert.equal(method,'GET')
+      const reply=()=>w.answer(id,{status:200,body:JSON.stringify(x.response)})
+      if(++n===1){release=reply;resolve()}else setTimeout(reply,5)
+    }
+  })
+  const tap=w.mobile.sync(true,false,'buyouts',true,'tap')
+  await first
+  await w.mobile.sync(true,false,'live')
+  const stopped=done.some(([token])=>token==='tap')
+  release()
+  await tap
+  await new Promise(resolve=>setTimeout(resolve,25))
+  assert.equal(a.data.buyouts.today,1)
+  assert.equal(a.data.buyouts.reason,'')
+  assert.deepEqual(done.sort(),[['live',0],['tap',0]])
+  assert.ok(stopped)
+  assert.equal(n,2)
+ }finally{w.close()}
+})

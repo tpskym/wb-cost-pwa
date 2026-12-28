@@ -41,7 +41,7 @@ class NoticeCheck: Instrumentation() {
         liveOnly=orderTimes||campaignsOnly||funnelOnly||statusPreview||arguments?.getString("mode")=="live"
         navigationOnly=arguments?.getString("mode")=="navigation"
         iconsOnly=arguments?.getString("mode")=="icons"
-        buyoutMode=arguments?.getString("mode")?.takeIf{it=="buyoutsOffline"||it=="buyoutsSlow"}
+        buyoutMode=arguments?.getString("mode")?.takeIf{it in setOf("buyoutsOffline","buyoutsSlow","buyoutsPush","buyoutsBusy")}
         workerOnly=arguments?.getString("mode")=="worker"
         financeOnly=arguments?.getString("mode")=="finance"
         filesOnly=arguments?.getString("mode")=="files"
@@ -748,7 +748,10 @@ class NoticeCheck: Instrumentation() {
     }
 
     // Workshop15 only. The test runner grants widget binding to the debug app temporarily.
-    private fun checkBuyoutWidget(app:Workshop,offline:Boolean):String {
+    private fun checkBuyoutWidget(app:Workshop,mode:String):String {
+        val offline=mode=="buyoutsOffline"
+        val push=mode=="buyoutsPush"
+        val busy=mode=="buyoutsBusy"
         check(app.packageName.endsWith(".debug"))
         val cm=app.getSystemService(android.net.ConnectivityManager::class.java)
         val now=System.currentTimeMillis()
@@ -770,10 +773,11 @@ class NoticeCheck: Instrumentation() {
                             denied.set(true)
                             return 403
                         }
-                        if(attempts.incrementAndGet()==2)gate.await(40,TimeUnit.SECONDS)
+                        val attempt=attempts.incrementAndGet()
+                        if((push&&attempt==1)||(mode=="buyoutsSlow"&&attempt==2))gate.await(40,TimeUnit.SECONDS)
                         return 200
                     }
-                    override fun getInputStream()=(if(attempts.get()==1)previousResponse else response).byteInputStream()
+                    override fun getInputStream()=(if(!push&&!busy&&attempts.get()==1)previousResponse else response).byteInputStream()
                 }
             }
         }
@@ -790,8 +794,17 @@ class NoticeCheck: Instrumentation() {
         try{
             runOnMainSync{app.keys=Keys()}
             val provider=android.content.ComponentName(app,BuyoutTrend::class.java)
+            // Bind triggers an initial refresh. Keep the empty account until that
+            // specific job has finished, even on a heavily loaded emulator.
+            val jobs=androidx.work.WorkManager.getInstance(app)
+            val initialName="initial-buyouts-"+app.keys.space
+            fun initial()=jobs.getWorkInfosForUniqueWork(initialName).get(2,TimeUnit.SECONDS)
+            val before=initial().map{it.id}.toSet()
             check(manager.bindAppWidgetIdIfAllowed(widget,provider)){"Grant test host widget binding"}
-            Thread.sleep(1500)
+            waitFor(10000,"Initial widget job did not finish"){
+                initial().any{it.id !in before && it.state.isFinished}
+            }
+            check(attempts.get()==0){"Initial GETs="+attempts.get()}
             waitFor(5000,"Unexpected emulator connectivity (offline=$offline)"){(cm.activeNetwork==null)==offline}
             runOnMainSync{app.keys=keys}
             val file=File(app.noBackupFilesDir,"widget-${keys.space}.json")
@@ -805,6 +818,58 @@ class NoticeCheck: Instrumentation() {
                 action.send()
                 waitFor(2500,"No refresh feedback"){state().loading}
                 return start
+            }
+            if(push){
+                val secret=ByteArray(32).also{java.security.SecureRandom().nextBytes(it)}
+                val config=JSONObject().put("space",keys.space).put("key",android.util.Base64.encodeToString(secret,2))
+                val cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(javax.crypto.Cipher.ENCRYPT_MODE,javax.crypto.spec.SecretKeySpec(secret,"AES"))
+                val event=JSONObject("""{"source":"ozon-buyout","id":"widget-fixture","total":"200 ₽","orderedAt":"${Instant.now()}",
+                    "lines":[{"sku":"demo-1","name":"Тестовый товар","quantity":2,"price":100,"currency":"RUB"}]}""")
+                    .put("sent",System.currentTimeMillis())
+                val packet=android.util.Base64.encodeToString(cipher.iv+cipher.doFinal(event.toString().toByteArray()),2)
+                check(MacLink.receive(app,config,packet)){"Notification rejected"}
+                waitFor(12000,"No live refresh after push"){attempts.get()==1}
+                val started=click()
+                val current=state().token
+                action.send()
+                Thread.sleep(1100)
+                check(attempts.get()==1 && state().loading && state().token==current){"Push read was not shared: "+attempts.get()}
+                gate.countDown()
+                waitFor(6500,"Push refresh stuck"){!state().loading && value()==2}
+                val elapsed=android.os.SystemClock.elapsedRealtime()-started
+                check(state().problem.isEmpty()&&!denied.get()&&attempts.get()==1)
+                val again=click()
+                check(state().token!=current)
+                waitFor(4000,"Second tap stuck"){!state().loading}
+                Thread.sleep(900)
+                check(value()==2 && attempts.get()==1 && state().problem.isEmpty()&&!denied.get()){"Redundant GET after push: "+attempts.get()}
+                return "encrypted push, concurrent taps, single Firebase GET, 2 buyouts in ${elapsed}ms, cached tap in ${android.os.SystemClock.elapsedRealtime()-again}ms"
+            }
+            if(busy){
+                val pool=androidx.work.WorkManager.getInstance(app).configuration.executor
+                val release=java.util.concurrent.CountDownLatch(1)
+                val blocked=java.util.concurrent.atomic.AtomicInteger()
+                val probe=java.util.concurrent.CountDownLatch(1)
+                try{
+                    repeat(8){pool.execute{blocked.incrementAndGet();release.await(15,TimeUnit.SECONDS)}}
+                    pool.execute{probe.countDown()}
+                    waitFor(2000,"Worker pool not started"){blocked.get()>=2}
+                    val started=click()
+                    val current=state().token
+                    action.send()
+                    fun diagnostics()="GETs=${attempts.get()}, blocked=${blocked.get()}, queued=${probe.count}, "+
+                        "loading=${state().loading}, tokenChanged=${state().token!=current}, rejected=${denied.get()}, value=${value()}"
+                    try{waitFor(8500,"Manual tap waited on Worker pool"){!state().loading}}
+                    catch(failure:IllegalStateException){error("${failure.message}: ${diagnostics()}")}
+                    val elapsed=android.os.SystemClock.elapsedRealtime()-started
+                    check(probe.count==1L&&attempts.get()==1&&value()==2&&state().token==current&&!denied.get()){"Worker isolation failed: "+diagnostics()}
+                    release.countDown()
+                    check(probe.await(3,TimeUnit.SECONDS))
+                    Thread.sleep(1800)
+                    check(attempts.get()==1 && !state().loading && value()==2 && state().problem.isEmpty()&&!denied.get()){"Fallback repeated manual GET: "+diagnostics()}
+                    return "Worker executor blocked, direct refresh in ${elapsed}ms, 2 buyouts, fallback and duplicate suppressed, GETs=${attempts.get()}"
+                }finally{release.countDown()}
             }
             if(!offline){
                 click()
@@ -847,7 +912,7 @@ class NoticeCheck: Instrumentation() {
         val ok=runCatching{
             val app=targetContext.applicationContext as Workshop
             buyoutMode?.let{mode->
-                result.putString("result","PASS "+checkBuyoutWidget(app,mode=="buyoutsOffline"))
+                result.putString("result","PASS "+checkBuyoutWidget(app,mode))
                 return@runCatching
             }
             if(updateScroll){

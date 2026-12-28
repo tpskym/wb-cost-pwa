@@ -63,8 +63,8 @@ internal fun refreshAction(c:Context,type:Class<*>,id:Int):PendingIntent =
     PendingIntent.getBroadcast(c,id,Intent(c,type).setAction("workshop.refresh")
         .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,id),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
-private fun beginFeedback(app:Workshop,id:Int,token:String,timeout:Long=TimeUnit.MINUTES.toMillis(7)):Boolean {
-    if(!WidgetFeedback.begin(id,token,System.currentTimeMillis(),android.os.SystemClock.uptimeMillis()))return false
+private fun beginFeedback(app:Workshop,id:Int,token:String,timeout:Long=TimeUnit.MINUTES.toMillis(7),direct:ReportRun?=null):Boolean {
+    if(!WidgetFeedback.begin(id,token,System.currentTimeMillis(),android.os.SystemClock.uptimeMillis(),direct))return false
     app.refreshWidgets(id)
     Handler(Looper.getMainLooper()).postDelayed({
         if(WidgetFeedback.finish(id,token,"Таймаут"))app.refreshWidgets(id)
@@ -102,9 +102,34 @@ class ReportWorker(context:Context,params:WorkerParameters):Worker(context,param
         val fast=scope=="buyouts" && (manual || retrySpace!=null)
         val clicked=inputData.getLong("clicked",SystemClock.elapsedRealtime())
         fun remaining()=buyoutRemaining(clicked,SystemClock.elapsedRealtime())
+        var problem=""
+        var timedOut=false
+        val main=Handler(Looper.getMainLooper())
+        val run=ReportRun(scope=scope,manualBuyouts=fast)
+        fun retryAfter(seconds:Int) {
+            // One network-constrained retry per cycle, never a self-rescheduling chain.
+            if(retrySpace!=null || seconds !in 1..899 || isStopped || app.keys.space!=space)return
+            WorkManager.getInstance(app).enqueueUniqueWork("reports-retry-$space-$scope-$widget",if(fast)ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
+                OneTimeWorkRequestBuilder<ReportWorker>()
+                    .setInputData(workDataOf("retrySpace" to space,"scope" to scope,"widget" to widget,"token" to token))
+                    .setInitialDelay(seconds.toLong(),TimeUnit.SECONDS)
+                    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                    .build())
+        }
+        if(fast){
+            val state=WidgetFeedback.state(widget)
+            if(state.token.isNotEmpty() && state.token!=token)return Result.success()
+            // If the process survived, the receiver already launched this exact
+            // request. Stay alive for it and schedule at most one network retry.
+            // If Android restarted us there is no latch; restore via normal sync.
+            if(manual)WidgetFeedback.direct(widget,token)?.let { direct ->
+                val done=direct.done.await(remaining(),TimeUnit.MILLISECONDS)
+                if(WidgetFeedback.direct(widget,token)===direct)retryAfter(if(done)direct.retrySeconds else 65)
+                return Result.success()
+            }
+        }
         if(manual && fast){
             val state=WidgetFeedback.state(widget)
-            if(state.token!=token && state.loading)return Result.success()
             if(remaining()==0L){
                 if(WidgetFeedback.finish(widget,token,"Таймаут") || state.token.isEmpty())app.refreshWidgets(widget)
                 return Result.success()
@@ -113,20 +138,6 @@ class ReportWorker(context:Context,params:WorkerParameters):Worker(context,param
             if(state.token!=token)beginFeedback(app,widget,token,remaining())
             else if(!state.loading)return Result.success()
         }else if(manual)beginFeedback(app,widget,token)
-        var problem=""
-        var timedOut=false
-        val main=Handler(Looper.getMainLooper())
-        val run=ReportRun(scope=scope,manualBuyouts=fast)
-        fun retryAfter(seconds:Int) {
-            // One network-constrained retry per cycle, never a self-rescheduling chain.
-            if(retrySpace!=null || seconds !in 1..899 || isStopped || app.keys.space!=space)return
-            WorkManager.getInstance(app).enqueueUniqueWork("reports-retry-$space-$scope-$widget",ExistingWorkPolicy.KEEP,
-                OneTimeWorkRequestBuilder<ReportWorker>()
-                    .setInputData(workDataOf("retrySpace" to space,"scope" to scope,"widget" to widget,"token" to token))
-                    .setInitialDelay(seconds.toLong(),TimeUnit.SECONDS)
-                    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-                    .build())
-        }
         try {
             if(scope=="live" && (retrySpace?:inputData.getString("account"))!=space)return Result.success()
             if(!app.keys.ready || scope!="live" && !app.hasWidgets())return Result.success()
@@ -391,13 +402,41 @@ open class Dashboard:AppWidgetProvider(){
         val scope=widgetScope(widgetTypes.indexOf(javaClass))
         val fast=manual && scope=="buyouts"
         val clicked=SystemClock.elapsedRealtime()
+        val space=app.keys.space
+        val direct=if(fast && app.keys.ready)ReportRun(scope=scope,manualBuyouts=true) else null
         val work=OneTimeWorkRequestBuilder<ReportWorker>()
             .setInputData(workDataOf("manual" to manual,"initial" to !manual,"scope" to scope,"clicked" to clicked,
                 "account" to app.keys.space,"widget" to widget)).build()
         if(manual){
             if(AppWidgetManager.getInstance(c).getAppWidgetInfo(widget)?.provider!=ComponentName(c,javaClass))return
             val timeout=if(fast)BUYOUT_TIMEOUT_MS else TimeUnit.MINUTES.toMillis(7)
-            if(!beginFeedback(app,widget,work.id.toString(),timeout))return
+            val token=work.id.toString()
+            if(!beginFeedback(app,widget,token,timeout,direct))return
+            if(direct!=null){
+                // A push/history job may occupy every WorkManager thread. Start
+                // immediately on the receiver's main thread and let the durable
+                // job below join this read, even when it starts after completion.
+                val offline=c.getSystemService(android.net.ConnectivityManager::class.java).activeNetwork==null
+                if(offline){
+                    direct.finish(1)
+                    endFeedback(app,widget,token,"Нет сети")
+                }else{
+                    val result=goAsync()
+                    Thread {
+                        fun remaining()=buyoutRemaining(clicked,SystemClock.elapsedRealtime())
+                        // Do not hold a broadcast open for the full network budget.
+                        try{direct.done.await(minOf(6000L,remaining()),TimeUnit.MILLISECONDS)}
+                        finally{result?.finish()}
+                        val done=direct.done.await(remaining(),TimeUnit.MILLISECONDS)
+                        Handler(Looper.getMainLooper()).post {
+                            if(!done)app.engine?.forget(direct,true)
+                            if(app.keys.space==space && WidgetFeedback.direct(widget,token)===direct)
+                                endFeedback(app,widget,token,if(done)"" else "Таймаут")
+                        }
+                    }.start()
+                    if(app.keys.space==space)app.reports().sync(direct) else direct.finish(0)
+                }
+            }
         }else app.refreshWidgets()
         val key=if(manual)"manual-$widget" else "initial-$scope"
         // A timed-out job must not swallow a new click with a different token.
