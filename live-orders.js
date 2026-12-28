@@ -1,6 +1,7 @@
 // One refresh uses one immutable server snapshot. Neither the scope nor the
 // credentials are stored in the user's database, and a manual bypass is local
 // to this one action (never shared with another screen or a widget).
+import {readPrepared,desktopFirst} from './relay.js?v=0.2.587';
 import {readLive} from './live-sync.js?v=0.2.587';
 import {dayKey,validDay} from './ozon-analytics.js?v=0.2.542';
 
@@ -31,7 +32,7 @@ export function liveStatus(snapshot,partNames=Object.keys(snapshot?.parts||{})){
  return ['Сервер Mac',time&&'данные на '+time+' МСК',limited?'лимит запросов':failed?'часть источников недоступна':'',
   snapshot.offline?'нет связи, показана сохранённая копия':stale(at)?'данные устарели':''].filter(Boolean).join(' · ');
 }
-// Only a confirmed desktop recovery can add a timestamp to this refresh.
+// Only a validated desktop report can add a timestamp to this refresh.
 export function recordCopyTime(keys,name,at){
  const scope=scopes.get(keys);
  if(!scope||!Number.isSafeInteger(at))return;
@@ -80,6 +81,7 @@ async function livePart(keys,name,from,to){
 }
 
 export async function readLiveOzonDay(keys,date){
+ if(desktopFirst())return await readPrepared({kind:'market',market:'ozon',op:'accrualDay',body:{date,last_id:''}},keys,{summarize:true})??null;
  const part=await livePart(keys,'ozonDays',date,date);
  if(!part)return null;
  const day=part.rows.find(item=>item.date===date);

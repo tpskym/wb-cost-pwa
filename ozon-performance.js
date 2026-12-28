@@ -242,7 +242,7 @@ async function readRecent(call,job,ids){
  };
 }
 
-export async function loadOzonPerformance(ids,period,credentials,request,{signal,onProgress=()=>{},onCampaigns,onBatch,wait=pause,today,allowArchiveFallback=true}={}){
+export async function loadOzonPerformance(ids,period,credentials,request,{signal,onProgress=()=>{},onCampaigns,onBatch,covered,onPlan,onComplete,wait=pause,today,allowArchiveFallback=true}={}){
  const {from,to}=period;
  const days=dateRange(from,to);
  if(validDay(today)&&to>today)throw Error('Дата окончания не может быть позже сегодняшней.');
@@ -271,20 +271,25 @@ export async function loadOzonPerformance(ids,period,credentials,request,{signal
  const archived=ids===null?candidates.filter(c=>c.state==='CAMPAIGN_STATE_ARCHIVED'):[];
  const available=[...active,...archived];
  const recentFrom=validDay(today)?shiftDay(today,-1):null;
- const recentDays=recentFrom?days.filter(day=>day>=recentFrom&&day<=today):[];
- const historicalDays=recentFrom?days.filter(day=>day<recentFrom):days;
+ // A single export must not span a day already read from the Mac.
+ const gaps=days.filter(day=>!covered?.has(day));
  const jobs=[],history=[];
  for(const batch of [active,archived]){
   for(let j=0;j<batch.length;j+=10){
    const campaigns=batch.slice(j,j+10).map(c=>c.id);
-   if(recentDays.length)jobs.push({from:recentDays[0],to:recentDays.at(-1),recent:true,campaigns});
-   for(let i=0;i<historicalDays.length;i+=62){
-    history.push({from:historicalDays[i],to:historicalDays[Math.min(i+61,historicalDays.length-1)],campaigns});
+   let part;
+   for(const day of gaps){
+    const recent=Boolean(recentFrom&&day>=recentFrom);
+    if(!part||Boolean(part.recent)!==recent||day!==shiftDay(part.to,1)||day>shiftDay(part.from,61)){
+     part={from:day,to:day,campaigns,...(recent?{recent:true}:{})};
+     (recent?jobs:history).push(part);
+    }else part.to=day;
    }
   }
  }
  // Get all live batches before an archive quota can stop the export.
  jobs.push(...history);
+ onPlan?.(jobs);
  const rows=[],unavailable=new Set();
  const lookup={skus:ids,listed:all.length,clickCampaigns:clickCampaigns.length,requested:available.length,productRows:0,matchedRows:0};
  let completed=0,firstError,limited=false;
@@ -329,6 +334,7 @@ export async function loadOzonPerformance(ids,period,credentials,request,{signal
    rows.push(...report.rows);
    onBatch?.(report.rows);
   }
+  if(!result.missing.length)onComplete?.(job);
   if(limited){
    for(const pending of jobs.slice(index+1))for(const id of pending.campaigns)unavailable.add(id);
    break;

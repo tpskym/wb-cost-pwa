@@ -1,4 +1,4 @@
-import {relayEnabled,relayRead,onLimit} from './relay.js?v=0.2.587';
+import {relayEnabled,relayRead,readPrepared,desktopFirst} from './relay.js?v=0.2.587';
 import {validDay} from './ozon-analytics.js?v=0.2.392';
 import {redact} from './marketplace-api.js?v=0.2.392';
 
@@ -85,7 +85,12 @@ export const wbReportWait=(ms,signal)=>new Promise((resolve,reject)=>{
  signal?.addEventListener('abort',abort,{once:true});
 });
 
-export async function requestWbFinanceReport(token,body,signal,fetcher=fetch){
+export async function requestWbFinanceReport(token,body,signal,fetcher=fetch,directOnly=false){
+ if(desktopFirst()&&!directOnly){
+  const copy=await readPrepared({kind:'wbAnalytics',market:'wb',op:'npdSalesReports',body},{wbToken:token},
+   {signal,direct:next=>requestWbFinanceReport(token,next,signal,fetcher,true)});
+  if(copy!==undefined)return copy;
+ }
  if(relayEnabled())return relayRead({kind:'wbAnalytics',market:'wb',op:'npdSalesReports',body},signal);
  let response;
  try{
@@ -107,7 +112,7 @@ export async function requestWbFinanceReport(token,body,signal,fetcher=fetch){
   const error=Error(`API WB · HTTP ${response.status}.${access}${detail?' '+detail:''}`);
   error.status=response.status;
   error.retryAfterMs=1000*Number(response.headers.get('X-Ratelimit-Retry')||response.headers.get('Retry-After'));
-  if(error.status===429)return onLimit({kind:'wbAnalytics',market:'wb',op:'npdSalesReports',body},{wbToken:token},error,{signal});
+  if(error.status===429&&desktopFirst())error.noRetry=true;
   throw error;
  }
  try{
@@ -133,7 +138,7 @@ export async function loadWbAccrualDays(dates,request,{signal,onProgress=()=>{},
   let page;
   try{page=await request(body);}
   catch(error){
-   if(error.status!==429)throw error;
+   if(error.noRetry||error.status!==429)throw error;
    const delay=error.retryAfterMs>0?error.retryAfterMs:60000;
    if(delay>65000)throw Error('WB ограничил частоту запросов. Повторите загрузку позже.');
    onProgress(`WB · повтор через ${Math.ceil(delay/1000)} сек.`);

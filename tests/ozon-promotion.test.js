@@ -1298,90 +1298,136 @@ test('ДРР · доля от сумм включает варианты, арх
 import {setPerformanceRecovery} from '../ozon-promotion-ui.js'
 import {makePerformanceRecovery} from '../desktop-copy.js'
 
-test('Ozon CPC · 60 seconds on part 5/8 offers Firebase, missing dates are not zeros and Stop does not prompt',async t=>{
+const cpcTime=Date.parse('2026-12-28T12:00Z')
+const cpcToday='2026-12-28',cpcYesterday='2026-12-27'
+async function cpcDocuments(){
+ const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('analytics-account:'+access.id))
+ const account=Array.from(new Uint8Array(hash)).join('-')
+ const campaigns=[cpc('1010')]
+ const index={account,campaigns,campaignDate:cpcToday,refreshAds:cpcTime-1000,failures:[]}
+ const daily=(date,clicks=17)=>({account,byCampaign:{1010:[{date,campaignId:'1010',sku:'444',clicks,expense:25}]}})
+ const days={[cpcYesterday]:daily(cpcYesterday),[cpcToday]:daily(cpcToday,99)}
+ const calls=[]
+ const reader=()=>async name=>{
+  calls.push(name)
+  assert.ok(['analytics-index','analytics-ads-2026-12'].includes(name))
+  return {at:cpcTime,data:name==='analytics-index'?index:days}
+ }
+ return {index,days,daily,calls,reader}
+}
+
+test('CPC · complete closed dates skip both APIs, today goes directly to Ozon, 429 keeps the copy',async t=>{
  const {window}=new JSDOM('<main></main>',{url:'https://example.invalid/'})
  const root=window.document.querySelector('main'),find=s=>root.querySelector(s)
  const product={id:'stand',name:'Подставка',sku:article}
- let data={products:[]},asked=0,reads=0,accept=true,block=false
+ let data={products:[]},asked=0,mode='limit',seller=0
+ const api=[]
+ const {days,daily,reader,calls}=await cpcDocuments()
+ days['2026-12-25']=daily('2026-12-25')
  const flush=()=>new Promise(resolve=>setImmediate(resolve))
- const at=Date.parse('2026-12-28T12:00:00Z')
- const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('analytics-account:'+access.id))
- const account=Array.from(new Uint8Array(hash)).join('-')
- const campaigns=Array.from({length:31},(_,i)=>cpc(String(1010+i)))
- const raw=date=>({account,byCampaign:Object.fromEntries(campaigns.map(({id},i)=>[id,i?[]:[{campaignId:id,date,sku:'444',clicks:17,expense:25}]]))})
- const docs={'analytics-index':{account,campaigns},'analytics-ads-2026-12':{'2026-12-22':raw('2026-12-22'),'2026-12-28':raw('2026-12-28'),'2026-12-23':raw('2026-12-23')}}
- delete docs['analytics-ads-2026-12']['2026-12-23'].byCampaign['1040']
  savePerformanceCredentials(window,access)
- t.mock.timers.enable({apis:['Date','setTimeout','setInterval'],now:at})
- setPerformanceRecovery(makePerformanceRecovery({
-  confirm:async(text,options)=>{asked++;assert.match(text,/22.*28/);assert.match(text,/предварительные/);assert.equal(options.accept,'Проверить Firebase');return accept},
-  reader:async()=>async name=>{reads++;return {data:docs[name],at}}
- }))
+ t.mock.timers.enable({apis:['Date','setTimeout','setInterval'],now:cpcTime})
+ setPerformanceRecovery(makePerformanceRecovery({confirm:()=>{asked++},reader}))
  t.after(()=>setPerformanceRecovery(null))
  const dispose=mountOzonPromotion({
-  root,state:{tab:'daily',filters:{from:'2026-12-22'}},getProducts:()=>[product],getSelectedProductId:()=>product.id,
+  root,state:{tab:'daily',filters:{from:'2026-12-25'}},getProducts:()=>[product],getSelectedProductId:()=>product.id,
   getCredentials:()=>({ozonClient:'42',ozonKey:'synthetic'}),getPromotion:()=>data,savePromotion:next=>{data=next},
-  request:async()=>({items:[{offer_id:article,sku:444}]}),
-  requestPerformance:async(_w,op)=>{
-   if(block)return new Promise(()=>{})
+  request:async()=>{seller++;return {items:[{offer_id:article,sku:444}]}},
+  requestPerformance:async(_w,op,body)=>{
+   api.push({op,body})
    if(op==='ping')return {version:2}
    if(op==='token')return {access_token:'test'}
-   if(op==='campaigns')return {list:campaigns}
-   if(op==='recent')return {rows:[{campaignId:'1010',date:'2026-12-28',sku:444,clicks:10,expense:20}]}
-   if(op==='submit')return new Promise(()=>{})
+   if(op==='campaigns')return {list:[cpc('1010')]}
+   if(op==='recent')return {rows:[{campaignId:'1010',date:cpcToday,sku:444,clicks:10,expense:20}]}
+   if(op==='submit'){
+    if(mode==='timeout')return new Promise(()=>{})
+    throw Object.assign(Error('quota'),{status:429})
+   }
    assert.fail(op)
   }
  })
  t.after(()=>{dispose();window.close()})
- const status=find('[data-promotion-status]')
+ const status=find('[data-promotion-status]'),load=find('[data-load-performance]')
  await flush()
- assert.match(status.textContent,/часть 5 из 8/)
- t.mock.timers.tick(60000)
- for(let i=0;i<30&&find('[data-load-performance]').disabled;i++)await new Promise(r=>setImmediate(r))
- assert.equal(asked,1)
- assert.equal(reads,2)
- assert.match(status.textContent,/Firebase.*2026-12-23.*предварительные/)
- assert.deepEqual(data.products[0].performance.rows.map(r=>r.day).sort(),['2026-12-22','2026-12-28'])
- assert.equal(data.products[0].performance.rows.find(r=>r.day==='2026-12-22').clicks,17)
- assert.equal(data.products[0].performance.rows.find(r=>r.day==='2026-12-28').clicks,10)
- const saved=data
- block=true
- const load=find('[data-load-performance]')
+ for(let i=0;i<100&&load.disabled;i++)await flush()
+ assert.equal(asked,0)
+ assert.equal(calls.length,2,status.textContent)
+ assert.match(status.textContent,/Firebase.*Частичные данные.*2026-12-26.*лимит/)
+ assert.deepEqual(api.filter(a=>['recent','submit'].includes(a.op)).map(({body})=>[body.dateFrom,body.dateTo]),
+  [[cpcToday,cpcToday],['2026-12-26','2026-12-26']])
+ const clicks=()=>Object.fromEntries(data.products.flatMap(p=>p.performance.rows.map(r=>[r.day,r.clicks])))
+ assert.deepEqual(clicks(),{'2026-12-25':17,[cpcYesterday]:17,[cpcToday]:10})
+ mode='timeout'
+ api.length=0
  const manual=load.onclick()
- find('[data-stop-performance]').click()
- await manual
- assert.equal(asked,1)
- accept=false
- const retry=load.onclick()
+ for(let i=0;i<100&&!api.some(a=>a.op==='submit');i++)await flush()
+ assert.equal(api.at(-1)?.op,'submit')
  t.mock.timers.tick(60000)
- await retry
- assert.equal(asked,2)
- assert.equal(reads,2)
+ await manual
+ assert.match(status.textContent,/Частичные данные.*2026-12-26/)
+ assert.equal(calls.length,4)
+ const form=find('[data-promotion-filters]').elements
+ form.to.value=cpcYesterday
+ form.to.dispatchEvent(new window.Event('input',{bubbles:true}))
+ api.length=seller=0
+ days['2026-12-26']=daily('2026-12-26',0)
+ days[cpcYesterday]=daily(cpcYesterday,1000)
+ await load.onclick()
+ assert.equal(api.length+seller,0)
+ assert.deepEqual(clicks(),{'2026-12-25':17,'2026-12-26':0,[cpcYesterday]:17,[cpcToday]:10})
+ assert.equal(calls.length,6)
+ const saved=data
+ const stop=load.onclick()
+ find('[data-stop-performance]').click()
+ await stop
+ assert.equal(data,saved)
+ assert.equal(asked,0)
+ setPerformanceRecovery(makePerformanceRecovery({reader:()=>async name=>{
+  const doc=await reader()(name)
+  if(name.startsWith('analytics-ads-'))savePerformanceCredentials(window,{...access,id:'changed'})
+  return doc
+ }}))
+ await load.onclick()
+ assert.match(status.textContent,/Кабинет изменился/)
+ assert.equal(api.length+seller,0)
  assert.equal(data,saved)
 })
 
-test('Performance backup · cancel and mismatched account do not read campaign data',async()=>{
- const opts={period:dates,today:dates.to,client:access.id,verify:()=>{},progress:()=>{},error:{status:429}}
- let reads=0
- const reader=()=>async name=>{assert.equal(name,'analytics-index');reads++;return {data:{account:'wrong',campaigns:[]}}}
- assert.equal(await makePerformanceRecovery({confirm:()=>false,reader})(opts),null)
- assert.equal(reads,0)
- await assert.rejects(makePerformanceRecovery({confirm:()=>true,reader})(opts),/другой кабинет/)
- assert.equal(reads,1)
+test('CPC · only complete campaigns and closed days of the same account qualify',async t=>{
+ t.mock.timers.enable({apis:['Date'],now:cpcTime})
+ const {index,days,daily,reader,calls}=await cpcDocuments()
+ const load=makePerformanceRecovery({reader})
+ const options={period:{from:cpcYesterday,to:cpcToday},today:cpcToday,client:access.id,verify:()=>{},progress:()=>{}}
+ await assert.rejects(load({...options,client:'other'}),/другой кабинет/)
+ assert.deepEqual(calls,['analytics-index'])
+ assert.deepEqual([...(await load(options)).covered],[cpcYesterday])
+ index.failures=[{name:'performance',status:429}]
+ assert.equal(await load(options),null)
+ index.failures=[]
+ index.campaigns.push({...cpc('1020'),state:'CAMPAIGN_STATE_FINISHED',toDate:'2026-12-26'})
+ assert.equal((await load(options)).rows[0].clicks,17)
+ index.campaigns[1].state='CAMPAIGN_STATE_ARCHIVED'
+ assert.equal(await load(options),null)
+ index.campaigns.pop()
+ for(const bad of [{date:cpcToday},{campaignId:'1020'},{sku:''},{clicks:-1},{clicks:null,expense:null}]){
+  days[cpcYesterday]=daily(cpcYesterday)
+  Object.assign(days[cpcYesterday].byCampaign[1010][0],bad)
+  assert.equal(await load(options),null)
+ }
+ days[cpcYesterday]=daily(cpcYesterday,0)
+ assert.equal((await load(options)).rows[0].clicks,0)
+ const stale=makePerformanceRecovery({reader:()=>async name=>({...await reader()(name),at:cpcTime-86400000})})
+ assert.equal(await stale(options),null)
 })
 
-test('Performance 429 · rows without metrics and intraday publications cannot close yesterday',async()=>{
- const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('analytics-account:'+access.id))
- const account=Array.from(new Uint8Array(hash)).join('-')
- const date='2026-12-27',campaignId='1010',campaigns=[cpc(campaignId)]
- const rows=[{date,campaignId,sku:'444',clicks:0},{date,campaignId,sku:'555'}]
- const doc={[date]:{account,byCampaign:{[campaignId]:rows}}}
- let at=Date.parse('2026-12-28T07:00Z')
- const load=makePerformanceRecovery({confirm:()=>true,reader:()=>async name=>({at,data:name==='analytics-index'?{account,campaigns}:doc})})
- const options={period:{from:date,to:date},today:'2026-12-28',client:access.id,verify:()=>{},progress:()=>{},error:{status:429}}
- await assert.rejects(load(options),/нет подходящей/)
- rows.pop()
- assert.equal((await load(options)).rows[0].clicks,0)
- at=Date.parse('2026-12-27T18:00Z')
- await assert.rejects(load(options),/нет подходящей/)
+test('CPC · distinct gaps stay separate across contiguous covered days even on v1',async()=>{
+ const submits=[]
+ const result=await loadOzonPerformance(null,{from:'2026-12-21',to:'2026-12-27'},access,async(op,body)=>{
+  if(op==='token')return {access_token:'test'}
+  if(op==='campaigns')return {list:[cpc('1010')]}
+  if(op==='submit'){submits.push([body.dateFrom,body.dateTo]);throw Object.assign(Error('error'),{status:502})}
+  assert.fail(op)
+ },{covered:new Set(['2026-12-22','2026-12-23','2026-12-26'])}).catch(e=>e)
+ assert.equal(result.status,502)
+ assert.deepEqual(submits,[['2026-12-21','2026-12-21'],['2026-12-24','2026-12-25'],[cpcYesterday,cpcYesterday]])
 })

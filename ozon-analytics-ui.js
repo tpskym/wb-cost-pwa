@@ -590,7 +590,7 @@ export function accrualLoaders({getCredentials,request=marketRequest,requestWb=r
       ...options,signal:AbortSignal.any([signal,options.signal].filter(Boolean))
      }));
     }catch(error){
-     if(signal.aborted||error.status!==429||attempt>=3)throw error;
+     if(signal.aborted||error.noRetry||error.status!==429||attempt>=3)throw error;
      const delay=Math.max(1000,Number(error.retryAfterMs)||1000*2**attempt);
      if(delay>60000)throw error;
      progress(`Ozon ограничил частоту запросов. Повтор через ${Math.ceil(delay/1000)} сек. · сохранено ${completed} дней`);

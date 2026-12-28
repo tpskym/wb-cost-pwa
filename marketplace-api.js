@@ -1,4 +1,4 @@
-import {relayEnabled,relayRead,onLimit} from './relay.js?v=0.2.587';
+import {relayEnabled,relayRead,readPrepared,desktopFirst,noteMarketChange} from './relay.js?v=0.2.587';
 import {isWrite} from './relay-policy.js?v=0.2.587';
 const HOSTS={wb:'https://content-api.wildberries.ru',ozon:'https://api-seller.ozon.ru'};
 const OPERATIONS={
@@ -22,11 +22,22 @@ export function ozonPermissionHint(operation,confirmedMissing=false){
 function needCurrentData(){
  throw Error('Для изменения данных на площадке откройте настольную «Мастерскую».');
 }
-export async function marketRequest(market,operation,credentials,body={},fetcher=fetch){
+export async function marketRequest(market,operation,credentials,body={},fetcher=fetch,context={}){
+ if(isWrite('market',market,operation))noteMarketChange(market);
+ else if(desktopFirst()&&!context.directOnly){
+  const copy=await readPrepared({kind:'market',market,op:operation,body},credentials,{...context,
+   direct:next=>marketRequest(market,operation,credentials,next,fetcher,{...context,directOnly:true})});
+  if(copy!==undefined)return copy;
+ }
  if(relayEnabled()){
   if(isWrite('market',market,operation))needCurrentData();
   return relayRead({kind:'market',market,op:operation,body});
  }
+ if(desktopFirst()&&operation==='npdRealizationInfo'&&String(body.code).startsWith('prepared-'))
+  throw Error('Копия финансового отчёта устарела. Повторите загрузку.');
+ if(desktopFirst()&&context.view&&[body.settings?.cursor?.updatedAt,body.last_id,body.cursor].some(c=>typeof c==='string'&&c.startsWith('prepared-')))
+  throw Error('Копия каталога изменилась. Загрузите список заново.');
+ if(context.beforeDirect)await context.beforeDirect(operation);
  const route=OPERATIONS[market]?.[operation];if(!route)throw Error('Недопустимая операция API');
  if(market==='wb'&&!credentials.wbToken)throw Error('Введите API-токен WB и нажмите «Применить ключи»');
  if(market==='ozon'&&(!credentials.ozonKey||!credentials.ozonClient))throw Error('Введите Client-Id и API-ключ Ozon и нажмите «Применить ключи»');
@@ -60,7 +71,7 @@ export async function marketRequest(market,operation,credentials,body={},fetcher
  if(response.status===429&&['npdSalesReports','accrualDay','salesFunnel','salesFunnelHistory'].includes(operation)){
   const retry=response.headers?.get('Retry-After');
   const retryAfterMs=Number(retry)*1000||Date.parse(retry)-Date.now()||0;
-  return onLimit({kind:'market',market,op:operation,body},credentials,Object.assign(Error('API '+market.toUpperCase()+' · HTTP 429. Лимит запросов.'),{status:429,retryAfterMs}));
+  throw Object.assign(Error('API '+market.toUpperCase()+' · HTTP 429. Лимит запросов.'),{status:429,retryAfterMs,noRetry:desktopFirst()});
  }
  if(operation==='npdSalesReports'&&response.status===204)return [];
  const raw=redact(await response.text(),credentials);const hint=response.status===403&&market==='ozon'?ozonPermissionHint(operation,/missing a required role/i.test(raw)):(market==='wb'&&response.status===403&&['prices','pricesAll','setPrice'].includes(operation)?'Для цены WB нужен токен с доступом «Цены и скидки», для изменения — с правом записи.':market==='wb'&&response.status===403&&['warehouses','stocks','setStocks'].includes(operation)?'Для остатков WB нужен токен с доступом «Маркетплейс»; для добавления — с правом записи.':market==='wb'&&response.status===403&&operation==='warehouseReport'?'Для остатков на складах WB нужен токен категории «Аналитика» с правом чтения. Новый отчёт доступен персональному, сервисному или базовому токену с секретом.':market==='wb'&&response.status===403&&['salesFunnel','salesFunnelHistory'].includes(operation)?'Для воронки WB нужен токен категории «Аналитика» с правом чтения.':statusHint(response.status));let data;try{
@@ -184,6 +195,7 @@ export function validateListing(market,mode,body){
 export async function uploadWBPhoto(credentials,nmId,number,file,fetcher=fetch){
  if(relayEnabled())needCurrentData();
  if(!credentials.wbToken)throw Error('Введите API-токен WB и нажмите «Применить ключи»');if(!Number.isSafeInteger(nmId)||nmId<=0||!Number.isSafeInteger(number)||number<1)throw Error('Нет идентификатора карточки или позиции фото');
+ noteMarketChange('wb');
  const video=file.type==='video/mp4';
  const form=new FormData();form.append('uploadfile',file,file.name||'photo.jpg');let response;
  try{response=await fetcher(HOSTS.wb+'/content/v3/media/file',{method:'POST',headers:{Authorization:credentials.wbToken,'X-Nm-Id':String(nmId),'X-Photo-Number':String(number)},body:form,credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(video?180000:60000)});}catch{const error=Error(video?'Результат загрузки видео неизвестен. Проверьте WB перед повтором.':'Результат загрузки фото неизвестен. Проверьте фотографии в WB перед повтором.');error.uncertain=true;throw error;}

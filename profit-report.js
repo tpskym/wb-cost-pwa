@@ -147,7 +147,7 @@ export function wbSalesLoader({database,getCredentials,commitBuyouts,draw,now=()
     break;
    }catch(error){
     const delay=error.retryAfterMs||61000;
-    if(error.status!==429||attempt>=2||delay>65000)throw error;
+    if(error.noRetry||error.status!==429||attempt>=2||delay>65000)throw error;
     progress(`WB ограничил частоту запросов. Повторим загрузку выкупов через ${Math.ceil(delay/1000)} сек.`);
     await wait(delay,signal);
    }

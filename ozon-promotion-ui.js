@@ -1,6 +1,6 @@
 import {relayEnabled} from './relay.js?v=0.2.587';
 import {marketRequest,redact} from './marketplace-api.js?v=0.2.418';
-import {dayKey,validDay} from './ozon-analytics.js?v=0.2.392';
+import {dateRange,dayKey,validDay} from './ozon-analytics.js?v=0.2.392';
 import {openFunnelProductPicker,resolveOzonProductSkus,resolveOzonSkus} from './sales-funnel.js?v=0.2.440';
 import {actionIcon,confirmAction} from './listing-fields.js?v=0.2.433';
 import {adRatio,periodRatio,campaignSnapshot,hiddenArchivedCampaigns,groupCampaignProducts,loadRecentOzonQueries,promotionDays,promotionNoteLimit,promotionSummaryDays,queryTextLimit,readPastedOzonQueries,recentQueryPeriod,sellerQueriesPerSku,shiftDay} from './ozon-promotion.js?v=0.2.542';
@@ -873,71 +873,45 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
     });
    };
    const keys={...getCredentials()};
-   let listed,knownProducts;
-   const completedRows=[];
-   const recover=async(error,partial)=>{
-    if(!performanceRecovery||relayEnabled()||globalThis.Android||disposed||
-     !(error.status===429||['PERFORMANCE_TIMEOUT','PERFORMANCE_NETWORK'].includes(error.code)||error.status===504))throw error;
-    if(signal.aborted&&signal.reason?.code!=='PERFORMANCE_TIMEOUT')throw signal.reason;
-    // The failed transport is already cancelled. Keep disposal and manual Stop
-    // independent of its expired timer for the entire confirmed read.
-    const recovery=pending=new AbortController();
-    const verify=()=>{
-     recovery.signal.throwIfAborted();
-     const fresh=getCredentials(),ads=performanceCredentials(window);
-     if(disposed||pending!==recovery||ads.id!==access.id||ads.secret!==access.secret||
-       ['wbToken','ozonKey','ozonClient'].some(k=>keys[k]!==fresh[k]))
-      throw Error('Кабинет изменился. Повторите загрузку.');
-    };
-    const progress=text=>{
-     message(text);
-     countdown.textContent='Firebase';
-     stopButton.onclick=()=>recovery.abort(new DOMException('Загрузка остановлена.','AbortError'));
-     waitControls.hidden=false;
-    };
-    try{
-     const copy=await performanceRecovery({period,keys,client:access.id,listed,today:dailyToday,verify,progress,error});
-     verify();
-     if(!copy){
-      if(partial)return partial;
-      throw error;
-     }
-     const direct=partial?.report.rows??completedRows;
-     const seen=new Set(direct.map(campaignDay));
-     for(const entry of saved.values())for(const row of dailyReport(entry)?.rows??[])seen.add(campaignDay(row));
-     const extra=copy.rows.filter(row=>!seen.has(campaignDay(row)));
-     if(partial){
-      partial.report.rows.push(...extra);
-      const ids=new Set(partial.report.campaigns.map(c=>c.id));
-      partial.report.campaigns.push(...copy.campaigns.filter(c=>!ids.has(c.id)));
-      partial.report.copyNotice=copy.copyNotice;
-      return partial;
-     }
-     if(!extra.length&&!direct.length)throw Error(copy.copyNotice+' Новых строк нет. Сохранённые данные не изменились.');
-     const rows=[...direct,...extra];
-     copy.lookup.productRows=copy.lookup.matchedRows=rows.length;
-     return {report:{...copy,rows},byArticle:knownProducts};
-    }catch(failure){
-     verify();
-     if(!partial||!partial.report.rows.length)throw failure;
-     partial.report.copyNotice='Firebase не дополнил отчёт. Сохранены доступные строки Ozon.';
-     return partial;
-    }finally{
-     waitControls.hidden=true;
-     stopButton.onclick=null;
-    }
+   const preferCopy=performanceRecovery&&!relayEnabled()&&!globalThis.Android;
+   const verify=()=>{
+    pending.signal.throwIfAborted();
+    if(!preferCopy)return;
+    const fresh=getCredentials(),ads=performanceCredentials(window);
+    if(disposed||ads.id!==access.id||ads.secret!==access.secret||
+      ['wbToken','ozonKey','ozonClient'].some(k=>keys[k]!==fresh[k]))
+     throw Error('Кабинет изменился. Повторите загрузку.');
    };
-   let result;
+   const days=dateRange(period.from,period.to);
+   let listed,knownProducts,copy,result,missing=days,unfinished;
+   const completedRows=[];
    try{
     result=await downloadPerformance(pending,async startStage=>{
+    if(preferCopy&&period.from<dailyToday&&period.from>=performanceStart){
+     try{
+      copy=await performanceRecovery({period,keys,client:access.id,today:dailyToday,verify,progress:message});
+     }catch{copy=null;}
+     verify();
+     if(copy){
+      missing=days.filter(d=>!copy.covered.has(d));
+      // A prepared snapshot may add campaign-days, never replace local observations.
+      const savedDays=new Set();
+      for(const entry of saved.values())for(const row of dailyReport(entry)?.rows??[])savedDays.add(campaignDay(row));
+      copy.rows=copy.rows.filter(row=>!savedDays.has(campaignDay(row)));
+      if(!missing.length)return {report:copy};
+     }
+     startStage('подготовка');
+    }
     const link=await ads('ping',{});
     signal.throwIfAborted();
     if(![1,2].includes(link?.version))throw Error('Обновите расширение «Мастерская — Ozon Performance API».');
     state.performanceExtensionVersion=link.version;
-    const options={signal,onBatch:performanceRecovery?rows=>{if(!signal.aborted)completedRows.push(...rows);}:undefined,
+    const options={signal,covered:copy?.covered,
+     onPlan:jobs=>{unfinished=new Set(jobs);},onComplete:job=>unfinished.delete(job),
+     onBatch:preferCopy?rows=>{if(!signal.aborted)completedRows.push(...rows);}:undefined,
      today:link.version>=2?dailyToday:undefined,allowArchiveFallback:!partialRange,onCampaigns:campaigns=>{
      listed=campaigns;
-     state.dailyCampaigns=campaignSnapshot(campaignHistory(),access.id,campaigns,dailyToday);
+     if(!preferCopy)state.dailyCampaigns=campaignSnapshot(campaignHistory(),access.id,campaigns,dailyToday);
     },onProgress:(index,total,part)=>{
      startStage(`часть ${index} из ${total}`);
      message(`${part.recent?'Получаю статистику':'Запрашиваю архив'} Ozon за ${queryRange(part)} · часть ${index} из ${total}…`);
@@ -954,12 +928,34 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
     });
    }catch(error){
     if(['EXTENSION_REQUIRED','PERFORMANCE_ACCESS_DENIED'].includes(error.code))performanceSetup.open=true;
-    result=await recover(error);
+    if(!preferCopy||(!copy&&!completedRows.length)||signal.aborted&&signal.reason?.code!=='PERFORMANCE_TIMEOUT')throw error;
+    if(signal.aborted)pending=new AbortController();
+    verify();
+    result={byArticle:knownProducts,report:{...period,client:access.id,archived:0,rows:completedRows,
+     campaigns:listed??[],limited:error.status===429,interrupted:true,
+     lookup:{listed:listed?.length??0,clickCampaigns:listed?.length??0,requested:listed?.length??0,
+      productRows:completedRows.length,matchedRows:completedRows.length,unavailable:[]}}};
    }
-   if(result.report.limited&&performanceRecovery&&!relayEnabled()&&!globalThis.Android)
-    result=await recover(Object.assign(Error('Лимит Ozon Performance'),{status:429}),result);
    const {report,byArticle}=result;
-   pending.signal.throwIfAborted();
+   verify();
+   if(preferCopy){
+    if(copy&&report!==copy){
+     report.rows.push(...copy.rows);
+     const ids=new Set(report.campaigns.map(c=>c.id));
+     report.campaigns.push(...copy.campaigns.filter(c=>!ids.has(c.id)));
+     report.lookup.productRows+=copy.rows.length;
+     report.lookup.matchedRows+=copy.rows.length;
+     report.copyNotice=copy.copyNotice;
+    }
+    const campaigns=listed??copy?.campaigns;
+    if(listed||campaigns&&copy.campaignDate===dailyToday)
+     state.dailyCampaigns=campaignSnapshot(campaignHistory(),access.id,campaigns,dailyToday);
+    if(report.interrupted||report.limited||report.lookup.unavailable.length){
+     const left=unfinished?.size?[...unfinished]:null;
+     const gaps=missing.filter(d=>!left||left.some(job=>job.from<=d&&d<=job.to));
+     report.copyNotice=[report.copyNotice,'Частичные данные. Не удалось обновить полностью: '+gaps.join(', ')+'.'].filter(Boolean).join(' ');
+    }
+   }
    catalogueCheck=byArticle?targets.filter(target=>!byArticle.has(target.article)):null;
    const mapped=targets.map(({id,article})=>({
     id,skus:byArticle?.get(article)??[]
@@ -983,14 +979,18 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
     if(received)updates.push({...entry,performance:mergeDailyReport(previous,received,partialRange)});
     else if(old&&rows.length!==old.rows.length)updates.push({...entry,performance:previous});
    }
-   const history=state.dailyCampaigns;
+   const history=state.dailyCampaigns??campaignHistory();
    const historyChanged=saved.size&&JSON.stringify(history)!==JSON.stringify(campaignHistory());
    if((updates.length||historyChanged)&&(!await saveRecords(updates,history)||disposed))return;
    const unavailable=report.lookup.unavailable;
    const problem=report.limited?'Достигнут лимит отчётов Ozon. Доступны только полученные данные.':
     unavailable.length?`Часть статистики недоступна · кампании № ${unavailable.join(', ')}.`:'';
    const preserved=!updates.length&&[...saved.values()].some(entry=>dailyReport(entry)?.rows.length||entry.rows.length);
-   const outcome=reports.size?`Статистика Ozon${scope} ${unavailable.length?'обновлена частично.':'обновлена.'}`:
+   if(copy&&report===copy&&!updates.length&&preserved){
+    message(copy.copyNotice+' Сохранённая статистика оставлена без изменений.');
+    return;
+   }
+   const outcome=reports.size?`Статистика Ozon${scope} ${unavailable.length||report.interrupted||report.limited?'обновлена частично.':'обновлена.'}`:
     `За ${queryRange(period)} обновление не получено.`;
    message([report.copyNotice,outcome,problem||(!reports.size?dailyEmptyReason(report):''),
     preserved?'Ранее загруженная статистика сохранена.':''].filter(Boolean).join(' '));

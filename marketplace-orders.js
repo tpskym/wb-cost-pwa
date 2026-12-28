@@ -1,4 +1,4 @@
-import {relayEnabled,relayRead,onLimit} from './relay.js?v=0.2.587';
+import {relayEnabled,relayRead,readPrepared,desktopFirst} from './relay.js?v=0.2.587';
 import {orderScope,serverAvailable,applyLivePhotos,readLiveWB,readLivePostings,liveEvidence,livePostingStates} from './live-orders.js?v=0.2.587';
 import {printActionIcon} from './print-action-controls.js?v=0.2.392';
 import {openStockLabelDialog} from './product-labels.js?v=0.2.429';
@@ -30,7 +30,12 @@ export async function orderRequest(operation,credentials,body={},fetcher=fetch,c
   if(copy!==null)return copy;
  }
  if(relayEnabled())return relayRead({kind:'order',market,op:operation,body});
- const limited=error=>onLimit({kind:'order',market,op:operation,body},credentials,error,context);
+ if(desktopFirst()&&!context.directOnly){
+  const copy=await readPrepared({kind:'order',market,op:operation,body},credentials,{...context,
+   direct:next=>orderRequest(operation,credentials,next,fetcher,{...context,directOnly:true})});
+  if(copy!==undefined)return copy;
+ }
+ const limited=error=>{if(desktopFirst())error.noRetry=true;throw error;};
  if(operation.startsWith('wbReport')){const stamp=lastRequest.get(operation+key)||0;const retryAfterMs=stamp+61000-Date.now();if(retryAfterMs>0)return limited(Object.assign(Error('Лимит WB: повторите чтение этого отчёта через минуту.'),{status:429,retryAfterMs}));lastRequest.set(operation+key,Date.now());}
  const url=new URL(address);
  if(method==='GET')for(const [name,value] of Object.entries(body))url.searchParams.set(name,String(value));
@@ -129,23 +134,25 @@ function checkedWBReport(report){
 }
 
 async function readWBFbsOrders(period,request,onProgress,pause){
- const orders=new Map();
+ const orders=new Map(),states=new Map();
  for(let start=period.start;start<=period.end;start+=29*86400000){
-  let next=0;
+  let next=0,dateFrom=Math.floor(start/1000);
   const seen=new Set(),end=Math.min(period.end,start+29*86400000-1);
   for(let page=0;;page++){
    if(page>=1000)throw Error('Слишком много страниц WB');
    onProgress('Чтение WB · FBS, страница '+(page+1));
-   const data=await request('wbOrders',{dateFrom:Math.floor(start/1000),dateTo:Math.floor(end/1000),limit:1000,next});
+   const data=await request('wbOrders',{dateFrom,dateTo:Math.floor(end/1000),limit:1000,next});
    if(!Array.isArray(data?.orders))throw Error('Неожиданный формат WB');
    for(const row of data.orders)orders.set(String(row.id),row);
+   if(data.directFrom!=null)dateFrom=data.directFrom;
+   for(const state of data.preparedStates??[])states.set(String(state.id),state);
    if(!data.orders.length||data.next===undefined||String(data.next)==='0')break;
    const cursor=String(data.next);
    if(!/^[0-9]+$/.test(cursor)||(typeof data.next==='number'&&!Number.isSafeInteger(data.next))||seen.has(cursor))throw Error('Некорректный курсор WB; сократите период');
    seen.add(cursor);next=cursor;await pause(250);
   }
  }
- return [...orders.values()];
+ return {orders:[...orders.values()],states};
 }
 export function normalizeWBReports(orders,sales){
  const map=new Map();
@@ -174,17 +181,18 @@ export function normalizeWBReports(orders,sales){
 export async function* readOzonPostingPages(source,period,request,{financialData=false,onProgress=()=>{},pause=ms=>new Promise(resolve=>setTimeout(resolve,ms)),signal}={}){
  const operation=source==='ozon-fbs'?'ozonFbs':source==='ozon-fbo'?'ozonFbo':null;
  if(!operation)throw Error('Неизвестная схема Ozon');
- let cursor='';
+ let cursor='',since=period.since;
  const seen=new Set();
  for(let page=1;page<=1000;page++){
   signal?.throwIfAborted();
   onProgress(`Чтение ${orderSources[source]}, страница ${page}`);
   const data=await request(operation,{
-   cursor,limit:100,sort_dir:'ASC',filter:{since:period.since,to:period.to},
+   cursor,limit:100,sort_dir:'ASC',filter:{since,to:period.to},
    with:{analytics_data:false,financial_data:financialData}
   });
   signal?.throwIfAborted();
   if(!Array.isArray(data?.postings))throw Error('Неожиданный формат списка Ozon');
+  if(data.directSince)since=data.directSince;
   yield data.postings;
   if(!data.has_next)return;
   if(!data.cursor||seen.has(data.cursor)||!data.postings.length)throw Error('Ozon повторил курсор; загрузка не завершена');
@@ -212,11 +220,12 @@ export async function loadOrderSource(source,period,request,onProgress=()=>{},pa
   else for await(const postings of readOzonPostingPages(source,period,request,{onProgress,pause}))rows.push(...normalizeOzonPostings(postings,source));
  }
  else if(source==='wb-fbs'){
-  const orders=await readWBFbsOrders(period,request,onProgress,pause),statuses=[];
-  for(let i=0;i<orders.length;i+=1000){
+  const {orders,states}=await readWBFbsOrders(period,request,onProgress,pause),statuses=[...states.values()];
+  const missing=orders.filter(row=>!states.has(String(row.id)));
+  for(let i=0;i<missing.length;i+=1000){
    await pause(250);
    onProgress('Получаем статусы WB · FBS');
-   statuses.push(...await readWBFbsStatusBatch(orders.slice(i,i+1000).map(row=>row.id),request));
+   statuses.push(...await readWBFbsStatusBatch(missing.slice(i,i+1000).map(row=>row.id),request));
   }
   rows=normalizeWBFbs(orders,statuses);
  }else{
@@ -523,7 +532,7 @@ async function readWBPriceUpdates(rows,period,request,onProgress,signal){
  const issues=[];
  if(assembly.status==='rejected')issues.push(assembly.reason);
  if(statistics.status==='rejected')issues.push(statistics.reason);
- const assemblyIds=new Map((assembly.value??[]).flatMap(order=>typeof order?.rid==='string'&&order.rid?[[String(order.id),order.rid]]:[]));
+ const assemblyIds=new Map((assembly.value?.orders??[]).flatMap(order=>typeof order?.rid==='string'&&order.rid?[[String(order.id),order.rid]]:[]));
  const statisticsPrices=wbPricesByRid(statistics.value??[]);
  const rid=row=>row.source==='wb-fbs'?row.wbRid||assemblyIds.get(row.orderId):row.orderId;
  let purchasePrices=new Map();
@@ -1178,7 +1187,9 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
   };
   const request=(operation,body)=>{
    signal.throwIfAborted();
-   return requester?requester(operation,body):orderRequest(operation,credentials,body,fetcher,{signal,to});
+   const source=({wbOrders:'wb-fbs',wbReportOrders:'wb-fbw',wbReportSales:'wb-fbw',ozonFbo:'ozon-fbo',ozonFbs:'ozon-fbs'})[operation];
+   const notBefore=Date.parse(plans.get(source)?.saved?.updatedAt);
+   return requester?requester(operation,body):orderRequest(operation,credentials,body,fetcher,{signal,to,notBefore});
   };
   let wbOrdersReport;
   const readWBOrdersReport=()=>{

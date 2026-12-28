@@ -1,4 +1,4 @@
-import {relayEnabled} from './relay.js?v=0.2.587';
+import {relayEnabled,desktopFirst} from './relay.js?v=0.2.587';
 import {marketRequest,readAllWBCards,redact} from './marketplace-api.js?v=0.2.483';
 import {dateRange,dayKey,validDay} from './ozon-analytics.js?v=0.2.392';
 import {bindTablePhotos,tableProductPhoto} from './marketplace-metrics.js?v=0.2.392';
@@ -625,16 +625,29 @@ export function mountSalesFunnel({root,state={},database,getCredentials,getProdu
   setLoading(true);
   status.textContent='Загружаем воронку '+label+'…';
   draw();
+  // The quota applies to seller calls only. A complete saved day never
+  // waits behind another day's direct request.
+  const calls=new Map(),route=desktopFirst()&&request===marketRequest;
+  const beforeDirect=async operation=>{
+   signal.throwIfAborted();
+   if(operation!=='salesFunnel'&&operation!=='salesFunnelHistory')return;
+   const remaining=(calls.get(operation)??0)+(platform==='wb'?20000:61000)-Date.now();
+   if(remaining>0)await waitForApi(signal,remaining);
+   signal.throwIfAborted();
+   if(account!==accountKey(getCredentials(),platform))throw Error('Кабинет изменился.');
+   calls.set(operation,Date.now());
+  };
+  const view={};
   const call=(operation,body)=>{
    signal.throwIfAborted();
    return request(platform,operation,credentials,body,(url,options)=>fetch(url,{
     ...options,signal:AbortSignal.any([signal,options.signal].filter(Boolean))
-   }));
+   }),route?{signal,beforeDirect,directOnly:from>=dayKey(now()),view:to<dayKey(now())?view:null}:undefined);
   };
   try{
    const loader=key==='ozon-days'?loadOzonFunnel:key==='wb-days'?loadWbDailyFunnel:loadWbFunnelReport;
    const data=await loader({from,to,sku,earliest,firstHistoryDay},call,{
-    signal,summary:matchingReport('wb-products',credentials)?.data,
+    signal,...(route?{pause:async()=>{}}:{}),summary:matchingReport('wb-products',credentials)?.data,
     onProgress:message=>{if(controller===loading)status.textContent=message;}
    });
    signal.throwIfAborted();

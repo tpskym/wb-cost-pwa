@@ -48,22 +48,22 @@ export function reportSlot(name){
  if(!/^[a-zA-Z0-9._:-]{1,128}$/.test(name))throw Error('Недопустимый отчёт')
  return name.replace(/-(\d{4})-(\d\d)$/,(_,y,m)=>'-slot-'+((Number(y)*12+Number(m))%25))
 }
-async function raw(id){
- const res=await fetch(base+'live/'+id,{method:'GET',credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(25000)})
+async function raw(id,signal=AbortSignal.timeout(25000)){
+ const res=await fetch(base+'live/'+id,{method:'GET',credentials:'omit',cache:'no-store',redirect:'error',signal})
  if([403,404].includes(res.status))return null
  if(!res.ok)throw Object.assign(Error(res.status===429?'Достигнут лимит Firebase. Повторите позже.':'Не удалось прочитать отчёт Firebase.'),{status:res.status})
  const box=(await res.json())?.fields?.box?.stringValue
  if(typeof box!=='string'||box.length>990000)throw Error('Неверный формат отчёта.')
  return box
 }
-async function download(secret,name,label,id,observe){
- const read=await raw(id)
+async function download(secret,name,label,id,observe,signal){
+ const read=await raw(id,signal)
  if(read===null)return null
  const key=await crypto.subtle.importKey('raw',await sha('box:'+secret),'AES-GCM',false,['decrypt'])
  let entry=await open(read,key,id,true)
  if(entry.name!==name)return null
  if(Number.isInteger(entry.chunks)&&entry.chunks>=1&&entry.chunks<=8&&[0,1].includes(entry.bank)){
-  const parts=await Promise.all(Array.from({length:entry.chunks},async(_,i)=>raw(await hash(label+':'+entry.bank+':'+i))))
+  const parts=await Promise.all(Array.from({length:entry.chunks},async(_,i)=>raw(await hash(label+':'+entry.bank+':'+i),signal)))
   if(parts.includes(null))throw missing()
   const data=await open(parts.join(''),key,id,true)
   if(data.at!==entry.at)throw Error('Отчёт обновился во время загрузки. Повторите чтение.')
@@ -110,20 +110,43 @@ export async function relayRead(req,signal){
  throw missing()
 }
 
-let limitHandler
-export function setLimitHandler(fn){limitHandler=fn}
-export function onLimit(req,auth,error,context={}){
- if(!limitHandler||mobile||globalThis.Android||relayEnabled()||error.status!==429)throw error
- return limitHandler(req,auth,error,context)
+let desktopHandler
+export function setDesktopHandler(fn){desktopHandler=fn}
+export function desktopFirst(){return !!desktopHandler&&!mobile&&!globalThis.Android&&!relayEnabled()}
+export function readPrepared(req,auth,context={}){
+ if(desktopFirst())return desktopHandler(req,auth,context)
 }
-// Read a fresh snapshot for one confirmed operation, never set the relay provider.
+// Separate from the mobile provider. Only dated desktop reports use this reader.
+const recent=new Map()
 export async function desktopReader(keys){
  if(mobile||globalThis.Android||relayEnabled())throw Error('Недоступно')
  const secret=await identity(keys)
  return async name=>{
   const label='prepared:'+secret+':'+reportSlot(name)
+  const id=await hash(label),cacheKey=id+name
+  const previous=recent.get(cacheKey)
+  if(previous?.until>Date.now())return previous.promise
+  if(recent.size>=16)recent.delete(recent.keys().next().value)
+  const entry={until:Date.now()+30000}
   let at
-  const data=await download(secret,name,label,await hash(label),stamp=>{at=stamp})
-  return {data,at}
+  entry.promise=download(secret,name,label,id,stamp=>{at=stamp},AbortSignal.timeout(3500)).then(data=>{
+   if(!data)entry.until=Date.now()+4000
+   return {data,at}
+  },error=>{entry.until=Date.now()+4000;throw error})
+  recent.set(cacheKey,entry)
+  return entry.promise
  }
+}
+
+const changed=new Map()
+export function noteMarketChange(market){
+ if(!desktopFirst())return
+ const now=Date.now()
+ changed.set(market,now)
+ try{localStorage.setItem('workshop-last-change-'+market,String(now))}catch{}
+}
+export function lastMarketChange(market){
+ let stamp=changed.get(market)||0
+ try{stamp=Math.max(stamp,Number(localStorage.getItem('workshop-last-change-'+market))||0)}catch{}
+ return stamp
 }
