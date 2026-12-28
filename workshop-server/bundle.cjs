@@ -44,6 +44,14 @@ esbuild.build({
   }else{
    change('const target=dueDay(history,today,365)','const target=ctx.plan?.funnel.wb||dueDay(history,today,365)')
    change('const prior=dueDay(history,today,730)','const prior=ctx.plan?.funnel.ozon||dueDay(history,today,730)')
+   // The order of SKUs on a live week can change between paginated calls.
+   // Keep one request per scheduled pass and publish only a complete day.
+   change(" const stage=index.ozPage?await load('analytics-ozon-stage'):null",` const pending=index.ozPage?await load('analytics-ozon-stage'):null
+ const stage=pending?.from===pending?.to&&(!pending||pending.to===today||history[today])?pending:null
+ if(!stage)delete index.ozPage`)
+   change("  to=!history[today]||!index.older||prior>=shiftDay(today,-6)?today:prior","  to=!history[today]||!index.older?today:prior")
+   change("  from=to===today?shiftDay(today,-6):[shiftDay(today,-729),shiftDay(to,-13)].sort().at(-1)","  from=to")
+   change(" const seen=new Set(rows.map(r=>r.sku+'/'+r.day))"," if(stage)delete index.ozPage\n const seen=new Set(rows.map(r=>r.sku+'/'+r.day))")
    change(' if(!skus.length)return',` if(!skus.length)return
  const start=skus.indexOf(index.queryNext)
  if(start>0)skus.push(...skus.splice(0,start))`)

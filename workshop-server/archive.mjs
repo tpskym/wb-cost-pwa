@@ -340,6 +340,13 @@ export async function prepareReports(config,budget=()=>{}){
  for(const result of results)if(result.status==='rejected')throw result.reason
  try{coverage=await reportCoverage(today,keys,verified,config.week)}
  catch{coverage={unavailable:true}}
- if(background)await run('analytics',prepareAnalytics,load('catalog-index')?.products||[])
+ if(background){
+  await run('analytics',prepareAnalytics,load('catalog-index')?.products||[])
+  const index=verified('analytics-index')
+  const rows=verified('analytics-ozon-'+today.slice(0,7))
+  const ready=Object.keys(rows||{}).filter(d=>d.startsWith(today.slice(0,7)+'-')&&d<=today&&Array.isArray(rows[d]?.rows))
+  coverage={...coverage,ozonFunnel:{today:ready.includes(today),days:ready.length,page:!!index?.ozPage}}
+  put('report-status.json',JSON.stringify({at:Date.now(),progress,coverage}))
+ }
  return {errors}
 }
