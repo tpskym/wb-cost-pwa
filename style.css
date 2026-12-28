@@ -2120,3 +2120,28 @@ dialog.backup-result{width:min(510px,calc(100vw - 28px));background:#fff;color:#
 .order-print-state [data-stage="done"]{background-color:#e0efde;color:#27562d;border-color:#84a580}
 .order-print-state small{overflow-wrap:anywhere;font-size:13px}
 .order-print-state small:empty{display:none}
+
+/* Справочник принтеров в затратах */
+.expense-switch, .printer-actions {display:flex;flex-wrap:wrap;gap:10px}
+.expense-switch button, .printer-directory :is(button,input) {min-height:44px;padding:10px 14px;font-size:14px;border-radius:10px}
+.expense-switch button[aria-pressed=true] {color:#31542a;background:#e6f1dc;border-color:#789d60}
+.expense-switch button[aria-pressed=true]::before {content:"✓";margin-right:7px}
+.expense-switch button:focus-visible, .printer-directory :is(button,input):focus-visible {outline:3px solid #517b42;outline-offset:2px}
+.printer-directory {padding:clamp(18px,3vw,28px);margin:24px 0}
+.printer-directory [hidden] {display:none}
+.printer-directory p, .printer-rows {color:#53665c;line-height:1.55}
+.printer-directory form {padding:20px;margin:22px 0;border:1px solid #dfe6d9;border-radius:16px;background:#fcfdfb}
+.printer-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:18px;margin:18px 0 22px}
+.printer-fields label {font-size:14px}
+.printer-fields input {margin-top:10px;font-weight:400}
+.printer-directory .primary {background:#496b38;color:white}
+.printer-directory .primary:hover {background:#38562a}
+.printer-directory [role=alert]:not(:empty) {color:#923e30;margin:20px 0}
+.printer-rows {margin-top:20px;overflow-wrap:anywhere}
+.printer-rows article {display:flex;flex-wrap:wrap;gap:20px;align-items:center;padding:20px 0;border-top:1px solid #dfe6d9}
+.printer-rows article>div:first-child {flex:1 1 200px;min-width:0}
+.printer-rows strong {display:block;font-size:17px;color:#243732}
+@media(max-width:600px){
+  .expense-switch button,.printer-actions button {flex-grow:1}
+  .printer-fields input {font-size:16px}
+}

@@ -54,13 +54,13 @@ test('sales print the exact WB or Ozon model independently of labels and retain 
  assert.deepEqual(database,before);
 });
 
-test('preparation tracks one printer per order across redraws and rolls back a failed save',async t=>{
+test('preparation tracks one printer per item across redraws and rolls back a failed save',async t=>{
  const {window}=new JSDOM('<main></main>'),root=window.document.querySelector('main');
  const snapshot=(source,skus)=>({source,rows:skus.map(sku=>({
   source,sku,id:source+sku,orderId:'123',name:sku,status:'Доставлен',rawStatus:'delivered',substatus:'',
   orderedAt:new Date().toISOString(),quantity:1,price:200,currency:'RUB'
  }))});
- const database={products:[],expenses:[{categoryId:'printer',printerNumber:'02',printerModel:'A1'}],
+ const database={products:[],workshopPrinters:[{id:'p1',brand:'Bambu Lab',name:'A1',status:'active'},{id:'p2',brand:'X',name:'Pro',status:'repair'},{id:'p3',brand:'Old',name:'Archive',status:'archived'}],expenses:[{categoryId:'printer',printerNumber:'02',printerModel:'A1'}],
   orderSnapshots:[snapshot('wb-fbs',['one','two']),snapshot('ozon-fbs',['other'])]};
  const fields=()=>[...root.querySelectorAll('[data-order-print]')];
  let ok=true;
@@ -71,19 +71,21 @@ test('preparation tracks one printer per order across redraws and rolls back a f
  assert.ok(root.querySelector('#orders-attention'));
  assert.equal(fields().length,3);
  const change=async value=>{const el=fields()[0];el.value=value;await el.onchange();};
- await change('printer:02 · A1');
- assert.deepEqual(fields().map(el=>el.dataset.stage),['printing','printing','idle']);
+ assert.deepEqual([...fields()[0].options].map(option=>option.value),['','printing','printer:p1','done']);
+ await change('printer:p1');
+ assert.deepEqual(fields().map(el=>el.dataset.stage),['printing','idle','idle']);
  stop();
  const dispose=mount(JSON.parse(JSON.stringify(database)));
- assert.equal(fields()[1].value,'printer:02 · A1');
+ assert.equal(fields()[0].value,'printer:p1');
+ assert.equal(fields()[1].value,'');
  await change('done');
- assert.equal(fields()[1].nextElementSibling.textContent,'02 · A1');
+ assert.equal(fields()[0].nextElementSibling.textContent,'Bambu Lab · A1');
  ok=false;
  await change('');
- assert.equal(fields()[1].value,'done');
+ assert.equal(fields()[0].value,'done');
  ok=true;
  await change('');
- assert.equal(fields()[1].value,'');
+ assert.equal(fields()[0].value,'');
  dispose();
 });
 

@@ -1,3 +1,4 @@
+import {printerLabel,watchPrinters} from './printers.js?v=0.2.592';
 import {relayEnabled,relayRead,readPrepared,desktopFirst} from './relay.js?v=0.2.587';
 import {orderScope,serverAvailable,applyLivePhotos,readLiveWB,readLivePostings,liveEvidence,livePostingStates} from './live-orders.js?v=0.2.587';
 import {printActionIcon} from './print-action-controls.js?v=0.2.392';
@@ -252,46 +253,88 @@ function orderPrintActions(sku,product){
  </span>`;
 }
 
+function activePrinter(database,id){
+ return id&&database.workshopPrinters?.find(p=>p.id===id&&p.status==='active');
+}
+function printRecord(database,key,legacyKey){
+ const records=database.orderPrinting;
+ if(records&&Object.hasOwn(records,key))return records[key];
+ // The former order-wide note carries a stage only. Never infer a machine
+ // from a purchase or allow an old name to become a selectable printer.
+ const old=records?.[legacyKey];
+ return old?{done:old.done}:null;
+}
+function printValue(database,record){
+ if(record?.done)return 'done';
+ if(!record)return '';
+ return activePrinter(database,record.printerId)?'printer:'+record.printerId:'printing';
+}
 function orderPrintPicker(row,database){
- const key=JSON.stringify([row.source,row.orderId]);
- const saved=database.orderPrinting?.[key];
- const printers=new Set((database.expenses||[]).filter(p=>p.categoryId==='printer').map(p=>p.printerNumber+' · '+p.printerModel));
- if(!printers.size)for(const p of database.costPrices?.printers||[])printers.add(p.model);
- if(saved?.printer)printers.add(String(saved.printer));
- const options=[['','Не начата'],['printing','Печатается'],...[...printers].map(p=>['printer:'+p,'Печатается · '+p]),['done','Распечатано']];
- const value=saved?.done?'done':saved?.printer?'printer:'+saved.printer:saved?'printing':'';
- return `<label class="order-print-state">Печать<select class="ui-select" data-order-print="${escape(key)}" aria-label="Печать заказа ${escape(row.orderId)}">${options.map(([id,text])=>`<option value="${escape(id)}"${id===value?' selected':''}>${escape(text)}</option>`).join('')}</select><small></small></label>`;
+ const key=JSON.stringify([row.source,row.orderId,row.id||row.sku]);
+ const old=JSON.stringify([row.source,row.orderId]);
+ const printers=(database.workshopPrinters||[]).filter(p=>p.status==='active');
+ const options=[['','Не начата'],['printing','Печатается'],...printers.map(p=>['printer:'+p.id,'Печатается · '+printerLabel(p)]),['done','Распечатано']];
+ const value=printValue(database,printRecord(database,key,old));
+ return `<label class="order-print-state">Печать<select class="ui-select" data-order-print="${escape(key)}" data-order-legacy="${escape(old)}" aria-label="Печать заказа ${escape(row.orderId)} · ${escape(row.sku||row.name||'')}">${options.map(([id,text])=>`<option value="${escape(id)}"${id===value?' selected':''}>${escape(text)}</option>`).join('')}</select><small></small></label>`;
 }
-
-function syncPrintPicker(field,record){
+function syncPrintPicker(field,database){
+ const record=printRecord(database,field.dataset.orderPrint,field.dataset.orderLegacy);
+ const printer=activePrinter(database,record?.printerId);
  field.dataset.stage=record?.done?'done':record?'printing':'idle';
- field.value=record?.done?'done':record?.printer?'printer:'+record.printer:record?'printing':'';
- field.nextElementSibling.textContent=record?.printer||'';
+ field.value=printValue(database,record);
+ field.nextElementSibling.textContent=record?.done?record.completedOn||'':printer?printerLabel(printer):
+  record?'Принтер не выбран':'';
 }
-
+const pendingPrintSaves=new WeakMap();
 function bindPrintPickers(root,database,save,status){
- const controls=root.querySelectorAll('[data-order-print]');
- for(const field of controls){
-  const key=field.dataset.orderPrint;
-  syncPrintPicker(field,database.orderPrinting?.[key]);
+ let pending=pendingPrintSaves.get(database);
+ if(!pending)pendingPrintSaves.set(database,pending=new Map());
+ for(const field of root.querySelectorAll('[data-order-print]')){
+  const key=field.dataset.orderPrint,old=field.dataset.orderLegacy;
+  syncPrintPicker(field,database);
+  if(pending.has(key)){
+   field.disabled=true;
+   pending.get(key).add(field);
+  }
   field.onchange=async()=>{
+   if(pending.has(key)||!root.contains(field)){syncPrintPicker(field,database);return;}
    const records=database.orderPrinting??={},before=records[key],value=field.value;
-   if(value)records[key]={done:value==='done',printer:value==='done'?before?.printer||'':value.slice(8)};
-   else delete records[key];
-   const sync=busy=>{
-    for(const item of root.querySelectorAll('[data-order-print]')){
-     if(item.dataset.orderPrint!==key)continue;
-     syncPrintPicker(item,records[key]);
-     item.disabled=busy;
+   if(value.startsWith('printer:')){
+    const printer=activePrinter(database,value.slice(8));
+    if(!printer){
+     syncPrintPicker(field,database);
+     status.textContent='Принтер недоступен. Выберите работающий принтер.';
+     return;
     }
-   };
-   sync(true);
+    records[key]={done:false,printerId:printer.id};
+   }else if(value==='done'){
+    const printer=activePrinter(database,before?.printerId);
+    records[key]={done:true,completedOn:printer?printerLabel(printer):before?.completedOn||''};
+   }else if(value==='printing')records[key]={done:false};
+   else if(records[old])records[key]=null;
+   else delete records[key];
+   const changed=records[key],controls=new Set();
+   pending.set(key,controls);
+   for(const item of root.querySelectorAll('[data-order-print]')){
+    if(item.dataset.orderPrint!==key)continue;
+    controls.add(item);
+    syncPrintPicker(item,database);
+    item.disabled=true;
+   }
    try{if(await save()===false)throw Error();}
    catch{
-    if(before)records[key]=before;
-    else delete records[key];
+    if(records[key]===changed){
+     if(before!==undefined)records[key]=before;
+     else delete records[key];
+    }
     status.textContent='Не удалось сохранить отметку печати. Повторите выбор.';
-   }finally{sync(false);}
+   }finally{
+    pending.delete(key);
+    for(const item of controls){
+     syncPrintPicker(item,database);
+     item.disabled=false;
+    }
+   }
   };
  }
 }
@@ -1315,7 +1358,9 @@ export function mountMarketplaceOrders({root,database,save,onChartData,mode,getC
   }
  };
  draw();
+ const stopPrinters=mode==='prepare'?watchPrinters(database,draw):null;
  return ()=>{
+  stopPrinters?.();
   stopChartAnimation();
   chartResize?.disconnect();
   refreshController?.abort();
