@@ -865,3 +865,12 @@ body.mobile:has(.funnel-list){overflow-x:clip}
 .mobile .campaign-days .metric-button{min-height:50px;color:var(--accent)}
 .mobile .campaign-days time{font-weight:650;font-size:14px}
 .mobile .campaign-days small{font-size:12px;font-weight:450}
+
+/* Destination stays with the date, outside the SKU copy target. */
+.mobile #orders-table .stock-item-row td.order-destination,
+.mobile :is(.day-card,.order-view,.today-list) small.order-destination{
+  display:block;grid-column:1/-1;font-size:13px;font-weight:600;line-height:18px;
+  color:var(--accent);white-space:normal;overflow-wrap:anywhere;min-width:0;text-align:left
+}
+.mobile #orders-table .stock-item-row td.order-destination{padding:0 6px 6px}
+.mobile :is(.day-card,.order-view,.today-list) small.order-destination{margin:3px 0}

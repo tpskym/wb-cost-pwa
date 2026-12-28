@@ -3372,3 +3372,89 @@ test('Продвижение · вход, переключение и возвр
   assert.deepEqual(a.errors,[])
  }finally{w.close()}
 })
+
+test('Направление · WB и Ozon из Firebase, список, карточка, заказы и выкупы по дням',async()=>{
+ const {db,bridge,response}=liveFixture({},parts=>{
+  Object.assign(parts.wbOrders.rows[0],{regionName:'Тестовый край',rid:'demo-rid'})
+  parts.wbReportSales.rows[0].regionName='Тестовая область'
+  Object.assign(parts['ozon-fbs'].rows[0],{destination:'Тестовый кластер',ozonSku:'333'})
+  parts.ozonDays.rows[0].buyouts=[{posting:'1',article:'article',sku:'333',quantity:1,paid:30000}]
+ })
+ const a=open(db,()=>response,{...bridge,markNotice:()=>true,savedOrder:()=>null})
+ const {w}=a,d=w.document
+ try{
+  await w.mobile.sync(true,false,'sales')
+  await w.mobile.sync(true,false,'buyouts')
+  w.mobile.show(0,'orders')
+  const labels=selector=>Array.from(d.querySelectorAll(selector+' .order-destination'),e=>e.textContent).sort()
+  const expected=['Кластер · Тестовый кластер','Регион · Тестовый край']
+  assert.ok(labels('#orders-table').includes(expected[1]))
+  w.mobile.show(0,'order:ozon-fbs:1')
+  assert.deepEqual(labels('.order-view'),[expected[0]])
+  w.mobile.show(3)
+  assert.deepEqual(labels('.day-card'),expected)
+  d.querySelector('.day-switch button:last-child').click()
+  assert.deepEqual(labels('.day-card'),[expected[0],'Регион · Тестовая область'])
+  assert.ok(a.requests.every(url=>new URL(url).hostname==='firestore.googleapis.com'))
+  assert.deepEqual(a.errors,[])
+ }finally{w.close()}
+})
+
+test('Направление · точное совпадение, отсутствие данных, смена RID и разные схемы',async()=>{
+ const {linkedOrder,carryPlace,locationLabel}=await import('../web/destination.js')
+ const wb={...row('wb-fbs',1),wbRid:'rid',destination:'Тестовый край'}
+ const oz={...row('ozon-fbo',1),ozonSku:'77',destination:'Север'}
+ const order=(m,posting,sku,rows=[wb,oz])=>linkedOrder(rows,m,{posting,sku},'article')
+ assert.equal(order('wb','rid'),wb)
+ assert.equal(order('wb','1'),undefined)
+ assert.equal(order('ozon','1','77'),oz)
+ assert.equal(order('ozon','1','78'),undefined)
+ assert.equal(order('ozon','1','77',[oz,{...oz,source:'ozon-fbs'}]),undefined)
+ assert.equal(order('ozon','','77'),undefined)
+ assert.equal(carryPlace({...wb,destination:''},wb,{}).destination,wb.destination)
+ assert.ok(!carryPlace({...wb,destination:'',wbRid:'another'},wb,{}).destination)
+ for(const destination of ['','—','<script>','ул. Тестовая, д. 2','нет данных',null,{}])assert.equal(locationLabel({...oz,destination}),'')
+})
+
+test('Направление · продажа WB не меняет регион заказа и не подставляет чужой регион',async()=>{
+ const {db,bridge,response}=liveFixture({},parts=>{
+  const record={date:day()+'T08:00:00',warehouseType:'Склад WB',finishedPrice:250,supplierArticle:'article'}
+  parts.wbReportOrders.rows=['one','two','three','four'].map(srid=>({...record,srid,regionName:srid==='one'?'Север':''}))
+  parts.wbReportSales.rows=['one','two','three','four','four'].map((srid,i)=>({...record,srid,saleID:'S'+i,
+   regionName:i===4?'Запад':'Юг',supplierArticle:srid==='two'?'another':'article'}))
+ })
+ const a=open(db,()=>response,bridge),d=a.w.document
+ try{
+  a.w.mobile.show(0,'orders')
+  d.querySelector('#orders-source').value='wb-fbw'
+  d.querySelector('#orders-from').value=day()
+  await d.querySelector('#orders-refresh').onclick()
+  const labels=Array.from(d.querySelectorAll('#orders-table .order-destination'),el=>el.textContent)
+  assert.deepEqual(labels.sort(),['Регион · Север','Регион · Юг'])
+  assert.equal(d.querySelector('[data-open-order="wb-fbw:two"]').closest('tr').querySelector('.order-destination'),null)
+  assert.equal(d.querySelector('[data-open-order="wb-fbw:four"]').closest('tr').querySelector('.order-destination'),null)
+  assert.deepEqual(a.errors,[])
+ }finally{a.w.close()}
+})
+
+test('Направление · ручная загрузка заказа и выкупа из архива без общей истории',async()=>{
+ const {db,bridge}=liveFixture(),date=day(-12),month=date.slice(0,7),stamp=date+'T08:00:00+03:00'
+ const posting={posting_number:'test-p',created_at:stamp,status:'delivered',products:[{sku:181,offer_id:'demo',quantity:1,price:'100'}],financial_data:{cluster_to:'Тест север'}}
+ const entries={'orders-index':{today:day()},['orders-ozonFbo-'+month]:{from:date,to:date,rows:[posting]},['orders-ozonFbs-'+month]:{from:date,to:date,rows:[]},'orders-accrualTypes':{accrual_types:[]}}
+ const money={currency:'RUB',amount:'100'},zero={currency:'RUB',amount:'0'}
+ const product={offer_id:'demo',sku:181,quantity:1,commission:{sale_price:money,sale_amount:zero,commission:zero}}
+ entries['orders-accrualDay-'+month]={days:{[date]:{at:Date.now(),rows:[{date,accrual_id:'buy',total_amount:money,posting:{posting_number:'test-p',products:[product]}}]}}}
+ const a=open(db,preparedFixture(bridge,entries),bridge),w=a.w,d=w.document
+ try{
+  w.mobile.show(3)
+  d.querySelector('.day-ledger input[type=date]').value=date
+  d.querySelector('.day-ledger select').value='ozon'
+  const load=d.querySelector('.day-load')
+  await load.onclick()
+  assert.equal(d.querySelector('.day-card .order-destination')?.textContent,'Кластер · Тест север')
+  d.querySelector('.day-switch button:last-child').click()
+  await load.onclick()
+  assert.equal(d.querySelector('.day-card .order-destination')?.textContent,'Кластер · Тест север')
+  assert.deepEqual(a.errors,[])
+ }finally{w.close()}
+})

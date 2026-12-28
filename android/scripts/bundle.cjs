@@ -54,7 +54,7 @@ export async function accrualArchive(month,signal){
     if(!amounts)throw Error('Проверьте цену в таблице заказов')
     s=change(s,'<th scope="row" class="stock-product-cell"><div class="table-product-with-photo">',
       '<th scope="row" class="stock-product-cell"><span class="order-topline"><span class="order-scheme">${orderSources[row.source]}</span>${mobileOutcome(row)}<span>${row.quantity} шт.</span><b>'+amounts[1]+'${row.quantity>1&&row.price!==null?" / шт.":""}</b></span><div class="table-product-with-photo">')
-    s=change(s,/<td class="order-detail-cell">[\s\S]*?<td class="order-event-cell">[\s\S]*?<\/td>/,'')
+    s=change(s,/<td class="order-detail-cell">[\s\S]*?<td class="order-event-cell">[\s\S]*?<\/td>/,'${locationLabel(row)?\'<td class="order-destination">\'+escape(locationLabel(row))+\'</td>\':\'\'}')
     s=change(s,'${escape(name)}</small>','${escape(name)}</small>${row.buyoutByMarketplace?\'<small class="order-buyout">Выкуп маркетплейсом</small>\':\'\'}')
     // An Ozon posting can have cancelled as its main status and a more
     // specific returned-to-warehouse substatus. Show only one outcome per line.
@@ -104,6 +104,28 @@ export async function accrualArchive(month,signal){
     s=change(s,"'<p>Заказов для выбранного фильтра нет. Проверьте даты и статус загрузки каждой схемы.</p>'",
       "orderView==='all'?'<p>Заказов для выбранного фильтра нет. Проверьте даты и статус загрузки каждой схемы.</p>':'<p>По выбранным условиям среди загруженных заказов нет возвратов и отмен.</p>'")
 
+  }
+  if(name==='daily-finance.js'){
+    s="import {place} from 'mobile-destination';\n"+s
+    s=change(s,'entry.items.push({time:date,saleID:id,','entry.items.push({time:date,saleID:id,...(place(sale.regionName)?{destination:place(sale.regionName)}:{}),')
+  }
+  if(name==='daily-orders.js'){
+    s="import {place,appendDestination,ledgerOrders} from 'mobile-destination';\n"+s
+    s=change(s,'market,live={},mobile=false){','market,live={},mobile=false,cache=new Map()){')
+    s=change(s,/kind,market.value,live,mobile\)/g,'kind,market.value,live,mobile,cache)')
+    s=change(s,' const missing=[],rows=[],times=[]', " const orderFor=kind==='buyouts'?ledgerOrders(db.orderSnapshots||[],cache,live):null;\n$&")
+    s=change(s,/const order=item\.posting&&all\.find\([\s\S]*?\n   const total=cents/,'const order=orderFor(m,item,article)\n   const total=cents')
+    s=change(s,'rows.push({...order,...item,source,m,quantity,','rows.push({...order,...item,destination:place(item.destination)||place(order?.destination),source,m,quantity,')
+    s=change(s,"add(body,'b',r.title)","appendDestination(body,[r]);add(body,'b',r.title)")
+  }
+  if(name==='marketplace-orders.js'){
+    s="import {place,locationLabel,carryPlace,saleRegions} from 'mobile-destination';\n"+s
+    s=change(s,"...ozonPostingState(posting),quantity:", "...ozonPostingState(posting),destination:place(posting.financial_data?.cluster_to),quantity:")
+    s=change(s,"...wbFbsOrderState(byId.get(String(order.id)))","destination:place(order.regionName),$&")
+    s=change(s,'map.set(row.srid,{id:', 'map.set(row.srid,{destination:place(row.regionName),id:')
+    s=change(s,'function normalizeWBReports(orders,sales){','$&const fromSales=saleRegions(sales);')
+    s=change(s,"row.eventAt=sale.date||'';", "row.destination ||= fromSales(row);$&")
+    s=change(s,'updated=withSellerPrice(updated);','updated=carryPlace(withSellerPrice(updated),old,row);')
   }
   if(name==='marketplace-orders.js'){
     s="import {orderTimes} from 'mobile-order-times';\nimport {readLive as readOrderSnapshot} from './live-sync.js';\n"+s
@@ -378,6 +400,7 @@ async function run(){
  fs.mkdirSync(out,{recursive:true})
  await esbuild.build({entryPoints:[path.join(root,'web/main.js')],bundle:true,format:'iife',target:'chrome105',charset:'utf8',
    legalComments:'inline',outfile:path.join(out,'reports.js'),plugins:[{name:'android',setup(build){
+    build.onResolve({filter:/^mobile-destination$/},()=>({path:path.join(root,'web/destination.js')}))
     build.onResolve({filter:/^mobile-order-times$/},()=>({path:path.join(root,'web/order-times.js')}))
     build.onResolve({filter:/^mobile-picker$/},()=>({path:path.join(root,'web/product-picker.js')}))
     build.onResolve({filter:/^pwa\//},args=>({path:path.join(pwa,args.path.substring(4))}))

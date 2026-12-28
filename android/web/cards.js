@@ -1,3 +1,4 @@
+import {appendDestination} from './destination.js'
 import {funnelCards} from './funnel.js'
 import {dayKey} from 'pwa/ozon-analytics.js'
 
@@ -374,6 +375,7 @@ export function todayList(db,keys){
       head.append(el('b',wb?'wb':'oz',(wb?'Wildberries':'Ozon')+' · '+first.source.split('-')[1].toUpperCase()),
         el('time','',date.toLocaleTimeString('ru-RU',{timeZone:'Europe/Moscow',hour:'2-digit',minute:'2-digit'})))
       card.append(head,el('small','','№ '+first.orderId+' · '+first.status))
+      appendDestination(card,rows)
       for(const row of rows){
         const product=catalogue.get(row.sku)
         const line=el('div','today-item')

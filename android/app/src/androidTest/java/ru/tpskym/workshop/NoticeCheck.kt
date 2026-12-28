@@ -56,7 +56,9 @@ class NoticeCheck: Instrumentation() {
             parts.put(name,JSONObject().put("at",if(orderTimes)orderTime(name,now) else now).put("from",day.minusDays(6).toString())
                 .put("to",day.toString()).put("rows",rows))
         }
-        add("wbOrders",JSONArray("""[{"id":39,"article":"demo","createdAt":"${day}T00:00:00+03:00","price":33700,"currencyCode":643}]"""))
+        val wbOrders=JSONArray("""[{"id":39,"article":"demo","createdAt":"${day}T00:00:00+03:00","price":33700,"currencyCode":643}]""")
+        if(orderCards)wbOrders.getJSONObject(0).put("rid","test-rid").put("regionName","Нижегородская область")
+        add("wbOrders",wbOrders)
         add("wbStatuses",JSONArray("""[{"id":39,"supplierStatus":"new","wbStatus":"waiting"}]"""))
         add("wbReportOrders")
         add("wbReportSales")
@@ -409,14 +411,29 @@ class NoticeCheck: Instrumentation() {
         js("document.querySelector('#orders-table .order-group-label[data-kind=exceptions]').scrollIntoView({block:'start'})")
         capture("orderExceptions")
         switch("all","ozon-fbs:cancel,ozon-fbs:existing,ozon-fbs:fixture,ozon-fbs:refund")
-        js("[...document.querySelectorAll('#orders-table .order-status-group')].find(v=>v.innerText.includes('Ожидает сборки')).scrollIntoView({block:'start'})")
+        val wb="document.querySelector('#orders-table [data-open-order=\"wb-fbs:39\"]').closest('tr')"
+        fun destination(card:String,text:String){
+            check(js("""(()=>{
+                const badges=$card.querySelectorAll('.order-destination')
+                const item=badges[0]
+                return badges.length===1 && item.innerText.trim()==='$text' &&
+                  item.getBoundingClientRect().width>0 && item.getBoundingClientRect().right<=innerWidth+1 &&
+                  item.scrollWidth<=item.clientWidth+1
+            })()""")=="true"){"Missing, duplicate or clipped destination in $card"}
+        }
+        destination(row,"Кластер · Москва, МО и Дальние регионы")
+        destination(wb,"Регион · Нижегородская область")
+        check(js("!$other.querySelector('.order-destination')")=="true"){"Empty destination should be omitted"}
+        js("$wb.scrollIntoView({block:'start'})")
+        capture("orderWB")
+        js("[...document.querySelectorAll('#orders-table [data-market=ozon] .order-status-group')].find(v=>v.innerText.includes('Ожидает сборки')).scrollIntoView({block:'start'})")
         capture("orderCards")
         check(js("""(()=>{
             const first=$row, second=$other
             const top=first.querySelector('.order-topline')
             if(!top.querySelector('.order-scheme').innerText.includes('FBS')||!top.innerText.includes('2 шт.'))return false
             if(!top.querySelector('b').innerText.includes('249')||!top.querySelector('b').innerText.includes('/ шт.'))return false
-            const groups=[...document.querySelectorAll('#orders-table .order-status-group')].filter(v=>v.innerText.includes('Ожидает сборки'))
+            const groups=[...document.querySelectorAll('#orders-table [data-market=ozon] .order-status-group')].filter(v=>v.innerText.includes('Ожидает сборки'))
             if(groups.length!==1||groups[0].getBoundingClientRect().width<1)return false
             const label=groups[0].querySelector('.order-group-label')
             if(!label||label.scrollWidth>label.clientWidth+1||!label.innerText.includes('Заказов 2'))return false
@@ -428,6 +445,7 @@ class NoticeCheck: Instrumentation() {
         })()""")=="true"){"Compact layout, unit price, grouping or overflow"}
         js("$row.querySelector('[data-open-order]').click()")
         Thread.sleep(800)
+        destination("document.querySelector('.order-pages .order-view')","Кластер · Москва, МО и Дальние регионы")
         val technical="document.querySelector('.order-pages .order-view details.order-technical')"
         check(js("!!$technical && !$technical.open")=="true"){"Missing collapsed technical information"}
         js("$technical.querySelector('summary').click();$technical.scrollIntoView({block:'center'})")
@@ -439,6 +457,28 @@ class NoticeCheck: Instrumentation() {
         })()""")=="true"){"Missing technical status or shipment date"}
         js("$technical.querySelector('summary').click()")
         check(js("!$technical.open")=="true")
+        runOnMainSync{app.navigate(3)}
+        Thread.sleep(800)
+        val ledger="document.querySelector('.day-ledger')"
+        val dayCard="$ledger.querySelector('[data-copy-sku=\"demo-1\"]').closest('.day-card')"
+        val wbCard="$ledger.querySelector('[data-copy-sku=\"demo\"]').closest('.day-card')"
+        destination(dayCard,"Кластер · Москва, МО и Дальние регионы")
+        destination(wbCard,"Регион · Нижегородская область")
+        check(js("""(()=>{
+            const missing=$ledger.querySelector('[data-copy-sku^="demo_long_product"]').closest('.day-card')
+            return !!missing && !missing.querySelector('.order-destination')
+        })()""")=="true"){"Empty daily destination should be omitted"}
+        js("$dayCard.scrollIntoView({block:'start'})")
+        capture("destinationOrder")
+        js("$ledger.querySelector('.day-switch button:last-child').click()")
+        js("$ledger.querySelector('.day-load').click()")
+        for(attempt in 1..60){
+            if(js("!$ledger.querySelector('.day-load').disabled")=="true")break
+            Thread.sleep(100)
+        }
+        destination(dayCard,"Кластер · Москва, МО и Дальние регионы")
+        js("$dayCard.scrollIntoView({block:'center'})")
+        capture("destinationSale")
     }
 
     // Keep an 18-second gap across a minute boundary, independent of the test clock.
@@ -999,13 +1039,13 @@ class NoticeCheck: Instrumentation() {
             val startOfDay=today.atStartOfDay(java.time.ZoneId.of("Europe/Moscow")).toInstant()
             val now=maxOf(startOfDay,Instant.now().minusSeconds(10))
             val earlier=maxOf(startOfDay,now.minusSeconds(7200))
-            val keys=Keys(client=System.currentTimeMillis().toString(),ozon="test-only")
+            val keys=Keys(client=System.currentTimeMillis().toString(),ozon="test-only",wb=if(orderCards)"test-wb" else "")
             val orders=JSONArray("""[
                 {"source":"ozon-fbs","id":"one","orderId":"fixture","orderedAt":"$now","status":"Ожидает сборки","sku":"demo-1","name":"Тестовый товар","price":249,"quantity":2,"currency":"RUB"},
                 {"source":"ozon-fbs","id":"two","orderId":"existing","orderedAt":"$earlier","status":"Ожидает сборки","sku":"demo_long_product_for_copy_check_10_20_blue","name":"Шаблон для профильной трубы 15 × 25 мм, набор","price":300,"quantity":1,"currency":"RUB"}
             ]""")
             if(orderCards){
-                orders.getJSONObject(0).put("rawStatus","awaiting_packaging").put("shipmentAt",now.plusSeconds(5400).toString())
+                orders.getJSONObject(0).put("destination","Москва, МО и Дальние регионы").put("rawStatus","awaiting_packaging").put("shipmentAt",now.plusSeconds(5400).toString())
                 orders.getJSONObject(1).put("rawStatus","awaiting_packaging")
                 fun extra(id:String,status:String,raw:String){
                     orders.put(JSONObject(orders.getJSONObject(1).toString()).put("id",id).put("orderId",id)
@@ -1055,7 +1095,7 @@ class NoticeCheck: Instrumentation() {
             check(nm.activeNotifications.none{it.id==91}){"local push"}
             if(orderCards){
                 checkOrderCards(app)
-                result.putString("result","PASS order groups, combined returns and cancellations, per-item labels, unit price, separate technical status and shipment")
+                result.putString("result","PASS WB region, Ozon cluster, hidden unknown, order details, day order and buyout, groups, exceptions and unit price")
                 return@runCatching
             }
             if(navigationOnly){

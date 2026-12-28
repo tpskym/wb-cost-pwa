@@ -1,3 +1,4 @@
+import {appendDestination} from './destination.js'
 // Source + order number is the same key used by the outbox and Android notification.
 const node=(tag,cls='',text)=>{
   const e=document.createElement(tag)
@@ -121,6 +122,7 @@ export function orderPages(db,sales){
     card.append(head,node('h2','','№ '+id))
     const time=stamp(first.orderedAt)
     if(time)card.append(node('small','',(first.dateLabel||'Создано')+' · '+time))
+    appendDestination(card,rows)
     if(!rows.length)card.append(node('p','','Сохранённые данные на момент уведомления'))
     const lines=rows.length?rows:saved.lines
     if(!rows.length&&saved.positions>lines.length)card.append(node('p','','Показано '+lines.length+' из '+saved.positions+' позиций. Обновите заказы для полного списка.'))
