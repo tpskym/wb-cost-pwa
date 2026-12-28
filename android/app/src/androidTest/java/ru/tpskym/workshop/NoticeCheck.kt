@@ -480,7 +480,7 @@ class NoticeCheck: Instrumentation() {
             }
             if(filesOnly){
                 checkCostShare(app)
-                result.putString("result","PASS cold and warm file share, cancel, confirm, invalid file, Firebase SEND and VIEW, two isolated read-only exports")
+                result.putString("result","PASS cold and warm imports, repeated URI, cancel and confirm, invalid file error, ignored legacy SEND/VIEW and history, Firebase SEND and VIEW, isolated exports")
                 return@runCatching
             }
             if(updatesOnly){

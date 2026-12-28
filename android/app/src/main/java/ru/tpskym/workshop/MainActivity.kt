@@ -129,8 +129,12 @@ class MainActivity: ComponentActivity() {
     private fun route(intent:Intent) {
         when(intent.action) {
             Intent.ACTION_SEND,Intent.ACTION_VIEW -> {
-                app.costRequest=sharedCosts(intent)
+                // A task from an older APK can still target this component.
                 setIntent(Intent(this,MainActivity::class.java))
+            }
+            ImportActivity.action -> {
+                setIntent(Intent(this,MainActivity::class.java))
+                app.costRequest=ImportActivity.consume(intent) ?: return
                 app.navigate(2)
             }
             "workshop.history" -> {
@@ -164,7 +168,7 @@ class MainActivity: ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         // A restored task must not replay a notification after it was marked unread again.
-        if(lastNonConfigurationInstance==null && (savedInstanceState==null || (intent.action!="workshop.order" && intent.action!=Intent.ACTION_SEND && intent.action!=Intent.ACTION_VIEW))) route(intent)
+        if(lastNonConfigurationInstance==null && (savedInstanceState==null || intent.action!="workshop.order")) route(intent)
         setContent {
             val dark=isSystemInDarkTheme()
             val tab=if(app.keys.ready) app.tab else 2

@@ -25,7 +25,9 @@ internal fun Instrumentation.checkCostShare(app:Workshop) {
     fun share(mime:String)=Intent(Intent.ACTION_SEND).setType(mime).setPackage(app.packageName)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
         .putExtra(Intent.EXTRA_STREAM,uri)
-    fun click(text:String){
+    fun viewFile()=Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/json").setPackage(app.packageName)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    fun click(text:String,verifyOnly:Boolean=false){
         fun find(node:AccessibilityNodeInfo):AccessibilityNodeInfo?{
             if(node.text?.toString()==text)return node
             for(i in 0 until node.childCount){
@@ -38,29 +40,69 @@ internal fun Instrumentation.checkCostShare(app:Workshop) {
             Thread.sleep(150)
             val root=uiAutomation.rootInActiveWindow?:continue
             var node:AccessibilityNodeInfo?=find(root)
+            if(node!=null&&verifyOnly)return
             while(node!=null){
                 if(node.isClickable&&node.performAction(AccessibilityNodeInfo.ACTION_CLICK))return
                 node=node.parent
             }
         }
-        error("No button "+text)
+        error("Missing element "+text)
     }
     try{
         write("""{"format":"workshop-costs-v1","items":[{"article":"ABC123","costKop":2425,"ozonSkus":[]}]}""")
-        val activity=startActivitySync(share("application/json"))
+        // The import entry point finishes immediately and hands the request to MainActivity.
+        app.startActivity(share("application/json"))
         click("Отмена")
+        val activity=checkNotNull(MainActivity.visible)
         Thread.sleep(500)
         check(!JSONObject(file.readText()).has("unitCosts"))
         app.startActivity(share("application/octet-stream"))
         Thread.sleep(1000)
-        check(MainActivity.visible===activity)
         click("Загрузить")
+        check(MainActivity.visible===activity)
         Thread.sleep(700)
         val items=JSONObject(file.readText()).getJSONObject("unitCosts").getJSONArray("items")
         check(items.getJSONObject(0).getInt("costKop")==2425)
+        val revision=app.costRevision
+        fun unchanged(){
+            Thread.sleep(350)
+            waitForIdleSync()
+            check(app.costRequest==null&&app.costRevision==revision&&app.keys==keys)
+            check(JSONObject(file.readText()).getJSONObject("unitCosts").getJSONArray("items").toString()==items.toString())
+        }
+        // Opening the exact same URI again is an intentional new action.
+        app.startActivity(share("application/json"))
+        click("Отмена")
+        unchanged()
+        app.startActivity(viewFile())
+        click("Отмена")
+        unchanged()
+
         write("""{"invalid":true}""")
         app.startActivity(share("text/plain"))
+        click("Импорт не выполнен",verifyOnly=true)
         click("Закрыть")
+        unchanged()
+        // Previous releases registered MainActivity for SEND and VIEW. Replay both
+        // old explicit components as well as a history launch of the new entry point.
+        runOnMainSync{checkNotNull(MainActivity.visible).finish()}
+        waitForIdleSync()
+        Thread.sleep(450)
+        app.startActivity(Intent(app,MainActivity::class.java).setAction("workshop.consumeImport")
+            .putExtra("ticket","obsolete").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        Thread.sleep(800)
+        unchanged()
+        runOnMainSync{checkNotNull(MainActivity.visible).finish()}
+        Thread.sleep(450)
+        for(intent in listOf(share("application/json"),viewFile())){
+            app.startActivity(Intent(intent).setClass(app,MainActivity::class.java))
+            Thread.sleep(800)
+            check(MainActivity.visible!=null)
+            unchanged()
+            app.startActivity(Intent(intent).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY))
+            Thread.sleep(800)
+            unchanged()
+        }
         check(JSONObject(file.readText()).getJSONObject("unitCosts").getJSONArray("items").toString()==items.toString())
         val fake=JSONObject().put("space",keys.space).put("account","fake-account")
             .put("app","1:123456:android:abc123").put("sender","123456").put("project","mock-project")
@@ -79,8 +121,7 @@ internal fun Instrumentation.checkCostShare(app:Workshop) {
         click("Отмена")
         Thread.sleep(400)
         check(MacLink.config==null)
-        val view=Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/json").setPackage(app.packageName)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val view=viewFile()
         check(sharedCosts(view).uri==uri)
         app.startActivity(view)
         click("Отмена")
