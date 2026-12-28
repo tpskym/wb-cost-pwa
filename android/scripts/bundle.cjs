@@ -323,7 +323,10 @@ $&`)
   window.reportFeedback(dailyResults,status,refreshDay??'', 'loading');
   draw();`)
     s=change(s,'catch(error){if(!disposed)message(redact(error.message,credentials));}',`catch(error){if(!disposed){
-      message(redact(error.message,credentials));
+      const reason=signal.reason??error;
+      const timedOut=reason?.name==='TimeoutError'||reason?.code==='PERFORMANCE_TIMEOUT'||
+        /timeout|timed out|не ответил/i.test(reason?.message??'');
+      message(timedOut?'Firebase не ответил вовремя. Сохранённые данные не изменились. Повторите позже.':redact(error.message,credentials));
       window.reportFeedback(dailyResults,status,refreshDay??'',signal.aborted&&signal.reason?.name==='AbortError'?'stopped':'error',status.textContent);
     }}`)
     s=change(s,"if(data)state.queries={key,data};\n  message('');",`if(data)state.queries={key,data};
@@ -338,7 +341,23 @@ $&`)
 
     s=change(s,'<button type="button" data-refresh-performance-last','<button type="button" class="queue-button" data-queue-history="ads">Догрузить в фоне</button><button type="button" data-refresh-performance-last')
     s=change(s,'if(syncDailyToday())draw();',`if(window.showRunningHistory('ads'))return;if(syncDailyToday())draw();`)
-    s=change(s,'return fetchPerformance({incremental:true});',`if(!window.historyQueued?.('ads'))return fetchPerformance({incremental:true,latest:true});`)
+    // Navigation must be local. Explicit refreshes keep the same Firebase
+    // reader as history and widgets, but have their own stoppable UI deadline.
+    s=change(s,/ function maybeLoadActive\(\)\{[\s\S]*?\n function refreshOnNewDay\(\)\{/,
+      ' root.mobileDraw=draw;\n function refreshOnNewDay(){')
+    s=change(s,/ function maybeLoadQueries\(\)\{[\s\S]*?\n loadButton.onclick=fetchQueries;/,' loadButton.onclick=fetchQueries;')
+    s=change(s,/^ +(?:maybeLoadActive\(\)|queueMicrotask\(maybeLoadActive\));$/gm,'')
+    s=change(s,/  if\(throughToday&&performanceAccess\.id.*?newDay:true\}\);/,'')
+    s=change(s,'data-load-performance>Загрузить из Ozon','data-load-performance>Обновить из Firebase')
+    s=change(s,'Загружаю кампании из Ozon…','Читаю кампании Ozon из Firebase…')
+    s=change(s,'Загружаю статистику Ozon','Читаю статистику Ozon из Firebase')
+    s=change(s,'Загружаю поисковые запросы Ozon…','Читаю поисковые запросы Ozon из Firebase…')
+    s=change(s,"'Получаю статистику':'Запрашиваю архив'} Ozon за","'Статистика':'Архив'} Ozon из Firebase за")
+    s=change(s,'const performanceStageSeconds=60;', 'const performanceStageSeconds=15;')
+    s=change(s,"const key=currentKey(),article=product().sku.trim();",
+      "return downloadPerformance(pending,async()=>{const key=currentKey(),article=product().sku.trim();")
+    s=change(s,"data?'success':'empty');","data?'success':'empty');\n  });")
+
 
     s=change(s,"Укажите артикул хотя бы для одного товара в «Себестоимости».","Обновите каталог товаров в настройках.")
     s=change(s,"async function saveRecords(updates,history=getPromotion().campaignHistory)", "async function saveRecords(updates,history=getPromotion().campaignHistory,fresh)")
@@ -347,7 +366,7 @@ $&`)
     s=change(s,/    <p>Установите <a[\s\S]*?<form data-performance-credentials>/,'    <p>Добавьте ключи в настройках приложения.</p><form data-performance-credentials hidden>')
     s=change(s,"message('Укажите доступ к Ozon Performance API.');","message('Укажите доступ к Ozon Performance API.');window.reportFeedback(dailyResults,status,day,'error',status.textContent);")
     s=change(s,'function mergeDailyReport(','export function mergeDailyReport(')
-    s=change(s,'function maybeLoadActive(){','root.mobileDraw=draw; function maybeLoadActive(){')
+
   }
   if(name==='marketplace-metrics.js'){
     s=change(s,/export function bindTablePhotos[\s\S]*?export async function enrichRowPhotos/,`export function bindTablePhotos(root,database){window.hydrate(root)}

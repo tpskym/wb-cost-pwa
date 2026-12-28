@@ -14,6 +14,7 @@ import org.json.JSONObject
 class NoticeCheck: Instrumentation() {
     private var updateScroll=false
     private var releaseMode:String?=null
+    private var promotionEntry=false
     private var campaignsOnly=false
     private var funnelOnly=false
     private var statusPreview=false
@@ -33,6 +34,7 @@ class NoticeCheck: Instrumentation() {
         releaseMode=arguments?.getString("mode")?.takeIf{it=="release"||it=="releaseBlocked"}
         statusPreview=arguments?.getString("mode")=="server"
         funnelOnly=arguments?.getString("mode")=="funnel"
+        promotionEntry=arguments?.getString("mode")=="promotionEntry"
         campaignsOnly=arguments?.getString("mode")=="campaigns"
         orderCards=arguments?.getString("mode")=="orderCards"
         orderTimes=arguments?.getString("mode")=="orderTimes"
@@ -92,6 +94,115 @@ class NoticeCheck: Instrumentation() {
         val payload=android.util.Base64.encodeToString(cipher.iv+cipher.doFinal(bytes.toByteArray()),android.util.Base64.NO_WRAP)
         val response="""{"fields":{"box":{"stringValue":"$payload"}}}"""
         return id to response
+    }
+    private fun checkPromotionEntry(app:Workshop) {
+        check(app.packageName.endsWith(".debug"))
+        val now=System.currentTimeMillis()
+        val day=java.time.LocalDate.now(java.time.ZoneId.of("Europe/Moscow"))
+        val keys=Keys(client=now.toString(),ozon="test-only")
+        val dir=File(app.noBackupFilesDir,keys.space).apply{mkdirs()}
+        val file=File(dir,"reports.json")
+        val campaign="""{"id":"45","title":"Тестовая кампания","advObjectType":"SKU","paymentType":"CPC"}"""
+        val (liveId,liveBody)=fixture(keys,day,now)
+        file.writeText("""{"alertsSince":$now,"catalogueStamp":$now,
+            "products":[{"id":"test","sku":"demo","name":"Тестовый товар","ozonSku":"333"}],
+            "orderSnapshots":[{"source":"ozon-fbs","from":"$day","to":"$day","updatedAt":"${Instant.now()}","rows":[]}],
+            "ozonPromotion":{"products":[{"id":"test","notes":[],"rows":[],
+            "performance":{"client":"${keys.client}","from":"$day","to":"$day","campaigns":[$campaign],
+            "rows":[{"day":"$day","campaignId":"45","views":321,"clicks":13,"orders":1,"cart":2,"expense":3}]}}]}}""")
+        fun prepared(name:String,data:String,slot:String=name)=
+            sealedDocument(keys,JSONObject("""{"v":1,"name":"$name","at":$now,"data":$data}"""),slot)
+        val catalog=prepared("catalog-ozon-info","""{"rows":[{"offer_id":"demo","sku":333}]}""")
+        val index=prepared("analytics-index","""{"account":"demo","campaigns":[$campaign]}""")
+        val report=prepared("analytics-ads-${day.toString().take(7)}","""{"$day":{"account":"demo","byCampaign":{"45":[{
+            "campaignId":"45","date":"$day","sku":"333","clicks":19,"orders":2,"views":681,"expense":25,
+            "sales":250,"totalSales":250,"toCart":8,"modelOrders":0}]}}}""",
+            "analytics-ads-slot-${(day.year*12+day.monthValue)%25}")
+        val reads=java.util.concurrent.atomic.AtomicInteger()
+        val invalid=java.util.concurrent.atomic.AtomicBoolean()
+        val gate=java.util.concurrent.CountDownLatch(1)
+        URL.setURLStreamHandlerFactory{protocol->
+            if(protocol!="https")null else object:URLStreamHandler(){
+                override fun openConnection(url:URL):URLConnection=object:HttpURLConnection(url){
+                    override fun connect(){}
+                    override fun disconnect(){}
+                    override fun usingProxy()=false
+                    override fun getResponseCode():Int{
+                        if(url.toString()=="https://api.github.com/repos/$repo/releases?per_page=100&page=1")return 200
+                        if(url.path.endsWith(liveId)&&liveReadAllowed(url.toString(),requestMethod,""))return 200
+                        reads.incrementAndGet()
+                        if(!liveReadAllowed(url.toString(),requestMethod,"")||
+                            !(url.path.endsWith(index.first)||url.path.endsWith(report.first)||url.path.endsWith(catalog.first))||
+                            listOf("Api-Key","Client-Id","Authorization").any{getRequestProperty(it)!=null}){
+                            invalid.set(true)
+                            return 403
+                        }
+                        return if(gate.await(10,TimeUnit.SECONDS))200 else 504
+                    }
+                    override fun getInputStream()=when{
+                        url.host=="api.github.com"->"[]"
+                        url.path.endsWith(liveId)->liveBody
+                        url.path.endsWith(catalog.first)->catalog.second
+                        url.path.endsWith(index.first)->index.second
+                        else->report.second
+                    }.byteInputStream()
+                }
+            }
+        }
+        runOnMainSync{app.keys=keys}
+        startActivitySync(Intent(app,MainActivity::class.java).setAction("workshop.ads").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        Thread.sleep(800)
+        runOnMainSync{app.navigate(1,"promotion",openDaily=true)}
+        val web=Engine::class.java.getDeclaredField("web").apply{isAccessible=true}.get(app.engine) as android.webkit.WebView
+        fun js(code:String):String{
+            val result=java.util.concurrent.CompletableFuture<String>()
+            runOnMainSync{web.evaluateJavascript(code){result.complete(it)}}
+            return result.get(4,TimeUnit.SECONDS)
+        }
+        fun capture(name:String){
+            Thread.sleep(250)
+            val shot=checkNotNull(uiAutomation.takeScreenshot())
+            File(app.cacheDir,"$name.png").outputStream().use{out->shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out)}
+            shot.recycle()
+        }
+        val panel="document.querySelector('[data-analytics-report-panel=promotion]')"
+        val load="document.querySelector('[data-load-performance]')"
+        fun shown(value:Int):Boolean{
+            repeat(50){
+                if(js("!!$load && $load.offsetWidth>0 && !$load.disabled && $panel.innerText.includes('$value')")=="true")return true
+                Thread.sleep(100)
+            }
+            return false
+        }
+        try{
+            check(shown(321)){"Saved promotion data not ready, requests="+reads.get()}
+            js("$load.scrollIntoView({block:'start'})")
+            capture("promotionSaved")
+            check(reads.get()==0){"Automatic read on first promotion open, requests="+reads.get()}
+            runOnMainSync{app.navigate(0,"orders")}
+            Thread.sleep(350)
+            runOnMainSync{app.navigate(1,"promotion",openDaily=true)}
+            Thread.sleep(750)
+            check(shown(321)&&reads.get()==0){"Automatic read on promotion open, requests="+reads.get()}
+            js("""(()=>{
+                const form=document.querySelector('[data-promotion-filters]')
+                const from=form.elements.from
+                from.value='$day';form.elements.to.value='$day';from.dispatchEvent(new Event('input',{bubbles:true}))
+                $load.click()
+            })()""")
+            Thread.sleep(900)
+            check(reads.get()==2 && !invalid.get() && js("$load.disabled")=="true"){"Expected pending index and catalogue Firebase GETs, reads="+reads.get()}
+            capture("promotionWaiting")
+        }finally{gate.countDown()}
+        val updated=shown(681)
+        if(!updated)capture("promotionUpdated")
+        check(updated&&reads.get()==3&&!invalid.get()){
+            "Manual refresh failed, reads="+reads.get()+", blocked="+invalid.get()+", status="+
+                js("document.querySelector('[data-promotion-status]').innerText.slice(0,200)")
+        }
+        check(file.readText().contains("\"views\":681")){"Fresh views not saved"}
+        js("$load.scrollIntoView({block:'start'})")
+        capture("promotionUpdated")
     }
     private fun checkCampaigns(app:Workshop,js:(String)->String,capture:(String)->Unit){
         // Synthetic Ozon comparison, no network requests.
@@ -680,6 +791,11 @@ class NoticeCheck: Instrumentation() {
             releaseMode?.let{mode->
                 checkRelease(app,mode=="releaseBlocked")
                 result.putString("result","PASS $mode channel, sender, account, mobile release only, order isolation, blocked=${mode=="releaseBlocked"}")
+                return@runCatching
+            }
+            if(promotionEntry){
+                checkPromotionEntry(app)
+                result.putString("result","PASS cached promotion entry and re-entry without network, manual Firebase GET only, updated views saved")
                 return@runCatching
             }
             if(liveOnly){

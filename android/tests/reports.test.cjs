@@ -3325,3 +3325,50 @@ test('Заказы · возвраты и отмены вместе до раз�
   assert.deepEqual(a.errors,[])
  }finally{w.close()}
 })
+
+test('Продвижение · вход, переключение и возврат без сети, ручной тайм-аут Firebase и повтор',async()=>{
+ const {db,bridge}=liveFixture()
+ const account='demo',list=[{id:'45',title:'Пример',advObjectType:'SKU',paymentType:'CPC'}]
+ const records={'analytics-index':{account,campaigns:list},
+  ['analytics-ads-'+day().slice(0,7)]:{[day()]:{account,byCampaign:{45:[{campaignId:'45',sku:'333',clicks:19,views:70}]}}}}
+ const a=open(db,preparedFixture(bridge,records),bridge)
+ const {w}=a,d=w.document,wait=ms=>new Promise(r=>setTimeout(r,ms))
+ const native=w.Android.request,requests=[]
+ w.Android.request=(id,url,method)=>requests.push([id,url,method])
+ class FastSignal extends AbortSignal{
+   static timeout(ms){return AbortSignal.timeout(ms===25000?65:ms)}
+ }
+ w.AbortSignal=FastSignal
+ try{
+  w.mobile.show(1,'promotion')
+  await wait(60)
+  const last=d.querySelector('[data-refresh-performance-last]'),button=d.querySelector('[data-load-performance]')
+  const status=d.querySelector('[data-promotion-status]')
+  assert.equal(button.disabled,false)
+  assert.equal(requests.length,0)
+  d.querySelector('[data-promotion-tab=queries]').click()
+  await wait(25)
+  w.mobile.show(0,'orders')
+  w.mobile.show(1,'promotion',true)
+  await wait(25)
+  assert.equal(requests.length,0)
+  await last.onclick()
+  assert.ok(requests.length>0&&requests.every(([,url,m])=>m==='GET'&&new URL(url).hostname==='firestore.googleapis.com'))
+  assert.match(status.textContent,/Firebase не ответил вовремя/)
+  assert.doesNotMatch(status.textContent,/signal|timeout|aborted/i)
+  assert.equal(button.disabled,false)
+  assert.equal(d.querySelector('[data-performance-wait]').hidden,true)
+  w.Android.request=native
+  w.AbortSignal=AbortSignal
+  await last.onclick()
+  assert.equal(button.disabled,false)
+  assert.ok(d.querySelector('[data-key="summary-'+day()+'"]'),status.textContent)
+  const before=a.requests.length
+  w.mobile.show(0,'orders')
+  w.mobile.show(1,'promotion')
+  await wait(60)
+  assert.equal(a.requests.length,before)
+  assert.ok(d.querySelector('[data-key="summary-'+day()+'"]'))
+  assert.deepEqual(a.errors,[])
+ }finally{w.close()}
+})
