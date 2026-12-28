@@ -3,7 +3,7 @@ import {fetchReturns,linkAccruals,returnIndex,upgradeWatch} from './returns.mjs'
 import {archiveLive} from './archive.mjs'
 export {prepareAnalytics} from 'pwa/prepared-analytics.js'
 export {prepareFinance} from 'pwa/prepared-finance.js'
-export {readPrepared,archiveLive,prepareReports,reportStore} from './archive.mjs'
+export {reportCoverage,readPrepared,archiveLive,prepareReports,reportStore} from './archive.mjs'
 import {serveRelay} from './relay.mjs'
 export {nextReports,reportCycle,relayBudget} from './relay.mjs'
 import {publishLive} from './live.mjs'
@@ -316,8 +316,9 @@ export async function cycle(db,keys,save,send,read=orderRequest,api=marketReques
   for(let offset=0;offset<7;offset++){
    const date=shiftDay(today,-offset)
    const cached=live.days.get(date)
-   if(offset===1&&cached?.shipmentVersion===1&&Date.parse(cached.updatedAt)>=Date.parse(today+'T00:00:00+03:00')&&now-Date.parse(cached.updatedAt)<3600000)continue
-   if(offset>1&&live.days.get(date)?.shipmentVersion===1&&Date.parse(live.days.get(date)?.updatedAt)>=Date.parse(date+'T00:00:00+03:00')+86400000)continue
+   const ready=cached?.shipmentVersion===1&&!cached.refunds?.some(r=>!r.accrualId)
+   if(offset===1&&ready&&Date.parse(cached.updatedAt)>=Date.parse(today+'T00:00:00+03:00')&&now-Date.parse(cached.updatedAt)<3600000)continue
+   if(offset>1&&ready&&Date.parse(cached.updatedAt)>=Date.parse(date+'T00:00:00+03:00')+86400000)continue
    await check('Ozon '+date,['ozonDays'],async()=>{
     live.saveDay({...await fetchAccrualDay(date,call,types,{signal:AbortSignal.timeout(90000)}),shipmentVersion:1})
     watch.ozon(date)
@@ -381,7 +382,11 @@ async function run(){
    try{return JSON.parse(fs.readFileSync(phones[0].account+'.json','utf8')).ozonReturns?.rows}
    catch{return []}
   }
-  await serveRelay({keys:config.keys,service:config.service,statsNext,returns})
+  const week=()=>{
+   const state=JSON.parse(fs.readFileSync(phones[0].account+'.json','utf8'))
+   return state.verifiedAt&&state.verifiedAt===state.live?.at?state.live.parts?.ozonDays?.rows||[]:[]
+  }
+  await serveRelay({keys:config.keys,service:config.service,statsNext,returns,week})
   return
  }
  const sample=process.argv[2]==='test'
@@ -410,6 +415,8 @@ async function run(){
   let published
   const publish=async snapshot=>{
    const result=await publishLive(config.keys,snapshot,config.service)
+   db.verifiedAt=snapshot.at
+   save(json(db))
    published=snapshot
    return result
   }

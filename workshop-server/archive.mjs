@@ -1,3 +1,7 @@
+import {hasDaily} from './wb-daily.mjs'
+import {financeReports,closedOzonDay} from 'pwa/daily-finance.js'
+import {summarizeAccruals,parseAccrualTypes} from 'pwa/ozon-analytics.js'
+import {shiftDay} from 'pwa/ozon-promotion.js'
 import {linkAccruals,returnIndex} from './returns.mjs'
 import fs from 'node:fs'
 import {createDecipheriv,randomBytes} from 'node:crypto'
@@ -152,22 +156,57 @@ export function reportStore({keys,service},budget=()=>{},{root='archive',fetcher
   }
   return failed
  }
- return {load,save,retry}
+ function verified(name){
+  const {id,file}=names(name),old=local(id,file)
+  return old?.name===name?old.data:null
+ }
+ return {load,save,retry,verified}
 }
 export async function readPrepared(req,keys,returns,request){
  const value=await executeRead(req,keys,request)
  if(req.market==='ozon'&&req.op==='accrualDay')linkAccruals(value,returns)
  return value
 }
+// Local health counters only. A successful scheduled pass does not imply
+// yesterday's document exists. Never count an upload pending verification.
+export async function reportCoverage(today,keys,verified,week){
+ const result={}
+ if(keys.wbToken){
+  const yesterday=shiftDay(today,-1)
+  const data=verified('finance-wb-'+yesterday.slice(0,7))
+  result.wbYesterday=!!data&&data.from<=yesterday&&data.to>=yesterday&&await hasDaily(data.rows,yesterday)
+ }
+ if(keys.ozonClient){
+  const types=parseAccrualTypes(verified('orders-accrualTypes')||{accrual_types:[]})
+  const days=[],months=new Map(),live=new Map((week?.()||[]).map(d=>[d.date,d]))
+  for(let i=0;i<90;i++){
+   const date=shiftDay(today,-i),month=date.slice(0,7)
+   let row=live.get(date)
+   if(!row||i&&!closedOzonDay(row,date)){
+    if(!months.has(month))months.set(month,verified('orders-accrualDay-'+month)?.days||{})
+    const older=months.get(month)[date]
+    if(!older)continue
+    row=summarizeAccruals(date,older.rows,types,new Date(older.at).toISOString())
+   }
+   if(!i||closedOzonDay(row,date))days.push(row)
+  }
+  const account={clientId:keys.ozonClient,days}
+  const {ozon}=financeReports({ozonAnalytics:{accounts:[account]}},{ozonClient:keys.ozonClient},today)
+  result.ozonDays=ozon.size
+  result.reviewDays=[...ozon.values()].filter(r=>r.needsRefunds||r.unmatchedRefunds).length
+ }
+ return result
+}
 export async function prepareReports(config,budget){
  const {keys,statsNext}=config
  const returns=returnIndex(config.returns?.())
- const {load,save,retry}=reportStore(config,budget)
+ const {load,save,retry,verified}=reportStore(config,budget)
  const today=new Date(Date.now()+10800000).toISOString().slice(0,10)
  const errors=await retry(),cool=new Map(),progress={}
+ let coverage
  function record(key,code){
   progress[key]=code
-  put('report-status.json',JSON.stringify({at:Date.now(),progress}))
+  put('report-status.json',JSON.stringify({at:Date.now(),progress,coverage}))
  }
  const call=async req=>{
   const key=req.market+':'+req.op
@@ -196,6 +235,8 @@ export async function prepareReports(config,budget){
  // A slow catalogue update must not hold up the order history.
  const results=await Promise.allSettled(tasks.map(args=>run(...args)))
  for(const result of results)if(result.status==='rejected')throw result.reason
+ try{coverage=await reportCoverage(today,keys,verified,config.week)}
+ catch{coverage={unavailable:true}}
  await run('analytics',prepareAnalytics,load('catalog-index')?.products||[])
  return {errors}
 }
