@@ -12,6 +12,7 @@ import org.json.JSONObject
 
 /** Isolated emulator-only smoke test. Never import or write production credentials. */
 class NoticeCheck: Instrumentation() {
+    private var desktopMode:String?=null
     private var campaignsOnly=false
     private var funnelOnly=false
     private var statusPreview=false
@@ -23,6 +24,7 @@ class NoticeCheck: Instrumentation() {
     private var filesOnly=false
     private var updatesOnly=false
     override fun onCreate(arguments:Bundle?){
+        desktopMode=arguments?.getString("mode")?.takeIf{it=="desktop"||it=="desktopBlocked"}
         statusPreview=arguments?.getString("mode")=="server"
         funnelOnly=arguments?.getString("mode")=="funnel"
         campaignsOnly=arguments?.getString("mode")=="campaigns"
@@ -236,10 +238,75 @@ class NoticeCheck: Instrumentation() {
         capture("funnelCollapsed")
     }
 
+    private fun checkDesktop(app:Workshop,blocked:Boolean){
+        check(app.packageName.endsWith(".debug"))
+        // Instrumentation starts concurrently with Application.onCreate on a cold launch.
+        waitForIdleSync()
+        val manager=app.getSystemService(NotificationManager::class.java)
+        val channel=checkNotNull(manager.getNotificationChannel("desktop_updates"))
+        check(channel.name.toString()=="Обновления Мастерской")
+        check(channel.id!=OrderNotice.channel&&channel.id!=OrderNotice.purchases)
+        check(manager.areNotificationsEnabled()!=blocked)
+        val space=app.keys.space
+        val before=app.inbox.revision.value
+        val config=JSONObject().put("space",space).put("sender","123456789")
+        fun dispatch(edit:Bundle.()->Unit={}):Boolean{
+            val bundle=Bundle().apply{
+                putString("from","123456789")
+                putString("gcm.n.e","1")
+                putString("gcm.n.tag","desktop-update")
+                putString("gcm.n.android_channel_id","desktop_updates")
+                putString("gcm.n.title","ignored title")
+                putString("gcm.n.body","ignored body")
+                putString("desktopVersion","0.2.592")
+                edit()
+            }
+            return MacLink.dispatch(app,config,com.google.firebase.messaging.RemoteMessage(bundle))
+        }
+        fun notices()=manager.activeNotifications.filter{it.tag=="desktop-update"}
+        manager.cancel("desktop-update",0)
+        check(!dispatch{putString("from","987654321")})
+        check(!dispatch{remove("from")})
+        check(!dispatch{putString("desktopVersion","0.2.592-beta")})
+        check(!dispatch{putString("box","test")})
+        check(!dispatch{putString("gcm.n.android_channel_id",OrderNotice.channel)})
+        check(!dispatch{putString("gcm.n.tag","different")})
+        check(!dispatch{remove("gcm.n.e")})
+        config.put("space","other-account")
+        check(!dispatch())
+        config.put("space",space)
+        Thread.sleep(200)
+        check(notices().isEmpty())
+        if(blocked){
+            check(!dispatch())
+            check(notices().isEmpty())
+        }else{
+            check(dispatch{putString("desktopVersion","0.2.591")})
+            Thread.sleep(400)
+            check(notices().single().notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString().endsWith("0.2.591"))
+            check(dispatch())
+            Thread.sleep(450)
+            val item=notices().single()
+            val notice=item.notification
+            check(item.id==0&&notice.channelId=="desktop_updates"&&notice.smallIcon.resId==R.drawable.workshop)
+            check(notice.extras.getCharSequence(Notification.EXTRA_TITLE).toString()=="Мастерская · обновление 0.2.592")
+            check(notice.extras.getCharSequence(Notification.EXTRA_TEXT).toString()==
+                "Доступна новая версия для компьютера. Откройте Мастерскую на компьютере, когда будет удобно.")
+            check(notice.contentIntent!=null)
+            manager.cancel("desktop-update",0)
+        }
+        check(app.inbox.revision.value==before&&app.engine==null)
+    }
+
     override fun onStart(){
         val result=Bundle()
         val ok=runCatching{
             val app=targetContext.applicationContext as Workshop
+            desktopMode?.let{mode->
+                checkDesktop(app,mode=="desktopBlocked")
+                result.putString("result","PASS $mode channel, sender, account, notification, version and order isolation")
+                return@runCatching
+            }
             if(liveOnly){
                 check(app.packageName.endsWith(".debug"))
                 val now=System.currentTimeMillis()

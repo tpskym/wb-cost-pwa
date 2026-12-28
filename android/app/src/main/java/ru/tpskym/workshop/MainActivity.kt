@@ -53,6 +53,7 @@ class Workshop: Application() {
         super.onCreate()
         runCatching { vault.read() }.onSuccess { keys=it }.onFailure { vaultError=true }
         OrderNotice.register(this)
+        DesktopUpdate.register(this)
         MacLink.restore(this)
         schedule()
     }

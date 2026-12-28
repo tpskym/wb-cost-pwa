@@ -101,6 +101,19 @@ internal object MacLink {
         put("type","workshop-phone-v1")
         for(k in listOf("token","project","account","key"))put(k,o.getString(k))
     }.toString()
+    fun dispatch(app:Workshop,o:JSONObject,message:RemoteMessage):Boolean {
+        if(o.optString("space")!=app.keys.space||o.optString("sender").isBlank()||
+            message.from!=o.optString("sender"))return false
+        val data=message.data
+        if("desktopVersion" in data){
+            val notice=message.notification?:return false
+            if(notice.channelId!=DesktopUpdate.channel||notice.tag!=DesktopUpdate.tag)return false
+            val version=DesktopUpdate.version(data)?:return false
+            return DesktopUpdate.show(app,version)
+        }
+        return receive(app,o,data["box"]?:return false)
+    }
+
     fun receive(app:Workshop,o:JSONObject,box:String):Boolean{
         if(o.getString("space")!=app.keys.space)return false
         val data=Base64.decode(box,Base64.DEFAULT)
@@ -132,8 +145,7 @@ class MacMessages:FirebaseMessagingService(){
     }
     override fun onMessageReceived(message:RemoteMessage){
         val o=MacLink.config?:return
-        if(message.from!=o.getString("sender"))return
-        runCatching{MacLink.receive(application as Workshop,o,message.data["box"]?:return)}
+        runCatching{MacLink.dispatch(application as Workshop,o,message)}
     }
 }
 

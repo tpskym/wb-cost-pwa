@@ -10,6 +10,8 @@
         android:dataExtractionRules="@xml/no_backup" android:fullBackupContent="false">
         <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false"/>
         <meta-data android:name="firebase_analytics_collection_enabled" android:value="false"/>
+        <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/workshop"/>
+        <meta-data android:name="com.google.firebase.messaging.default_notification_color" android:resource="@color/workshop_notification"/>
         <provider android:name=".PairingFiles" android:authorities="${applicationId}.pairing"
             android:exported="false" android:grantUriPermissions="true"/>
         <service android:name=".MacMessages" android:exported="false">
