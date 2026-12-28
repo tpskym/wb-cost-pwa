@@ -53,20 +53,57 @@ export async function accrualArchive(month,signal){
     const amounts=s.match(/<td class="stock-number">\$\{row.quantity\}<\/td><td class="stock-number">([^<]+)<\/td>/)
     if(!amounts)throw Error('Проверьте цену в таблице заказов')
     s=change(s,'<th scope="row" class="stock-product-cell"><div class="table-product-with-photo">',
-      '<th scope="row" class="stock-product-cell"><span class="order-topline"><span class="order-scheme">${orderSources[row.source]}</span><span>${row.quantity} шт.</span><b>'+amounts[1]+'${row.quantity>1&&row.price!==null?" / шт.":""}</b></span><div class="table-product-with-photo">')
-    s=change(s,/<td class="order-detail-cell">[\s\S]*?<td class="order-event-cell">[\s\S]*?<\/td>/,
-      '<td class="order-detail-cell" colspan="4">${mobileOrderState(row,formatDate)}</td>')
-    function mobileOrderState(row,formatDate){
-      const label=escape(orderDetail(row))
-      const api=row.rawStatus&&row.rawStatus!=='—'?'<small class="order-api-status">Статус API · '+escape(row.rawStatus)+'</small>':''
-      const valid=value=>value&&!/^000[01]-/.test(value)&&Number.isFinite(Date.parse(value))
-      const shipment=valid(row.shipmentAt)
-      const event=shipment?row.shipmentAt:valid(row.eventAt)?row.eventAt:null
-      const when=event?'<small class="order-event-cell">'+(shipment?'Отгрузка':'Выкуп / возврат / отмена')+' · '+escape(formatDate(event))+'</small>':''
-      const state=api||when?'<details class="order-state"><summary>'+label+'</summary>'+api+when+'</details>':'<span class="order-state-label">'+label+'</span>'
-      return state+(row.buyoutByMarketplace?'<small class="order-buyout">Выкуп маркетплейсом</small>':'')
+      '<th scope="row" class="stock-product-cell"><span class="order-topline"><span class="order-scheme">${orderSources[row.source]}</span>${mobileOutcome(row)}<span>${row.quantity} шт.</span><b>'+amounts[1]+'${row.quantity>1&&row.price!==null?" / шт.":""}</b></span><div class="table-product-with-photo">')
+    s=change(s,/<td class="order-detail-cell">[\s\S]*?<td class="order-event-cell">[\s\S]*?<\/td>/,'')
+    s=change(s,'${escape(name)}</small>','${escape(name)}</small>${row.buyoutByMarketplace?\'<small class="order-buyout">Выкуп маркетплейсом</small>\':\'\'}')
+    // An Ozon posting can have cancelled as its main status and a more
+    // specific returned-to-warehouse substatus. Show only one outcome per line.
+    function mobileOrderKind(row){
+      if(returnedOrderLine(row)||/^saleID=R/.test(row.rawStatus)||/posting_returned/i.test(row.substatus))return 'returns'
+      if(cancelledOrderLine(row)||/отмен|cancel|не принят/i.test([row.status,row.substatus].join(' ')))return 'cancelled'
+      return 'active'
     }
-    s=mobileOrderState.toString()+'\n'+s
+    function mobileOutcome(row){
+      const kind=mobileOrderKind(row)
+      if(kind==='active')return ''
+      return '<span class="order-outcome" data-kind="'+kind+'">'+(kind==='returns'?'Возврат':'Отмена')+'</span>'
+    }
+    s=mobileOrderKind.toString()+'\n'+mobileOutcome.toString()+'\n'+s
+    s=change(s,'if(!statuses.has(row.status))statuses.set(row.status,[]);statuses.get(row.status).push(row);',
+      'const title=mobileOrderKind(row)==="active"?row.status:"Возвраты и отмены";if(!statuses.has(title))statuses.set(title,[]);statuses.get(title).push(row);')
+    s=change(s,/<span class="order-status-dot".*?<\/span>\$\{escape\(status\)\}<span>.*?<\/span>/,
+      '<div class="order-group-label" data-kind="${mobileOrderKind(group[0])==="active"?"active":"exceptions"}"><strong>${escape(status)}</strong><small>Заказов ${new Set(group.map(row=>row.orderId)).size} · позиций ${group.length}</small></div>')
+    s=change(s,"const attentionButton=$('#orders-attention');",`
+ const attentionButton=$('#orders-attention');
+ let orderView='all';
+ const views=root.ownerDocument.createElement('div');
+ views.className='order-views';
+ views.setAttribute('role','group');
+ views.setAttribute('aria-label','Показать заказы');
+ for(const [key,title] of [['all','Все'],['exceptions','Возвраты и отмены']]){
+   const button=root.ownerDocument.createElement('button');
+   button.type='button';
+   button.dataset.orderView=key;
+   button.textContent=title;
+   button.onclick=()=>{
+     actionOnly=false;
+     syncActionStatusFilters([]);
+     orderView=key;
+     page=0;
+     draw();
+   };
+   views.append(button);
+ }
+ attentionButton.after(views);`)
+    s=change(s,'actionOnly=checked;', "orderView='all';actionOnly=checked;")
+    s=change(s,/=>\{actionOnly=false;/g,"=>{orderView='all';actionOnly=false;")
+    s=change(s,'if(actionOnly)syncActionStatusFilters(available);',`
+ if(actionOnly)syncActionStatusFilters(available);
+ for(const button of views.children)button.setAttribute('aria-pressed',String(!actionOnly&&button.dataset.orderView===orderView));`)
+    s=change(s,'return (!actionOnly||requiresSellerAction(row))', "return (orderView==='all'||mobileOrderKind(row)!=='active')&&(!actionOnly||requiresSellerAction(row))")
+    s=change(s,"'<p>Заказов для выбранного фильтра нет. Проверьте даты и статус загрузки каждой схемы.</p>'",
+      "orderView==='all'?'<p>Заказов для выбранного фильтра нет. Проверьте даты и статус загрузки каждой схемы.</p>':'<p>По выбранным условиям среди загруженных заказов нет возвратов и отмен.</p>'")
+
   }
   if(name==='marketplace-orders.js'){
     s="import {orderTimes} from 'mobile-order-times';\nimport {readLive as readOrderSnapshot} from './live-sync.js';\n"+s

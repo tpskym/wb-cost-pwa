@@ -132,8 +132,15 @@ export function orderPages(db,sales){
       const status=[...new Set([line.status,line.substatus].filter(Boolean))].join(' · ')
       const text=item.querySelector('.notice-copy')
       if(status)text.append(node('span','order-state',status))
-      if(line.shipmentAt)text.append(node('small','','Отгрузка · '+stamp(line.shipmentAt)))
-      if(line.eventAt)text.append(node('small','','Событие · '+stamp(line.eventAt)))
+      for(const [label,value] of [['Отгрузка',line.shipmentAt],['Событие',line.eventAt]]){
+        const date=value&&!/^000[01]-/.test(value)&&stamp(value)
+        if(date)text.append(node('small','order-event-cell',label+' · '+date))
+      }
+      if(line.rawStatus&&line.rawStatus!=='—'){
+        const details=node('details','order-technical')
+        details.append(node('summary','','Статус API'),node('small','order-api-status',line.rawStatus))
+        text.append(details)
+      }
       card.append(item)
     }
     if(rows.length&&snapshot.updatedAt)card.append(node('small','notice-footer','Данные на '+stamp(snapshot.updatedAt)))

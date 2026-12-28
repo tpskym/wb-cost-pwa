@@ -3248,12 +3248,12 @@ for(const staleTail of [false,true])test('FBW · смешанный архив �
  }finally{a.w.close()}
 })
 
-test('Заказы · схема, количество и цена сверху, API и дата внутри статуса',()=>{
+test('Заказы · схема, количество и цена сверху, API и дата в открытом заказе',()=>{
  const db=base()
  db.orderSnapshots.forEach((s,i)=>s.rows.push({...row(s.source,i+1),quantity:2,
   rawStatus:i===3?'':'ok <code>',price:i===3?null:159.5,
   shipmentAt:i===1?day()+'T13:00:00+03:00':i===2?'0001-01-01T00:00:00Z':i===0?'invalid':null,eventAt:i===2?day()+'T12:00:00+03:00':null}))
- const a=open(db),w=a.w,d=w.document
+ const a=open(db,undefined,{markNotice:()=>true,savedOrder:()=>null}),w=a.w,d=w.document
  try{
   w.mobile.show(0,'orders')
   const rows=d.querySelectorAll('#orders-table .stock-item-row')
@@ -3265,26 +3265,63 @@ test('Заказы · схема, количество и цена сверху,
    assert.match(top.textContent,/2 шт\./)
    assert.equal(card.querySelectorAll('td.stock-number,td.order-event-cell').length,0)
    const id=Number(card.querySelector('.order-id-cell').textContent.trim())
-   const state=card.querySelector('details.order-state')
-   if(id===4){
-    assert.equal(top.querySelector('b').textContent,'—')
-    assert.equal(state,null)
-    assert.equal(card.querySelector('.order-state-label').textContent,'Доставлен')
-    continue
+   assert.equal(card.querySelector('.order-state,.order-state-label,.order-api-status,.order-detail-cell'),null)
+   assert.equal(top.querySelector('b').textContent,id===4?'—':'159,5 ₽ / шт.')
+   w.mobile.show(0,'order:'+card.querySelector('[data-open-order]').dataset.openOrder)
+   const view=d.querySelector('.order-view')
+   const state=view.querySelector('details.order-technical')
+   if(id===4)assert.equal(state,null)
+   else{
+    assert.equal(state.open,false)
+    state.querySelector('summary').click()
+    assert.equal(state.open,true)
+    assert.equal(state.querySelector('.order-api-status').textContent,'ok <code>')
+    assert.equal(state.querySelector('code'),null)
    }
-   assert.equal(top.querySelector('b').textContent,'159,5 ₽ / шт.')
-   assert.equal(state.open,false)
-   const summary=state.querySelector('summary')
-   assert.equal(summary.textContent,'Доставлен')
-   summary.click()
-   assert.equal(state.open,true)
-   assert.equal(state.querySelector('.order-api-status').textContent,'Статус API · ok <code>')
-   assert.equal(state.querySelector('code'),null)
-   if(id===1)assert.equal(state.querySelector('.order-event-cell'),null)
-   else assert.ok(state.querySelector('.order-event-cell').textContent.includes(id===2?'Отгрузка':'Выкуп / возврат / отмена'))
-   summary.click()
-   assert.equal(state.open,false)
+   if(id===1||id===4)assert.equal(view.querySelector('.order-event-cell'),null)
+   else assert.ok(view.querySelector('.order-event-cell').textContent.includes(id===2?'Отгрузка':'Событие'))
+   w.mobile.show(0,'orders')
   }
+  assert.deepEqual(a.errors,[])
+ }finally{w.close()}
+})
+
+test('Заказы · возвраты и отмены вместе до разбивки на страницы, поиск и сборка',()=>{
+ const db=base()
+ const add=(i,id,status,rawStatus,substatus='')=>db.orderSnapshots[i].rows.push({...row(db.orderSnapshots[i].source,id),status,rawStatus,substatus})
+ for(let i=100;i<154;i++)add(0,i,'Заказан · ожидает сборки','new / waiting')
+ add(0,1,'Отменён покупателем','declined_by_client')
+ add(1,2,'Возврат','saleID=R2')
+ add(2,3,'Отменён','cancelled / posting_returned_to_warehouse','Возвращён на склад')
+ add(3,4,'Не принят','')
+ add(2,5,'Отменён','cancelled')
+ add(2,6,'Доставлен','delivered')
+ const a=open(db),w=a.w,d=w.document
+ try{
+  w.mobile.show(0,'orders')
+  const ids=()=>Array.from(d.querySelectorAll('#orders-table [data-open-order]'),b=>b.dataset.openOrder).sort()
+  const select=name=>d.querySelector('[data-order-view="'+name+'"]').click()
+  d.querySelector('#orders-next').click()
+  select('exceptions')
+  assert.deepEqual(ids(),['ozon-fbo:4','ozon-fbs:3','ozon-fbs:5','wb-fbs:1','wb-fbw:2'])
+  assert.equal(d.querySelectorAll('.order-group-label[data-kind=exceptions]').length,2)
+  assert.equal(d.querySelectorAll('[data-order-view]').length,2)
+  for(const button of d.querySelectorAll('#orders-table [data-open-order]')){
+    const badges=button.closest('tr').querySelectorAll('.order-topline .order-outcome')
+    assert.equal(badges.length,1)
+    assert.equal(badges[0].textContent,['ozon-fbs:3','wb-fbw:2'].includes(button.dataset.openOrder)?'Возврат':'Отмена')
+  }
+  const input=d.querySelector('#orders-query')
+  input.value='5';input.dispatchEvent(new w.Event('input'))
+  assert.deepEqual(ids(),['ozon-fbs:5'])
+  input.value='';input.dispatchEvent(new w.Event('input'))
+  d.querySelector('#orders-attention').click()
+  assert.equal(d.querySelector('#orders-attention').getAttribute('aria-pressed'),'true')
+  select('exceptions')
+  assert.equal(d.querySelector('#orders-attention').getAttribute('aria-pressed'),'false')
+  assert.equal(ids().length,5)
+  d.querySelector('[data-status-reset]').click()
+  assert.equal(ids().length,50)
   assert.deepEqual(a.errors,[])
  }finally{w.close()}
 })

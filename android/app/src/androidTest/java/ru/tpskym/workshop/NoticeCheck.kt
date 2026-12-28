@@ -268,29 +268,66 @@ class NoticeCheck: Instrumentation() {
         }
         val row="document.querySelector('#orders-table [data-open-order=\"ozon-fbs:fixture\"]').closest('tr')"
         val other=row.replace(":fixture",":existing")
-        val summary="$row.querySelector('details.order-state > summary')"
-        js("$row.scrollIntoView({block:'start'})")
+        val controls="document.querySelectorAll('[data-order-view]')"
+        js("document.querySelector('#orders-attention').scrollIntoView({block:'start'})")
+        capture("orderViews")
+        check(js("""(()=>{
+            const views=[...$controls]
+            return views.map(v=>v.dataset.orderView).join(',')==='all,exceptions' && views[1].textContent.trim()==='Возвраты и отмены' &&
+              views.every(v=>v.getBoundingClientRect().width>=47.9 && v.getBoundingClientRect().height>=47.9 && v.getBoundingClientRect().right<=innerWidth+1)
+        })()""")=="true"){"Missing or clipped order filters"}
+        fun switch(view:String,expected:String){
+            js("document.querySelector('[data-order-view=\"$view\"]').click()")
+            Thread.sleep(250)
+            check(js("""(()=>{
+                const active=[...$controls].filter(v=>v.getAttribute('aria-pressed')==='true')
+                const ids=[...document.querySelectorAll('#orders-table [data-open-order]')].map(v=>v.dataset.openOrder).sort()
+                const visible=ids.filter(id=>'$view'!=='all'||id.startsWith('ozon-'))
+                return active.length===1 && active[0].dataset.orderView==='$view' && visible.join(',')==='$expected'
+            })()""")=="true"){"Wrong selection or rows for $view"}
+        }
+        switch("exceptions","ozon-fbs:cancel,ozon-fbs:refund")
+        check(js("""(()=>{
+            const badges=[...document.querySelectorAll('#orders-table .order-outcome')]
+            const outcome=id=>document.querySelector('#orders-table [data-open-order="ozon-fbs:'+id+'"]').closest('tr').querySelector('.order-outcome').innerText.trim()
+            const groups=document.querySelectorAll('#orders-table .order-group-label[data-kind=exceptions]')
+            return groups.length===1 && groups[0].innerText.includes('Возвраты и отмены') &&
+              badges.length===2 && outcome('refund')==='Возврат' && outcome('cancel')==='Отмена' &&
+              badges.every(v=>v.getBoundingClientRect().width>0 && v.getBoundingClientRect().right<=innerWidth+1)
+        })()""")=="true"){"Return and cancellation labels"}
+        js("document.querySelector('#orders-table .order-group-label[data-kind=exceptions]').scrollIntoView({block:'start'})")
+        capture("orderExceptions")
+        switch("all","ozon-fbs:cancel,ozon-fbs:existing,ozon-fbs:fixture,ozon-fbs:refund")
+        js("[...document.querySelectorAll('#orders-table .order-status-group')].find(v=>v.innerText.includes('Ожидает сборки')).scrollIntoView({block:'start'})")
         capture("orderCards")
         check(js("""(()=>{
-            const first=$row, second=$other, trigger=$summary
+            const first=$row, second=$other
             const top=first.querySelector('.order-topline')
             if(!top.querySelector('.order-scheme').innerText.includes('FBS')||!top.innerText.includes('2 шт.'))return false
             if(!top.querySelector('b').innerText.includes('249')||!top.querySelector('b').innerText.includes('/ шт.'))return false
-            if(trigger.parentElement.open||trigger.getBoundingClientRect().height<47.9)return false
-            if(second.querySelector('.order-event-cell')||!second.querySelector('.order-api-status'))return false
-            return [first,second].every(r=>!r.querySelector('td.stock-number,td.order-event-cell') &&
+            const groups=[...document.querySelectorAll('#orders-table .order-status-group')].filter(v=>v.innerText.includes('Ожидает сборки'))
+            if(groups.length!==1||groups[0].getBoundingClientRect().width<1)return false
+            const label=groups[0].querySelector('.order-group-label')
+            if(!label||label.scrollWidth>label.clientWidth+1||!label.innerText.includes('Заказов 2'))return false
+            return [first,second].every(r=>!r.querySelector('td.stock-number,.order-state,.order-state-label,.order-api-status,.order-event-cell') &&
+              !r.innerText.includes('Ожидает сборки') &&
               [...r.querySelectorAll('td')].every(e=>e.innerText.trim()!=='—') &&
-              [...r.querySelectorAll('.order-topline,.stock-sku,summary')].every(e=>
+              [...r.querySelectorAll('.order-topline,.stock-sku')].every(e=>
                 e.scrollWidth<=e.clientWidth+1&&e.getBoundingClientRect().right<=innerWidth+1))
-        })()""")=="true"){"Compact layout, unit price, disclosure or overflow"}
-        js("$summary.click()")
+        })()""")=="true"){"Compact layout, unit price, grouping or overflow"}
+        js("$row.querySelector('[data-open-order]').click()")
+        Thread.sleep(800)
+        val technical="document.querySelector('.order-pages .order-view details.order-technical')"
+        check(js("!!$technical && !$technical.open")=="true"){"Missing collapsed technical information"}
+        js("$technical.querySelector('summary').click();$technical.scrollIntoView({block:'center'})")
         capture("orderExpanded")
         check(js("""(()=>{
-            const s=$summary.parentElement
-            return s.open && s.innerText.includes("awaiting_packaging") && s.querySelector('.order-event-cell').innerText.includes("Отгрузка")
+            const s=$technical
+            return s.open && s.innerText.includes("awaiting_packaging") &&
+              document.querySelector('.order-pages .order-view .order-event-cell').innerText.includes("Отгрузка")
         })()""")=="true"){"Missing technical status or shipment date"}
-        js("$summary.click()")
-        check(js("!$summary.parentElement.open")=="true")
+        js("$technical.querySelector('summary').click()")
+        check(js("!$technical.open")=="true")
     }
 
     // Keep an 18-second gap across a minute boundary, independent of the test clock.
@@ -854,6 +891,13 @@ class NoticeCheck: Instrumentation() {
             if(orderCards){
                 orders.getJSONObject(0).put("rawStatus","awaiting_packaging").put("shipmentAt",now.plusSeconds(5400).toString())
                 orders.getJSONObject(1).put("rawStatus","awaiting_packaging")
+                fun extra(id:String,status:String,raw:String){
+                    orders.put(JSONObject(orders.getJSONObject(1).toString()).put("id",id).put("orderId",id)
+                        .put("status",status).put("rawStatus",raw).put("sku","test-"+id).put("name","Образец"))
+                }
+                extra("refund","Отменён","cancelled")
+                orders.getJSONObject(2).put("substatus","posting_returned_to_warehouse")
+                extra("cancel","Отменён","cancelled")
             }
             val (documentId,response)=fixture(keys,today,System.currentTimeMillis(),orders)
             val reads=java.util.concurrent.atomic.AtomicInteger()
@@ -895,7 +939,7 @@ class NoticeCheck: Instrumentation() {
             check(nm.activeNotifications.none{it.id==91}){"local push"}
             if(orderCards){
                 checkOrderCards(app)
-                result.putString("result","PASS compact order rows, scheme, count, unit price, technical status, shipment and no placeholder")
+                result.putString("result","PASS order groups, combined returns and cancellations, per-item labels, unit price, separate technical status and shipment")
                 return@runCatching
             }
             if(navigationOnly){

@@ -60,22 +60,40 @@ body.mobile{
   font-size:14px;line-height:20px;font-weight:600;font-variant-numeric:tabular-nums
 }
 .mobile #orders-table .order-topline b{margin-left:auto;font-size:16px;font-weight:750;overflow-wrap:anywhere}
-.mobile #orders-table .order-detail-cell{padding-block:3px 0;width:100%;box-sizing:border-box}
-.mobile #orders-table .order-state{display:block;width:100%;box-sizing:border-box;margin:0;padding:0;border:none;background:none}
-.mobile #orders-table :is(.order-state summary,.order-state-label){
-  display:flex;align-items:center;justify-content:center;gap:12px;box-sizing:border-box;
-  min-height:48px;padding:8px 16px;border-radius:24px;background:#d0efde;color:#164e37;
-  font-size:14px;font-weight:650;line-height:20px;text-align:center;list-style:none
+.mobile #orders-table .order-status-group{display:block;padding:0;margin:12px 0 0}
+.mobile #orders-table .order-status-group th{padding:0;background:transparent;border:0}
+.mobile #orders-table .order-group-label{
+  display:grid;gap:3px;padding:12px 16px;border-radius:20px;background:#d5efdf;color:#163f30;
+  text-align:left;overflow-wrap:anywhere;white-space:normal
 }
-.mobile #orders-table .order-state summary{cursor:pointer}
-.mobile #orders-table .order-state summary::-webkit-details-marker{display:none}
-.mobile #orders-table .order-state summary::after{
-  content:"";width:7px;height:7px;flex:none;border:solid currentColor;border-width:0 2px 2px 0;
-  transform:rotate(45deg);margin-bottom:4px
+.mobile #orders-table .order-group-label strong{font-size:15px;line-height:20px;font-weight:700;color:inherit}
+.mobile #orders-table .order-group-label small{font-size:13px;line-height:18px;font-weight:500;color:inherit}
+.mobile #orders-table .order-topline:has(.order-outcome){display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center}
+.mobile #orders-table .order-outcome{
+  justify-self:end;border-radius:14px;padding:4px 10px;font-size:13px;font-weight:700;line-height:18px;overflow-wrap:anywhere
 }
-.mobile #orders-table .order-state[open] summary::after{transform:rotate(225deg);margin-bottom:-4px}
-.mobile #orders-table .order-state small{display:block;margin:8px 6px 0;font-size:13px;white-space:normal;overflow-wrap:anywhere;color:inherit}
-html.dark .mobile #orders-table :is(.order-state summary,.order-state-label){background:#20543f;color:#c3f6da}
+.mobile #orders-table .order-group-label[data-kind=exceptions]{background:#e8edf5;color:#2e425c}
+html.dark .mobile #orders-table .order-group-label[data-kind=exceptions]{background:#34465e;color:#edf4ff}
+.mobile #orders-table [data-kind=returns]{background:#e8e4ff;color:#40336b}
+.mobile #orders-table [data-kind=cancelled]{background:#ffead2;color:#653e16}
+.mobile #orders-table .order-status-group+.stock-item-row{margin-top:0}
+.mobile #orders-table .stock-item-row .stock-product-cell{padding-bottom:2px}
+.mobile #orders-attention+.order-views{
+  display:grid;grid-template-columns:1fr 2.5fr;gap:4px;margin:12px 0 4px
+}
+.mobile .order-views button[data-order-view]{
+  padding:6px 2px;min-height:48px;min-width:0;width:100%;border:0;border-radius:9px;
+  background:var(--chip);color:var(--accent);font-size:14px;line-height:18px;white-space:normal;
+  overflow-wrap:anywhere;font-weight:650
+}
+.mobile .order-views button[data-order-view]:first-child{border-radius:24px 9px 9px 24px}
+.mobile .order-views button[data-order-view]:last-child{border-radius:9px 24px 24px 9px}
+.mobile .order-views button[data-order-view][aria-pressed=true]{background:var(--accent);color:white}
+.mobile .order-technical{font-size:13px;overflow-wrap:anywhere}
+.mobile .order-technical summary{line-height:20px;padding:14px 0;cursor:pointer;color:var(--accent)}
+html.dark .mobile #orders-table .order-group-label{background:#20543f;color:#c3f6da}
+html.dark .mobile #orders-table [data-kind=returns]{background:#443b65;color:#eee9ff}
+html.dark .mobile #orders-table [data-kind=cancelled]{background:#563d25;color:#ffe9cf}
 .mobile .order-market .stock-table-scroll{overflow:visible;max-height:none}
 .mobile .promotion-period-table th:first-child{max-width:122px;min-width:95px;white-space:normal;overflow-wrap:anywhere}
 .mobile .analytics-heading{display:flex;align-items:center}
