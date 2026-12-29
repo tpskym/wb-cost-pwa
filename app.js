@@ -1,3 +1,4 @@
+import {showBonuses} from './ozon-bonuses.js?v=0.2.597';
 import {setDesktopHandler} from './relay.js?v=0.2.587';
 import {setPerformanceRecovery} from './ozon-promotion-ui.js?v=0.2.542';
 import {makePerformanceRecovery,makeDesktopHandler} from './desktop-copy.js?v=0.2.591';
@@ -11,8 +12,8 @@ import {installChoiceMenus} from './choice-menu.js?v=0.2.572';
 import {currentDisk} from './photo-batch-ui.js?v=0.2.572';
 import {rotationInfo} from './backup-rotation.js?v=0.2.582';
 import {uploadDiskBackup,diskNameForMode} from './yandex-backup.js?v=0.2.582';
-import {mountDailyProfit} from './profit-report.js?v=0.2.546';
-import {mountAnalyticsWorkspace} from './ozon-analytics-ui.js?v=0.2.587';
+import {mountDailyProfit} from './profit-report.js?v=0.2.597';
+import {mountAnalyticsWorkspace} from './ozon-analytics-ui.js?v=0.2.597';
 import {wbAccrualDays} from './wb-analytics.js?v=0.2.535';
 import {waitForBackupTask,backupCheckpoint} from './backup-cancel.js?v=0.2.392';
 import {mountFinance} from './finance.js?v=0.2.429';
@@ -39,7 +40,7 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {androidCosts,openCostReport} from './cost-report.js?v=0.2.535';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.573';
-import {mountReleaseHistory} from './release-history.js?v=0.2.596';
+import {mountReleaseHistory} from './release-history.js?v=0.2.597';
 import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,roiDrrLabel,roiDrrPercent,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.543';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
@@ -56,7 +57,7 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.596';
+const APP_VERSION='0.2.597';
 // Desktop clients use seller APIs. Only the Android entry point enables Firebase readers.
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.570';
@@ -1105,7 +1106,7 @@ function mountAnalytics(){
   analyticsUiState.priceProfit={};
  }
  const saveReport=()=>db===database&&!recoveryRaw&&save();
- return mountAnalyticsWorkspace({
+ return mountAnalyticsWorkspace({showBonuses,
   root:$('#analytics-workspace'),state:analyticsUiState,clusterPlanning:true,dayRows:true,getState:()=>database.ozonAnalytics,
   database,profitForRow:orderProfitLookup(),calculatePriceProfit,saveOrders:saveReport,savePrices:saveReport,
   getWbState:()=>database.wbAnalytics,

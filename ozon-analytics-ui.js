@@ -47,7 +47,7 @@ function requestClusterStocks(credentials,{signal,onProgress,queriedSkus,photos}
  return loadWarehouseStocks('ozon-fbo',request,{onProgress,wait:ms=>pause(ms,signal)});
 }
 
-export function mountAnalyticsWorkspace({root,state,database,mountDynamics,mountProfit,clusterPlanning=false,dayRows=false,profitForRow,calculatePriceProfit,saveOrders,savePrices,getState,commitDay,getWbState,commitWbDays,getCredentials,getProducts,getSelectedProductId,hydrateProductImages,getPromotion,savePromotion,onOpenApi}){
+export function mountAnalyticsWorkspace({showBonuses,root,state,database,mountDynamics,mountProfit,clusterPlanning=false,dayRows=false,profitForRow,calculatePriceProfit,saveOrders,savePrices,getState,commitDay,getWbState,commitWbDays,getCredentials,getProducts,getSelectedProductId,hydrateProductImages,getPromotion,savePromotion,onOpenApi}){
  const reports=baseReports.slice();
  if(mountProfit)reports.splice(1,0,['profit','Прибыль по дням']);
  if(mountDynamics)reports.splice(1,0,['dynamics','Заказы и выкупы']);
@@ -66,8 +66,8 @@ export function mountAnalyticsWorkspace({root,state,database,mountDynamics,mount
  const mounted=new Map();
  const mount={
   dynamics:mountDynamics,
-  profit:root=>mountProfit({root,getCredentials,getState,getWbState,commitDay,commitWbDays}),
-  accruals:root=>mountAccrualAnalytics({root,getState,commitDay,getWbState,commitWbDays,getCredentials,onOpenApi,dayRows}),
+  profit:root=>mountProfit({showBonuses,root,getCredentials,getState,getWbState,commitDay,commitWbDays}),
+  accruals:root=>mountAccrualAnalytics({showBonuses,root,getState,commitDay,getWbState,commitWbDays,getCredentials,onOpenApi,dayRows}),
   'product-orders':root=>mountProductOrdersReport({root,database,state:state.productOrders??={},profitForRow,save:saveOrders,getCredentials}),
   'price-profit':root=>mountPriceProfitReport({root,database,state:state.priceProfit??={},calculateProfit:calculatePriceProfit,save:savePrices,getCredentials,onOpenApi}),
   clusters:root=>mountOzonClusterOrders({root,planning:clusterPlanning,state:state.clusters??={},database,getCredentials,getProducts,onOpenApi,loadStocks:requestClusterStocks}),
@@ -381,7 +381,7 @@ export function mountOzonAnalytics(options){
  return mountAccrualAnalytics(options);
 }
 
-export function mountAccrualAnalytics({root,getState,commitDay,getWbState=()=>undefined,commitWbDays,getCredentials,onOpenApi,request=marketRequest,requestWb=requestWbFinanceReport,now=()=>new Date(),dayRows=true}) {
+export function mountAccrualAnalytics({showBonuses,root,getState,commitDay,getWbState=()=>undefined,commitWbDays,getCredentials,onOpenApi,request=marketRequest,requestWb=requestWbFinanceReport,now=()=>new Date(),dayRows=true}) {
  let disposed=false,controller=null,mode='days';const collapsed=new Set();
  const dayGroups={all:new Set(),wb:new Set(wbAnalyticsGroups.map(([key])=>key)),ozon:new Set(analyticsGroups.map(([key])=>key))};
  let market=commitWbDays?'all':'ozon';
@@ -475,6 +475,7 @@ export function mountAccrualAnalytics({root,getState,commitDay,getWbState=()=>un
   <p class="analytics-coverage">${dateLabel(from.value)} — ${dateLabel(to.value)} · ${coverageLabel(sum)}${sum.loaded<sum.expected?' · итоги неполные':''}</p>
   ${needsRefresh?'<p class="analytics-empty">В выбранном периоде есть дни со старой разбивкой Ozon. Обновите период, чтобы пересчитать выручку, баллы и выплаты партнёров.</p>':''}
   ${sum.loaded?'':'<p class="analytics-empty">За этот период нет сохранённых данных. Для загрузки используются ключи из раздела «API и доступы».</p>'}`;
+  if(market!=='wb')showBonuses?.(results,dates,getCredentials);
   fitChart();
   table.classList.toggle('accrual-days',!!newestFirst);
   if(tip)tip.hidden=!newestFirst||!sum.loaded;
@@ -567,7 +568,9 @@ export function mountAccrualAnalytics({root,getState,commitDay,getWbState=()=>un
   }
  };
  selectMarket(market);
+ if(showBonuses)root.addEventListener('workshop:report-shown',draw);
  return ()=>{
+  root.removeEventListener('workshop:report-shown',draw);
   disposed=true;
   controller?.abort();
   chartObserver?.disconnect();

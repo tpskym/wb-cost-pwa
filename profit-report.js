@@ -248,6 +248,7 @@ export function mountDailyProfit(options){
    <tfoot><tr><th scope="row">Итого</th>${cells(totals)}</tr></tfoot></table></div>
    <p>Нажмите на начисления, чтобы увидеть товары, цену продавца WB или предельную цену Ozon. Нажмите на себестоимость выкупов, чтобы посмотреть затраты по товарам.</p>
    <p>Итог каждой площадки включает её рассчитанные дни. Общий итог — только дни с полными данными всех подключённых площадок. Данные по вчерашний день включительно, по Москве.</p>`;
+  if(keys.ozonKey)options.showBonuses?.(view,dates,getCredentials);
   view.querySelector('.profit-scroll').onclick=event=>{
    const button=event.target.closest('[data-buyouts],[data-credit]');
    if(!button)return;
