@@ -43,12 +43,12 @@ import {openGroupLabelPicker} from './group-label-picker.js?v=0.2.392';
 import {ledgerProducts,androidCosts,openCostReport} from './cost-report.js?v=0.2.598';
 import {openFbsPriceReport} from './fbs-price-report.js?v=0.2.392';
 import {mountLabelThumbnail} from './label-thumbnail.js?v=0.2.573';
-import {mountReleaseHistory} from './release-history.js?v=0.2.601';
+import {mountReleaseHistory} from './release-history.js?v=0.2.602';
 import {mountMarketplacePrices,normalizePrice,openMarketplacePriceDialog,roiDrrLabel,roiDrrPercent,saveMarketplacePriceRow} from './marketplace-prices.js?v=0.2.543';
 import {createWorkspaceHistory,mountTopRefresh} from './workspace-history.js?v=0.2.433';
 import {mountPrintQueue,openEnqueueDialog} from './print-queue.js?v=0.2.462';
 import {printProductLabel,groupLabelDesignPrompt,labelDesignPrompt,openStockLabelDialog,readLabelPdf} from './product-labels.js?v=0.2.429';
-import {mountWarehouseStocks} from './warehouse-stocks.js?v=0.2.554';
+import {mountWarehouseStocks} from './warehouse-stocks.js?v=0.2.602';
 import {draftFromListingTemplate} from './listing-templates.js?v=0.2.392';
 import {mountFilamentStock,mountProductFilaments,materialColorSlots} from './filament-stock.js?v=0.2.593';
 import {mountDailyOrders} from './daily-orders.js?v=0.2.596';
@@ -60,7 +60,7 @@ import {readWBPrice,wbFbsCommission,wbFbsDispatchHours} from './wb-prices.js?v=0
 import {ozonMoscowDelivery,ozonSalePriceLimit,wbFbsDelivery,wbFbsDeliveryPerSale} from './marketplace-delivery.js?v=0.2.392';
 import {ozonSellerPrice,readOzonCommissions,readOzonPrice} from './price-editor.js?v=0.2.392';
 import {installNumberControls} from './number-controls.js?v=0.2.392';
-const APP_VERSION='0.2.601';
+const APP_VERSION='0.2.602';
 // Desktop clients use seller APIs. Only the Android entry point enables Firebase readers.
 installImagePreview(document);installSkuCopy(document);
 import {disposeListingEditor} from './listing-editor.js?v=0.2.570';

@@ -94,7 +94,30 @@ function renderSchemeBreakdown(rows,market){return '<div class="stock-scheme-bre
 export function stockQueueCovered(plan,queue,sku){const needed=plan.filter(row=>row.sku===sku).reduce((sum,row)=>sum+(row.quantity>0?row.quantity:0),0);return needed>0&&queueOutstanding({printQueue:queue},sku)>=needed;}
 export function renderStockQueueNote(queue,sku){const quantity=queueOutstanding({printQueue:queue},sku);return quantity?`<small class="stock-queued-note">✓ Уже в очереди: <strong>${quantity} шт.</strong><span>всего по товару</span></small>`:'';}
 export function renderStockTargetControls(product,sku,market){const rule=product?.stockTargets?.[market]||{},name=market==='wb'?'WB':'Ozon';return `<section class="stock-target-controls" data-target-controls-market="${market}" data-target-controls-sku="${esc(sku)}" aria-label="Нормы ${name} ${esc(sku)}">${[['minimum','Минимум'],['normal','Норма']].map(([key,label])=>{const value=rule[key];return `<div class="stock-target-setting"><span>${label}, шт.</span><div class="stock-target-counter"><button type="button" data-target-step="-1" data-target-key="${key}" aria-label="Уменьшить ${label.toLocaleLowerCase()} ${name} ${esc(sku)}" ${value===null||value===undefined||value===0?'disabled':''}>−</button><output data-target-sku="${esc(sku)}" data-target-market="${market}" data-target-key="${key}" aria-label="${label} ${name} ${esc(sku)}">${value??'—'}</output><button type="button" data-target-step="1" data-target-key="${key}" aria-label="Увеличить ${label.toLocaleLowerCase()} ${name} ${esc(sku)}" ${value===1000000?'disabled':''}>+</button></div></div>`;}).join('')}${rule.minimum!==null&&rule.minimum!==undefined||rule.normal!==null&&rule.normal!==undefined?'<button type="button" class="stock-target-reset" data-target-reset>Не учитывать нормы</button>':''}</section>`;}
-export function renderStockTables(rows,products,showTargets=false,plan=[],additions=[],queue=[]){rows=visibleStockRows(rows);const bySku=new Map(products.map(p=>[p.sku,p])),articles=new Map();for(const row of rows){if(!articles.has(row.sku))articles.set(row.sku,[]);articles.get(row.sku).push(row);}const groups=new Map();for(const [sku,items] of [...articles].sort(([a],[b])=>a.localeCompare(b,'ru',{numeric:true}))){const name=bySku.get(sku)?.productGroup||'Без группы';if(!groups.has(name))groups.set(name,[]);groups.get(name).push([sku,items]);}const header=market=>`<th scope="col" class="stock-platform-column" data-market="${market}"><span class="stock-market-badge">${market==='wb'?'WB':'OZ'}</span> ${market==='wb'?'Wildberries':'Ozon'}${showTargets?`<button type="button" class="stock-copy-targets" data-copy-targets-to="${market}">Скопировать нормы из ${market==='wb'?'Ozon':'WB'}</button>`:''}</th>`;const marketCell=(sku,items,market)=>{const subset=items.filter(r=>r.source.startsWith(market)),known=subset.filter(r=>Number.isFinite(r.available)&&r.available>=0),total=known.reduce((sum,r)=>sum+r.available,0),unknown=!subset.length||known.length!==subset.length,need=plan.find(r=>r.sku.trim()===sku.trim()&&r.market===market&&r.quantity>0);return `<td class="stock-market-total" data-stock-sku="${esc(sku)}" data-stock-market="${market}"><span class="stock-quantity${total===0&&!unknown?' stock-zero':''}">${unknown?(known.length?total+' + ?':'—'):total}</span>${renderSchemeBreakdown(subset,market)}${showTargets?renderStockTargetControls(bySku.get(sku),sku,market):''}${subset.some(r=>r.catalogActive&&r.available===null)?'<small class="stock-not-set">Остаток не задан площадкой · для расчёта допечатки: 0</small>':''}${renderStockQueueNote(queue,sku)}${need?`<small class="stock-replenish-note ${stockQueueCovered(plan,queue,sku)?'queue-covered':''}">Пополнить: ${need.quantity} шт.${stockQueueCovered(plan,queue,sku)?'':`<button type="button" data-queue-sku="${esc(sku)}" data-queue-quantity="${need.quantity}" data-queue-market="${market}">В очередь печати</button>`}</small>`:''}${subset.length?`<details class="stock-warehouse-details"><summary>${subset.some(r=>r.source.endsWith('-fbs'))?'Склады и пополнение':'Склады и схемы'} · ${subset.length}</summary>${subset.map(r=>`<div><strong>${esc(r.warehouse)}</strong><small>${schemes[r.source]} · доступно ${r.available??'—'}</small><small>Резерв: ${r.reserved??'—'} · к покупателю: ${r.toCustomer??'—'} · возврат: ${r.fromCustomer??'—'}</small>${r.barcode?`<small>Штрихкод: ${esc(r.barcode)}</small>`:''}${r.source.endsWith('-fbs')?renderStockAddition(r,market,additions):'<small>Корректировка FBW/FBO — через кабинет площадки.</small>'}</div>`).join('')}</details>`:'<small>Нет данных в выборке</small>'}</td>`;};return `<section class="stock-market stock-combined-table"><div class="stock-table-scroll"><table class="stock-data-table stock-side-by-side${showTargets?' stock-targets-visible':''}"><caption class="stock-sr-only">Остатки WB и Ozon рядом по артикулам</caption><thead><tr><th scope="col">Артикул / товар</th>${header('wb')}${header('ozon')}</tr></thead>${[...groups].sort(([a],[b])=>a.localeCompare(b,'ru',{numeric:true})).map(([group,entries])=>`<tbody><tr class="stock-group-heading stock-product-group"><th colspan="3" scope="rowgroup">${esc(group)}<span>${entries.length} арт.</span></th></tr>${entries.map(([sku,items])=>{const product=bySku.get(sku),row=items.find(r=>r.imageUrl)||items[0],market=row.source.startsWith('wb')?'wb':'ozon',name=product?.name||row.name;return `<tr class="stock-item-row"><th scope="row" class="stock-product-cell"><div class="table-product-with-photo">${tableProductPhoto(row,product,market)}<span class="table-product-copy"><span class="sku-with-copy"><strong class="stock-sku">${esc(sku||'Артикул не получен')}</strong>${skuCopyButton(sku)}</span><small class="stock-product-name">${esc(name)}</small>${product?.variantNote?`<small>${esc(product.variantNote)}</small>`:''}</span></div></th>${marketCell(sku,items,'wb')}${marketCell(sku,items,'ozon')}</tr>`;}).join('')}</tbody>`).join('')}</table></div></section>`;}
+const lowStockKey='workshop.lowStockLimit';
+export function lowStockReport(rows,limit,filter='any'){
+ const totals=new Map();
+ for(const row of rows){
+  const sku=row.sku?.trim();
+  if(!sku)continue;
+  if(!totals.has(sku))totals.set(sku,{});
+  const market=row.source.split('-')[0],pair=totals.get(sku);
+  const item=pair[market]??={sum:0,partial:false};
+  if(Number.isFinite(row.available)&&row.available>=0)item.sum+=row.available;
+  else item.partial=true;
+ }
+ const matches=new Map();
+ let wb=0,ozon=0;
+ for(const [sku,pair] of totals){
+  const low=item=>!!item&&!item.partial&&item.sum<limit;
+  const flags={wb:low(pair.wb),ozon:low(pair.ozon)};
+  if(flags.wb)wb++;
+  if(flags.ozon)ozon++;
+  if(filter==='both'?flags.wb&&flags.ozon:filter==='any'?flags.wb||flags.ozon:flags[filter])matches.set(sku,flags);
+ }
+ return {matches,wb,ozon};
+}
+export function renderStockTables(rows,products,showTargets=false,plan=[],additions=[],queue=[],lowStocks=null){rows=visibleStockRows(rows);const bySku=new Map(products.map(p=>[p.sku,p])),articles=new Map();for(const row of rows){if(!articles.has(row.sku))articles.set(row.sku,[]);articles.get(row.sku).push(row);}const groups=new Map();for(const [sku,items] of [...articles].sort(([a],[b])=>a.localeCompare(b,'ru',{numeric:true}))){const name=bySku.get(sku)?.productGroup||'Без группы';if(!groups.has(name))groups.set(name,[]);groups.get(name).push([sku,items]);}const header=market=>`<th scope="col" class="stock-platform-column" data-market="${market}"><span class="stock-market-badge">${market==='wb'?'WB':'OZ'}</span> ${market==='wb'?'Wildberries':'Ozon'}${showTargets?`<button type="button" class="stock-copy-targets" data-copy-targets-to="${market}">Скопировать нормы из ${market==='wb'?'Ozon':'WB'}</button>`:''}</th>`;const marketCell=(sku,items,market)=>{const subset=items.filter(r=>r.source.startsWith(market)),known=subset.filter(r=>Number.isFinite(r.available)&&r.available>=0),total=known.reduce((sum,r)=>sum+r.available,0),unknown=!subset.length||known.length!==subset.length,need=plan.find(r=>r.sku.trim()===sku.trim()&&r.market===market&&r.quantity>0);return `<td class="stock-market-total" data-stock-sku="${esc(sku)}" data-stock-market="${market}">${lowStocks?.get(sku)?.[market]?'<span class="stock-low-flag">Мало</span>':''}<span class="stock-quantity${total===0&&!unknown?' stock-zero':''}">${unknown?(known.length?total+' + ?':'—'):total}</span>${renderSchemeBreakdown(subset,market)}${showTargets?renderStockTargetControls(bySku.get(sku),sku,market):''}${subset.some(r=>r.catalogActive&&r.available===null)?'<small class="stock-not-set">Остаток не задан площадкой · для расчёта допечатки: 0</small>':''}${renderStockQueueNote(queue,sku)}${need?`<small class="stock-replenish-note ${stockQueueCovered(plan,queue,sku)?'queue-covered':''}">Пополнить: ${need.quantity} шт.${stockQueueCovered(plan,queue,sku)?'':`<button type="button" data-queue-sku="${esc(sku)}" data-queue-quantity="${need.quantity}" data-queue-market="${market}">В очередь печати</button>`}</small>`:''}${subset.length?`<details class="stock-warehouse-details"><summary>${subset.some(r=>r.source.endsWith('-fbs'))?'Склады и пополнение':'Склады и схемы'} · ${subset.length}</summary>${subset.map(r=>`<div><strong>${esc(r.warehouse)}</strong><small>${schemes[r.source]} · доступно ${r.available??'—'}</small><small>Резерв: ${r.reserved??'—'} · к покупателю: ${r.toCustomer??'—'} · возврат: ${r.fromCustomer??'—'}</small>${r.barcode?`<small>Штрихкод: ${esc(r.barcode)}</small>`:''}${r.source.endsWith('-fbs')?renderStockAddition(r,market,additions):'<small>Корректировка FBW/FBO — через кабинет площадки.</small>'}</div>`).join('')}</details>`:'<small>Нет данных в выборке</small>'}</td>`;};return `<section class="stock-market stock-combined-table"><div class="stock-table-scroll"><table class="stock-data-table stock-side-by-side${showTargets?' stock-targets-visible':''}"><caption class="stock-sr-only">Остатки WB и Ozon рядом по артикулам</caption><thead><tr><th scope="col">Артикул / товар</th>${header('wb')}${header('ozon')}</tr></thead>${[...groups].sort(([a],[b])=>a.localeCompare(b,'ru',{numeric:true})).map(([group,entries])=>`<tbody><tr class="stock-group-heading stock-product-group"><th colspan="3" scope="rowgroup">${esc(group)}<span>${entries.length} арт.</span></th></tr>${entries.map(([sku,items])=>{const product=bySku.get(sku),row=items.find(r=>r.imageUrl)||items[0],market=row.source.startsWith('wb')?'wb':'ozon',name=product?.name||row.name;return `<tr class="stock-item-row"><th scope="row" class="stock-product-cell"><div class="table-product-with-photo">${tableProductPhoto(row,product,market)}<span class="table-product-copy"><span class="sku-with-copy"><strong class="stock-sku">${esc(sku||'Артикул не получен')}</strong>${skuCopyButton(sku)}</span><small class="stock-product-name">${esc(name)}</small>${product?.variantNote?`<small>${esc(product.variantNote)}</small>`:''}</span></div></th>${marketCell(sku,items,'wb')}${marketCell(sku,items,'ozon')}</tr>`;}).join('')}</tbody>`).join('')}</table></div></section>`;}
 
 let busy=false;
 const planningStock=row=>row.available===null&&row.catalogActive===true?0:row.available;
@@ -118,13 +141,22 @@ export function mountWarehouseStocks({root,database,getCredentials,save,onOpenAp
  const today=dayKey(now());
  if(!clusterOrderState.has(database))clusterOrderState.set(database,{from:today.slice(0,8)+'01',to:today});
  const orderState=clusterOrderState.get(database);
- let page=0,showTargets=false,showClusters=false,orderController=null,disposed=false;
+ let limit=5;
+ try{
+  const saved=Number(root.ownerDocument.defaultView.localStorage.getItem(lowStockKey));
+  if(Number.isSafeInteger(saved)&&saved>0&&saved<=1000000)limit=saved;
+ }catch{}
+ let page=0,showTargets=false,showLow=false,showClusters=false,orderController=null,disposed=false;
  root.innerHTML=`<section class="panel warehouse-stocks">
  <div class="stock-view-controls" role="group" aria-label="Вид остатков">
   <button type="button" id="stock-view-articles" aria-pressed="true"><span aria-hidden="true">✓</span> По товарам</button>
+  <button type="button" id="stock-view-low" aria-pressed="false"><span aria-hidden="true" hidden>✓</span> Мало осталось</button>
   <button type="button" id="stock-view-clusters" aria-pressed="false"><span aria-hidden="true" hidden>✓</span> По кластерам Ozon</button>
  </div>
- <div class="table-browser" id="stock-browser"><aside class="table-filter-rail" aria-label="Фильтры остатков"><div class="table-rail-intro"><h2>Остатки по площадкам</h2><p id="stock-view-description">Общий остаток и разбивка по схемам. «—» — нет данных.</p></div><div class="stock-toolbar"><div class="stock-toolbar-controls"><label id="stock-source-label">Схема<select id="stock-source"><option value="all">Все схемы</option>${Object.entries(schemes).map(([id,n])=>`<option value="${id}">${n}</option>`).join('')}</select></label><label>Поиск по товару или артикулу<input id="stock-query" type="search"></label><label>Наличие остатков<select id="stock-presence"><option value="">Все</option><option value="yes">Есть остатки</option><option value="no">Нет остатков</option><option value="unknown">Нет данных</option></select></label><label id="stock-warehouse-label">Склад<select id="stock-warehouse"><option value="">Все склады</option></select></label><div class="stock-toolbar-actions"><button id="stock-refresh">Обновить остатки</button><button id="stock-keys">API и доступы</button></div></div><div class="stock-toolbar-meta"><div id="stock-updated"></div></div><p id="stock-status" role="status"></p><details class="stock-reading-help"><summary>Как читать остатки</summary><p>Общее число — сумма доступного остатка загруженных складов. FBS — ваш склад, FBW/FBO — склады площадки. «—» означает отсутствие данных, а «+ ?» — неполные данные. Количество записей API — строки отчёта по товарам и складам, включая нулевые; это не количество товара. Нулевые строки добавляют к сумме 0, прочерки не считаются товаром. Нормы редактируются только в приложении. Новые детали добавляются через «Склады и пополнение».</p></details></div><p id="stock-total" class="table-result-count"></p></aside><div class="table-results"><p id="stock-target-status" role="status"></p>
+ <div class="table-browser" id="stock-browser"><aside class="table-filter-rail" aria-label="Фильтры остатков"><div class="table-rail-intro"><h2>Остатки по площадкам</h2><p id="stock-view-description">Общий остаток и разбивка по схемам. «—» — нет данных.</p></div><div class="stock-toolbar"><div class="stock-toolbar-controls"><div id="stock-low-controls" hidden>
+ <label>Меньше, шт.<input id="stock-limit" type="number" min="1" max="1000000" value="${limit}" data-buttons-only></label>
+ <div role="group" aria-label="Где мало товара">${[['any','Хотя бы на одной'],['wb','WB'],['ozon','Ozon'],['both','На обеих']].map(([key,title])=>`<button type="button" data-low-market="${key}" aria-pressed="${key==='any'}"><span aria-hidden="true" ${key==='any'?'':'hidden'}>✓</span> ${title}</button>`).join('')}</div>
+ </div><label id="stock-source-label">Схема<select id="stock-source"><option value="all">Все схемы</option>${Object.entries(schemes).map(([id,n])=>`<option value="${id}">${n}</option>`).join('')}</select></label><label>Поиск по товару или артикулу<input id="stock-query" type="search"></label><label>Наличие остатков<select id="stock-presence"><option value="">Все</option><option value="yes">Есть остатки</option><option value="no">Нет остатков</option><option value="unknown">Нет данных</option></select></label><label id="stock-warehouse-label">Склад<select id="stock-warehouse"><option value="">Все склады</option></select></label><div class="stock-toolbar-actions"><button id="stock-refresh">Обновить остатки</button><button id="stock-keys">API и доступы</button></div></div><div class="stock-toolbar-meta"><div id="stock-updated"></div></div><p id="stock-status" role="status"></p><details class="stock-reading-help"><summary>Как читать остатки</summary><p>Общее число — сумма доступного остатка загруженных складов. FBS — ваш склад, FBW/FBO — склады площадки. «—» означает отсутствие данных, а «+ ?» — неполные данные. Количество записей API — строки отчёта по товарам и складам, включая нулевые; это не количество товара. Нулевые строки добавляют к сумме 0, прочерки не считаются товаром. Нормы редактируются только в приложении. Новые детали добавляются через «Склады и пополнение».</p></details></div><p id="stock-total" class="table-result-count"></p></aside><div class="table-results"><p id="stock-target-status" role="status"></p>
  <section id="stock-cluster-orders" aria-label="Период заказов" hidden>
   <form class="stock-order-period" novalidate>
    <label>Заказы с<input type="date" name="from" value="${esc(orderState.from)}" max="${today}" required></label>
@@ -144,18 +176,18 @@ export function mountWarehouseStocks({root,database,getCredentials,save,onOpenAp
  <button type="button" data-init style="min-height:44px;font-size:14px">Проверить список WB</button>
  <button type="button" data-verify-init style="min-height:44px;font-size:14px">Сверить отправленные</button></div>
  <small>Сверка отправленных только проверяет остатки по списку. Количество берётся из журнала.</small><p role="status"></p></details>
- <div id="stock-table"></div><div class="table-pagination"><button type="button" id="stock-prev">Назад</button><span id="stock-page" aria-live="polite"></span><button id="stock-next">Далее</button></div></div><aside class="restock-panel panel"><h2>Остатки по артикулам</h2><button id="stock-toggle-targets" type="button" aria-expanded="false">Показать нормы</button><label>Показать<select id="stock-summary-filter"><option value="all">Все</option><option value="needed">Нужно допечатать</option><option value="to-queue">Нужно добавить в очередь</option></select></label><p class="restock-note">Сумма доступных остатков загруженных складов. «?» — данные неполные. Допечатка считается отдельно для WB и Ozon по нормам товара.</p><div id="stock-replenishment"></div><details class="restock-settings"><summary>Настроить нормы товаров</summary><p>Минимальный и нормальный остаток задаются отдельно для WB и Ozon в товаре.</p><label>Товар<select id="stock-target-product">${database.products.map(p=>`<option value="${esc(p.id)}">${esc(p.sku||p.name)}</option>`).join('')}</select></label><button id="stock-edit-targets" type="button">Открыть нормы товара</button></details></aside></div></section>`;const $=s=>root.querySelector(s);root.addEventListener('click',event=>{const button=event.target.closest('[data-queue-sku]');if(button){const dialog=onEnqueue?.(button.dataset.queueSku,Number(button.dataset.queueQuantity),button.dataset.queueMarket||'');dialog?.addEventListener('close',drawSummary,{once:true});}});const drawSummary=()=>{$('#stock-replenishment').innerHTML=renderStockSummary(stockSummary(database.products,database.stockSnapshots),$('#stock-summary-filter').value,database.printQueue||[]);const plan=replenishmentPlan(database.products,database.stockSnapshots);for(const row of root.querySelectorAll('[data-stock-sku]')){row.querySelector('.stock-replenish-note')?.remove();row.querySelector('.stock-queued-note')?.remove();const queuedNote=renderStockQueueNote(database.printQueue||[],row.dataset.stockSku);if(queuedNote){const breakdown=row.querySelector('.stock-scheme-breakdown');if(breakdown)breakdown.insertAdjacentHTML('afterend',queuedNote);else row.insertAdjacentHTML('beforeend',queuedNote);}const need=plan.find(r=>r.sku.trim()===row.dataset.stockSku.trim()&&r.market===row.dataset.stockMarket&&r.quantity>0);if(need){const note=root.ownerDocument.createElement('small');note.className='stock-replenish-note'+(stockQueueCovered(plan,database.printQueue||[],row.dataset.stockSku)?' queue-covered':'');note.innerHTML='Пополнить: '+need.quantity+' шт.'+(stockQueueCovered(plan,database.printQueue||[],row.dataset.stockSku)?'':'<button type="button" data-queue-sku="'+esc(row.dataset.stockSku)+'" data-queue-quantity="'+need.quantity+'" data-queue-market="'+row.dataset.stockMarket+'">В очередь печати</button>');const breakdown=row.querySelector('.stock-scheme-breakdown');if(breakdown)breakdown.after(note);else row.append(note);}}};const selectedSource=()=>showClusters?'ozon-fbo':$('#stock-source').value;
+ <p id="stock-low-summary" role="status" hidden></p><div id="stock-table"></div><div class="table-pagination"><button type="button" id="stock-prev">Назад</button><span id="stock-page" aria-live="polite"></span><button id="stock-next">Далее</button></div></div><aside class="restock-panel panel"><h2>Остатки по артикулам</h2><button id="stock-toggle-targets" type="button" aria-expanded="false">Показать нормы</button><label>Показать<select id="stock-summary-filter"><option value="all">Все</option><option value="needed">Нужно допечатать</option><option value="to-queue">Нужно добавить в очередь</option></select></label><p class="restock-note">Сумма доступных остатков загруженных складов. «?» — данные неполные. Допечатка считается отдельно для WB и Ozon по нормам товара.</p><div id="stock-replenishment"></div><details class="restock-settings"><summary>Настроить нормы товаров</summary><p>Минимальный и нормальный остаток задаются отдельно для WB и Ozon в товаре.</p><label>Товар<select id="stock-target-product">${database.products.map(p=>`<option value="${esc(p.id)}">${esc(p.sku||p.name)}</option>`).join('')}</select></label><button id="stock-edit-targets" type="button">Открыть нормы товара</button></details></aside></div></section>`;const $=s=>root.querySelector(s);root.addEventListener('click',event=>{const button=event.target.closest('[data-queue-sku]');if(button){const dialog=onEnqueue?.(button.dataset.queueSku,Number(button.dataset.queueQuantity),button.dataset.queueMarket||'');dialog?.addEventListener('close',drawSummary,{once:true});}});const drawSummary=()=>{$('#stock-replenishment').innerHTML=renderStockSummary(stockSummary(database.products,database.stockSnapshots),$('#stock-summary-filter').value,database.printQueue||[]);const plan=replenishmentPlan(database.products,database.stockSnapshots);for(const row of root.querySelectorAll('[data-stock-sku]')){row.querySelector('.stock-replenish-note')?.remove();row.querySelector('.stock-queued-note')?.remove();const queuedNote=renderStockQueueNote(database.printQueue||[],row.dataset.stockSku);if(queuedNote){const breakdown=row.querySelector('.stock-scheme-breakdown');if(breakdown)breakdown.insertAdjacentHTML('afterend',queuedNote);else row.insertAdjacentHTML('beforeend',queuedNote);}const need=plan.find(r=>r.sku.trim()===row.dataset.stockSku.trim()&&r.market===row.dataset.stockMarket&&r.quantity>0);if(need){const note=root.ownerDocument.createElement('small');note.className='stock-replenish-note'+(stockQueueCovered(plan,database.printQueue||[],row.dataset.stockSku)?' queue-covered':'');note.innerHTML='Пополнить: '+need.quantity+' шт.'+(stockQueueCovered(plan,database.printQueue||[],row.dataset.stockSku)?'':'<button type="button" data-queue-sku="'+esc(row.dataset.stockSku)+'" data-queue-quantity="'+need.quantity+'" data-queue-market="'+row.dataset.stockMarket+'">В очередь печати</button>');const breakdown=row.querySelector('.stock-scheme-breakdown');if(breakdown)breakdown.after(note);else row.append(note);}}};const selectedSource=()=>showLow?'all':showClusters?'ozon-fbo':$('#stock-source').value;
  const getOrderReport=()=>{
   const report=orderState.report;
   return report?.from===orderState.from&&report.to===orderState.to&&report.client===String(getCredentials().ozonClient||'').trim()?report:null;
  };
  const draw=({preservePosition=true}={})=>{
-  $('#wb-init').hidden=$('#stock-source').value!=='wb-fbs'||showClusters;
+  $('#wb-init').hidden=$('#stock-source').value!=='wb-fbs'||showClusters||showLow;
   const viewState=preservePosition?captureStockView(root):null;
-  if(!showClusters)drawSummary();
+  if(!showClusters&&!showLow)drawSummary();
   const source=selectedSource(),snapshots=database.stockSnapshots.filter(s=>source==='all'||s.source===source);
   const all=snapshots.flatMap(s=>s.rows.map(r=>({...r,source:s.source})));
-  if(!showClusters){
+  if(!showClusters&&!showLow){
    const warehouse=$('#stock-warehouse'),previous=warehouse.value,names=[...new Set(all.map(r=>r.warehouse))].sort();
    warehouse.innerHTML='<option value="">Все склады</option>'+names.map(name=>'<option value="'+esc(name)+'">'+esc(name)+'</option>').join('');
    warehouse.value=names.includes(previous)?previous:'';
@@ -168,7 +200,23 @@ export function mountWarehouseStocks({root,database,getCredentials,save,onOpenAp
   const query=$('#stock-query').value.trim().toLocaleLowerCase(),presence=$('#stock-presence').value;
   const productsBySku=new Map(database.products.map(product=>[product.sku,product]));
   let count,renderPage;
-  if(showClusters){
+  if(showLow){
+   const rows=all.filter(r=>r.sku?.trim()).map(r=>({...r,sku:r.sku.trim()}));
+   const found=new Set(rows.filter(r=>[r.sku,r.name,productsBySku.get(r.sku)?.name].join(' ').toLocaleLowerCase().includes(query)).map(r=>r.sku));
+   const {matches,wb,ozon}=lowStockReport(rows.filter(r=>found.has(r.sku)),limit,$('[data-low-market][aria-pressed="true"]').dataset.lowMarket);
+   const keys=[...matches.keys()].sort((a,b)=>a.localeCompare(b,'ru',{numeric:true}));
+   count=keys.length;
+   const missing=Object.keys(schemes).filter(key=>!snapshots.some(s=>s.source===key));
+   $('#stock-low-summary').textContent='Меньше '+limit+' шт. · WB '+wb+' · Ozon '+ozon+' · В списке '+count+
+    (missing.length?' · Не загружены '+missing.map(key=>schemes[key]).join(', '):'');
+   $('#stock-total').textContent='';
+   renderPage=()=>{
+    if(!all.length)return '<p>Нет загруженных остатков. Нажмите «Обновить остатки».</p>';
+    if(!count)return '<p>По выбранным условиям нет товаров с известным остатком меньше '+limit+' шт.</p>';
+    const pageKeys=new Set(keys.slice(page*50,page*50+50));
+    return renderStockTables(rows.filter(r=>pageKeys.has(r.sku)),database.products,false,[],database.stockAdditions||[],database.printQueue||[],matches);
+   };
+  }else if(showClusters){
    const hasClusterData=all.some(row=>'clusterId' in row||'clusterName' in row);
    const report=getOrderReport();
    const rows=stockByCluster(hasClusterData?all:[],productsBySku,query,presence,report?.groups);
@@ -205,18 +253,36 @@ export function mountWarehouseStocks({root,database,getCredentials,save,onOpenAp
   if(viewState)restoreStockView(root,viewState);
  };
  for(const id of ['stock-source','stock-query','stock-warehouse','stock-presence'])$('#'+id).oninput=()=>{page=0;draw({preservePosition:false});};
- for(const [id,clusters] of [['stock-view-articles',false],['stock-view-clusters',true]])$('#'+id).onclick=()=>{
-  if(showClusters===clusters)return;
-  showClusters=clusters;
-  page=0;
-  $('#stock-browser').dataset.stockView=clusters?'clusters':'articles';
-  for(const [button,selected] of [[$('#stock-view-articles'),!clusters],[$('#stock-view-clusters'),clusters]]){
-   button.setAttribute('aria-pressed',String(selected));
-   button.querySelector('span').hidden=!selected;
+ $('#stock-limit').oninput=event=>{
+  limit=event.target.valueAsNumber;
+  try{root.ownerDocument.defaultView.localStorage.setItem(lowStockKey,String(limit));}catch{}
+  page=0;draw({preservePosition:false});
+ };
+ const marketButtons=root.querySelectorAll('[data-low-market]');
+ for(const button of marketButtons)button.onclick=()=>{
+  for(const other of marketButtons){
+   other.setAttribute('aria-pressed',String(other===button));
+   other.querySelector('span').hidden=other!==button;
   }
-  for(const selector of ['#stock-source-label','#stock-warehouse-label','.restock-panel','#stock-target-status'])$(selector).hidden=clusters;
-  $('#stock-view-description').textContent=clusters?'Ozon FBO. Доступный остаток суммируется по складам кластера.':'Общий остаток и разбивка по схемам. «—» — нет данных.';
-  $('#stock-cluster-orders').hidden=!clusters;
+  page=0;draw({preservePosition:false});
+ };
+ const views=['articles','low','clusters'];
+ for(const view of views)$('#stock-view-'+view).onclick=()=>{
+  showClusters=view==='clusters';
+  showLow=view==='low';
+  page=0;
+  $('#stock-browser').dataset.stockView=view;
+  for(const key of views){
+   const button=$('#stock-view-'+key);
+   button.setAttribute('aria-pressed',String(key===view));
+   button.querySelector('span').hidden=key!==view;
+  }
+  for(const selector of ['#stock-source-label','#stock-warehouse-label','.restock-panel','#stock-target-status'])$(selector).hidden=showClusters||showLow;
+  $('#stock-presence').closest('label').hidden=showLow;
+  $('#stock-low-controls').hidden=!showLow;
+  $('#stock-low-summary').hidden=!showLow;
+  $('#stock-view-description').textContent=showLow?'Сумма по загруженным складам каждой площадки. Ноль учитывается, «—» и «+ ?» пропускаются.':showClusters?'Ozon FBO. Доступный остаток суммируется по складам кластера.':'Общий остаток и разбивка по схемам. «—» — нет данных.';
+  $('#stock-cluster-orders').hidden=!showClusters;
   draw({preservePosition:false});
  };
  const orderForm=$('#stock-cluster-orders form'),{from,to}=orderForm.elements;
