@@ -331,7 +331,7 @@ function dailyMarkup(groups,{days,summary,campaigns,source,notices,busy,grouped,
 let performanceRecovery;
 export function setPerformanceRecovery(handler){performanceRecovery=handler;}
 
-export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,hydrateProductImages,getCredentials,
+export function mountOzonPromotion({renderPromotionExport,root,state,getProducts,getSelectedProductId,hydrateProductImages,getCredentials,
  getPromotion,savePromotion,onOpenApi,request=marketRequest,requestPerformance=performanceRequest,now=()=>new Date()}){
  const doc=root.ownerDocument,window=doc.defaultView;
  const today=dayKey(now());
@@ -630,6 +630,10 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
      };
     });
     const days=productGroups[0]?.days??promotionDays([],filters.from,filters.to);
+    renderPromotionExport?.(dailyTabs[0].parentElement,{
+     today:dailyToday,from:filters.from,to:filters.to,groups:detailGroups,byId,names,archived,selection:visibleCampaigns,message,
+     metrics:dailyMetrics,aggregate:aggregateMetricValues,busy:Boolean(pending)
+    });
     const chartMarkup=cartChartMarkup(days,summary);
     if(cartChart.innerHTML!==chartMarkup){
      cartChart.innerHTML=chartMarkup;
@@ -638,6 +642,7 @@ export function mountOzonPromotion({root,state,getProducts,getSelectedProductId,
     dailyResults.innerHTML=dailyMarkup(productGroups,{days,diagnostics,summary,campaigns,source,notices,busy:Boolean(pending),grouped,campaignFiltered,view:dailyView});
     restoreDailyScroll();
    }catch(error){
+    root.querySelector('[data-promotion-excel]')?.remove();
     cartChart.replaceChildren();
     dailyResults.innerHTML=`<p class="analytics-empty">${esc(error.message)}</p>`;
    }

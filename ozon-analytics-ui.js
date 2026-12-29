@@ -5,7 +5,7 @@ import {accrualBreakdownVersion,analyticsGroups,dayKey,dateRange,parseAccrualTyp
 import {mountOzonClusterOrders} from './ozon-cluster-orders.js?v=0.2.529';
 import {loadWarehouseStocks} from './warehouse-stocks.js?v=0.2.474';
 import {mountSalesFunnel} from './sales-funnel.js?v=0.2.485';
-import {mountOzonPromotion} from './ozon-promotion-ui.js?v=0.2.542';
+import {mountOzonPromotion} from './ozon-promotion-ui.js?v=0.2.600';
 import {loadWbAccrualDays,requestWbFinanceReport,wbAccrualDays,wbEarningsDay,wbAnalyticsGroups,wbSellerId} from './wb-analytics.js?v=0.2.535';
 import {mountProductOrdersReport} from './marketplace-orders.js?v=0.2.578';
 import {mountPriceProfitReport} from './price-profit-report.js?v=0.2.497';
@@ -47,7 +47,7 @@ function requestClusterStocks(credentials,{signal,onProgress,queriedSkus,photos}
  return loadWarehouseStocks('ozon-fbo',request,{onProgress,wait:ms=>pause(ms,signal)});
 }
 
-export function mountAnalyticsWorkspace({showBonuses,root,state,database,mountDynamics,mountProfit,clusterPlanning=false,dayRows=false,profitForRow,calculatePriceProfit,saveOrders,savePrices,getState,commitDay,getWbState,commitWbDays,getCredentials,getProducts,getSelectedProductId,hydrateProductImages,getPromotion,savePromotion,onOpenApi}){
+export function mountAnalyticsWorkspace({renderPromotionExport,showBonuses,root,state,database,mountDynamics,mountProfit,clusterPlanning=false,dayRows=false,profitForRow,calculatePriceProfit,saveOrders,savePrices,getState,commitDay,getWbState,commitWbDays,getCredentials,getProducts,getSelectedProductId,hydrateProductImages,getPromotion,savePromotion,onOpenApi}){
  const reports=baseReports.slice();
  if(mountProfit)reports.splice(1,0,['profit','Прибыль по дням']);
  if(mountDynamics)reports.splice(1,0,['dynamics','Заказы и выкупы']);
@@ -72,7 +72,7 @@ export function mountAnalyticsWorkspace({showBonuses,root,state,database,mountDy
   'price-profit':root=>mountPriceProfitReport({root,database,state:state.priceProfit??={},calculateProfit:calculatePriceProfit,save:savePrices,getCredentials,onOpenApi}),
   clusters:root=>mountOzonClusterOrders({root,planning:clusterPlanning,state:state.clusters??={},database,getCredentials,getProducts,onOpenApi,loadStocks:requestClusterStocks}),
   funnel:root=>mountSalesFunnel({root,state:state.funnel??={},database,getCredentials,getProducts,hydrateProductImages,onOpenApi}),
-  promotion:root=>mountOzonPromotion({root,state:state.promotion??={},getCredentials,getProducts,getSelectedProductId,
+  promotion:root=>mountOzonPromotion({renderPromotionExport,root,state:state.promotion??={},getCredentials,getProducts,getSelectedProductId,
    hydrateProductImages,getPromotion,savePromotion,onOpenApi})
  };
  function show(report){
