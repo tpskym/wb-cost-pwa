@@ -50,5 +50,29 @@ internal object WidgetFeedback {
 internal const val BUYOUT_TIMEOUT_MS=20_000L
 
 // The budget includes WorkManager queue time. A reboot invalidates old clicks.
-internal fun buyoutRemaining(clicked:Long,now:Long):Long =
+internal fun widgetRemaining(clicked:Long,now:Long):Long =
     if(clicked<0 || now<clicked)0L else (BUYOUT_TIMEOUT_MS-(now-clicked)).coerceAtLeast(0L)
+
+internal fun priorityWidget(scope:String)=when(scope){
+    "sales","wb","ozon","today","buyouts" -> true
+    else -> false
+}
+
+// A regular report may finish for the very same scope. Only an exact token
+// can release its manual waiters. WebView snapshot writes read active off-main.
+internal class WidgetRequests {
+    private val pending=mutableMapOf<String,String>()
+    private var sequence=0L
+    @Synchronized fun begin(scope:String):String? {
+        if(scope in pending)return null
+        val prefix=if(scope=="buyouts")"manual-buyouts-" else "manual-orders-"
+        return (prefix+(++sequence)).also{pending[scope]=it}
+    }
+    @Synchronized fun complete(token:String):String? {
+        val scope=pending.entries.firstOrNull{it.value==token}?.key?:return null
+        pending.remove(scope)
+        return scope
+    }
+    @Synchronized fun forget(scope:String){pending.remove(scope)}
+    @Synchronized fun active()=pending.isNotEmpty()
+}

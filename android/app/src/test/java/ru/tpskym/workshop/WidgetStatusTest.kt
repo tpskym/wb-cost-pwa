@@ -28,11 +28,11 @@ class WidgetStatusTest {
         assertEquals("Нет подключения API",text(connected=false))
     }
     @Test fun manualBuyoutDeadlineIncludesQueueTime(){
-        assertEquals(20000L,buyoutRemaining(10,10))
-        assertEquals(1L,buyoutRemaining(10,20009))
-        assertEquals(0L,buyoutRemaining(10,20010))
-        assertEquals(0L,buyoutRemaining(10,420010))
-        assertEquals(0L,buyoutRemaining(10,1))
+        assertEquals(20000L,widgetRemaining(10,10))
+        assertEquals(1L,widgetRemaining(10,20009))
+        assertEquals(0L,widgetRemaining(10,20010))
+        assertEquals(0L,widgetRemaining(10,420010))
+        assertEquals(0L,widgetRemaining(10,1))
     }
     @Test fun independentFeedback(){
         try{
@@ -55,7 +55,7 @@ class WidgetStatusTest {
     }
     @Test fun pushBusyWorkerJoinsTheTapEvenAfterCompletion(){
         try{
-            val run=ReportRun(scope="buyouts",manualBuyouts=true)
+            val run=ReportRun(scope="buyouts",priorityRead=true)
             check(WidgetFeedback.begin(4,"tap",10,10,run))
             check(!WidgetFeedback.begin(4,"duplicate",11,11))
             check(WidgetFeedback.direct(4,"tap")===run)
@@ -74,5 +74,26 @@ class WidgetStatusTest {
     @Test fun eachProviderRequestsOnlyItsSource(){
         assertEquals("ads sales wb ozon sales wb ozon sales wb ozon today cart combined ads finance current previous buyouts",
             (0..17).joinToString(" "){widgetScope(it)})
+    }
+
+    @Test fun orderChartsUseTheManualDeadline(){
+        assertEquals((1..10).toList()+17,(0..17).filter{priorityWidget(widgetScope(it))})
+        assertEquals(0L,widgetRemaining(1L,300001L))
+    }
+    @Test fun manualOrdersCannotCompleteBuyoutsOrANewerRequest(){
+        val jobs=WidgetRequests()
+        val expired=jobs.begin("sales")!!
+        val buyouts=jobs.begin("buyouts")!!
+        val wb=jobs.begin("wb")!!
+        assertEquals(null,jobs.begin("sales"))
+        assertEquals(null,jobs.complete("sales"))
+        jobs.forget("sales")
+        val fresh=jobs.begin("sales")!!
+        assertEquals(null,jobs.complete(expired))
+        assertEquals("wb",jobs.complete(wb))
+        assertEquals("sales",jobs.complete(fresh))
+        assertEquals(true,jobs.active())
+        assertEquals("buyouts",jobs.complete(buyouts))
+        assertEquals(false,jobs.active())
     }
 }

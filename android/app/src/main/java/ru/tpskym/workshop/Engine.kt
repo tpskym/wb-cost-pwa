@@ -37,8 +37,7 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
     private var queuedCatalogue=false
     @Volatile private var closed=false
     private val waiters=mutableListOf<ReportRun>()
-    @Volatile private var buyoutRequest:String?=null
-    private var buyoutSequence=0L
+    private val priorityRequests=WidgetRequests()
     @Volatile private var activeScope:String?=null
     @Volatile private var scopedLaunch=false
     private fun eval(code:String){if(!closed) web.evaluateJavascript(code,null)}
@@ -137,13 +136,13 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
     private fun startSync(){
         // The manual read uses the existing WebView and account, independently
         // of the finance/history queue. Multiple widget instances share it.
-        if(buyoutRequest==null && waiters.any{it.manualBuyouts}){
-            val request="manual-buyouts-"+(++buyoutSequence)
-            buyoutRequest=request
-            eval("window.mobile.sync(true,false,'buyouts',true,"+JSONObject.quote(request)+")")
+        for(run in waiters){
+            if(!run.priorityRead)continue
+            val token=priorityRequests.begin(run.scope)?:continue
+            eval("window.mobile.sync(true,false,"+JSONObject.quote(run.scope)+",true,"+JSONObject.quote(token)+")")
         }
         if(activeScope!=null)return
-        val scope=waiters.firstOrNull{!it.manualBuyouts}?.scope?:return
+        val scope=waiters.firstOrNull{!it.priorityRead}?.scope?:return
         activeScope=scope
         val diagnostic=waiters.any{it.scope==scope&&it.diagnostic}
         eval("window.mobile.sync(true,$diagnostic,"+JSONObject.quote(scope)+")")
@@ -156,8 +155,8 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
     }
     fun forget(run:ReportRun,timedOut:Boolean=false){
         if(!waiters.remove(run))return
-        if(run.manualBuyouts){
-            if(waiters.none{it.manualBuyouts})buyoutRequest=null
+        if(run.priorityRead){
+            if(waiters.none{it.priorityRead&&it.scope==run.scope})priorityRequests.forget(run.scope)
             return
         }
         if(!timedOut||waiters.isNotEmpty()||running!=null)return
@@ -221,7 +220,7 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
         }
         @JavascriptInterface fun scopedRefresh()=scopedLaunch
         @JavascriptInterface fun snapshot(value:String){
-            if(!closed) runCatching { saveSnapshot(app,keys.space,value,!activeScope.isNullOrEmpty()||buyoutRequest!=null||(!ready&&scopedLaunch)) }
+            if(!closed) runCatching { saveSnapshot(app,keys.space,value,!activeScope.isNullOrEmpty()||priorityRequests.active()||(!ready&&scopedLaunch)) }
         }
         @JavascriptInterface fun buyoutWidgets()=!closed && android.appwidget.AppWidgetManager.getInstance(app)
             .getAppWidgetIds(android.content.ComponentName(app,BuyoutTrend::class.java)).isNotEmpty()
@@ -273,9 +272,8 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
         @JavascriptInterface fun finished(started:Long,retrySeconds:Int,scope:String){
             post{
                 // A foreground startup refresh may already have owned the WebView.
-                val fast=scope==buyoutRequest
-                if(fast)buyoutRequest=null
-                val completed=waiters.filter{if(it.manualBuyouts)fast else it.scope==scope}
+                val priorityScope=priorityRequests.complete(scope)
+                val completed=waiters.filter{if(it.priorityRead)it.scope==priorityScope else it.scope==scope}
                 waiters.removeAll(completed.toSet())
                 if(activeScope==scope){
                     activeScope=null

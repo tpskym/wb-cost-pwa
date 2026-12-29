@@ -23,7 +23,7 @@ class NoticeCheck: Instrumentation() {
     private var orderCards=false
     private var navigationOnly=false
     private var iconsOnly=false
-    private var buyoutMode:String?=null
+    private var dailyWidgetMode:String?=null
     private var workerOnly=false
     private var financeOnly=false
     private var filesOnly=false
@@ -41,7 +41,7 @@ class NoticeCheck: Instrumentation() {
         liveOnly=orderTimes||campaignsOnly||funnelOnly||statusPreview||arguments?.getString("mode")=="live"
         navigationOnly=arguments?.getString("mode")=="navigation"
         iconsOnly=arguments?.getString("mode")=="icons"
-        buyoutMode=arguments?.getString("mode")?.takeIf{it in setOf("buyoutsOffline","buyoutsSlow","buyoutsPush","buyoutsBusy")}
+        dailyWidgetMode=arguments?.getString("mode")?.takeIf{it.matches(Regex("(orders|buyouts)(Offline|Slow|Push|Busy)"))}
         workerOnly=arguments?.getString("mode")=="worker"
         financeOnly=arguments?.getString("mode")=="finance"
         filesOnly=arguments?.getString("mode")=="files"
@@ -58,6 +58,13 @@ class NoticeCheck: Instrumentation() {
         }
         val wbOrders=JSONArray("""[{"id":39,"article":"demo","createdAt":"${day}T00:00:00+03:00","price":33700,"currencyCode":643}]""")
         val wbStatuses=JSONArray("""[{"id":39,"supplierStatus":"new","wbStatus":"waiting"}]""")
+        if(dailyWidgetMode?.startsWith("orders")==true){
+            // Distinct order IDs, not the unit count of one purchase.
+            repeat(quantity-1){offset->
+                wbOrders.put(JSONObject(wbOrders.getJSONObject(0).toString()).put("id",40+offset))
+                wbStatuses.put(JSONObject(wbStatuses.getJSONObject(0).toString()).put("id",40+offset))
+            }
+        }
         if(orderCards){
             wbOrders.getJSONObject(0).put("rid","test-rid").put("regionName","Нижегородская область")
             wbOrders.put(JSONObject("""{"id":40,"article":"demo-unknown","createdAt":"${day}T00:00:00+03:00",
@@ -748,17 +755,24 @@ class NoticeCheck: Instrumentation() {
     }
 
     // Workshop15 only. The test runner grants widget binding to the debug app temporarily.
-    private fun checkBuyoutWidget(app:Workshop,mode:String):String {
-        val offline=mode=="buyoutsOffline"
-        val push=mode=="buyoutsPush"
-        val busy=mode=="buyoutsBusy"
+    private fun checkDailyWidget(app:Workshop,mode:String):String {
+        val orders=mode.startsWith("orders")
+        val providerClass=if(orders)Trend::class.java else BuyoutTrend::class.java
+        val index=if(orders)4 else 17
+        val field=if(orders)"all" else "buyouts"
+        val subject=if(orders)"orders" else "buyouts"
+        val offline=mode.endsWith("Offline")
+        val push=mode.endsWith("Push")
+        val busy=mode.endsWith("Busy")
         check(app.packageName.endsWith(".debug"))
         val cm=app.getSystemService(android.net.ConnectivityManager::class.java)
         val now=System.currentTimeMillis()
         val day=java.time.LocalDate.now(java.time.ZoneId.of("Europe/Moscow"))
         val keys=Keys(wb="fixture-$now",client="17",ozon="example")
         val (id,response)=fixture(keys,day,now)
-        val previousResponse=fixture(keys,day,now-60000,quantity=9).second
+        // The order ledger retains earlier IDs. A later report adds a new order.
+        val beforeCount=if(orders)1 else 9
+        val previousResponse=fixture(keys,day,now-60000,quantity=beforeCount).second
         val attempts=java.util.concurrent.atomic.AtomicInteger()
         val denied=java.util.concurrent.atomic.AtomicBoolean()
         val gate=java.util.concurrent.CountDownLatch(1)
@@ -774,7 +788,7 @@ class NoticeCheck: Instrumentation() {
                             return 403
                         }
                         val attempt=attempts.incrementAndGet()
-                        if((push&&attempt==1)||(mode=="buyoutsSlow"&&attempt==2))gate.await(40,TimeUnit.SECONDS)
+                        if((push&&attempt==1)||(mode.endsWith("Slow")&&attempt==2))gate.await(40,TimeUnit.SECONDS)
                         return 200
                     }
                     override fun getInputStream()=(if(!push&&!busy&&attempts.get()==1)previousResponse else response).byteInputStream()
@@ -793,11 +807,11 @@ class NoticeCheck: Instrumentation() {
         val widget=host.allocateAppWidgetId()
         try{
             runOnMainSync{app.keys=Keys()}
-            val provider=android.content.ComponentName(app,BuyoutTrend::class.java)
+            val provider=android.content.ComponentName(app,providerClass)
             // Bind triggers an initial refresh. Keep the empty account until that
             // specific job has finished, even on a heavily loaded emulator.
             val jobs=androidx.work.WorkManager.getInstance(app)
-            val initialName="initial-buyouts-"+app.keys.space
+            val initialName="initial-"+widgetScope(index)+"-"+app.keys.space
             fun initial()=jobs.getWorkInfosForUniqueWork(initialName).get(2,TimeUnit.SECONDS)
             val before=initial().map{it.id}.toSet()
             check(manager.bindAppWidgetIdIfAllowed(widget,provider)){"Grant test host widget binding"}
@@ -808,11 +822,11 @@ class NoticeCheck: Instrumentation() {
             waitFor(5000,"Unexpected emulator connectivity (offline=$offline)"){(cm.activeNetwork==null)==offline}
             runOnMainSync{app.keys=keys}
             val file=File(app.noBackupFilesDir,"widget-${keys.space}.json")
-            val previous=JSONObject().put("day",day.toString()).put("today",9).put("stamp",now-60000)
-            saveSnapshot(app,keys.space,JSONObject().put("buyouts",previous).toString())
-            fun value()=JSONObject(file.readText()).getJSONObject("buyouts").getInt("today")
+            val previous=JSONObject().put("day",day.toString()).put("today",beforeCount).put("stamp",now-60000)
+            saveSnapshot(app,keys.space,JSONObject().put(field,previous).toString())
+            fun value()=JSONObject(file.readText()).getJSONObject(field).getInt("today")
             fun state()=WidgetFeedback.state(widget)
-            val action=refreshAction(app,BuyoutTrend::class.java,widget)
+            val action=refreshAction(app,providerClass,widget)
             fun click():Long{
                 val start=android.os.SystemClock.elapsedRealtime()
                 action.send()
@@ -824,7 +838,7 @@ class NoticeCheck: Instrumentation() {
                 val config=JSONObject().put("space",keys.space).put("key",android.util.Base64.encodeToString(secret,2))
                 val cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(javax.crypto.Cipher.ENCRYPT_MODE,javax.crypto.spec.SecretKeySpec(secret,"AES"))
-                val event=JSONObject("""{"source":"ozon-buyout","id":"widget-fixture","total":"200 ₽","orderedAt":"${Instant.now()}",
+                val event=JSONObject("""{"source":"${if(orders)"wb-fbs" else "ozon-buyout"}","id":"widget-fixture","total":"200 ₽","orderedAt":"${Instant.now()}",
                     "lines":[{"sku":"demo-1","name":"Тестовый товар","quantity":2,"price":100,"currency":"RUB"}]}""")
                     .put("sent",System.currentTimeMillis())
                 val packet=android.util.Base64.encodeToString(cipher.iv+cipher.doFinal(event.toString().toByteArray()),2)
@@ -844,7 +858,7 @@ class NoticeCheck: Instrumentation() {
                 waitFor(4000,"Second tap stuck"){!state().loading}
                 Thread.sleep(900)
                 check(value()==2 && attempts.get()==1 && state().problem.isEmpty()&&!denied.get()){"Redundant GET after push: "+attempts.get()}
-                return "encrypted push, concurrent taps, single Firebase GET, 2 buyouts in ${elapsed}ms, cached tap in ${android.os.SystemClock.elapsedRealtime()-again}ms"
+                return "encrypted push, concurrent taps, single Firebase GET, 2 $subject in ${elapsed}ms, cached tap in ${android.os.SystemClock.elapsedRealtime()-again}ms"
             }
             if(busy){
                 val pool=androidx.work.WorkManager.getInstance(app).configuration.executor
@@ -868,13 +882,13 @@ class NoticeCheck: Instrumentation() {
                     check(probe.await(3,TimeUnit.SECONDS))
                     Thread.sleep(1800)
                     check(attempts.get()==1 && !state().loading && value()==2 && state().problem.isEmpty()&&!denied.get()){"Fallback repeated manual GET: "+diagnostics()}
-                    return "Worker executor blocked, direct refresh in ${elapsed}ms, 2 buyouts, fallback and duplicate suppressed, GETs=${attempts.get()}"
+                    return "Worker executor blocked, direct refresh in ${elapsed}ms, 2 $subject, fallback and duplicate suppressed, GETs=${attempts.get()}"
                 }finally{release.countDown()}
             }
             if(!offline){
                 click()
                 waitFor(7000,"Initial GET stuck"){!state().loading}
-                check(attempts.get()==1 && value()==9){"Initial GET failed"}
+                check(attempts.get()==1 && value()==beforeCount){"Initial GET failed"}
             }
             val start=click()
             val token=state().token
@@ -882,8 +896,8 @@ class NoticeCheck: Instrumentation() {
             if(!offline)waitFor(7000,"No Firebase GET"){attempts.get()==2}
             waitFor(if(offline)5000L else BUYOUT_TIMEOUT_MS+1800,"Spinner stuck"){!state().loading}
             val elapsed=android.os.SystemClock.elapsedRealtime()-start
-            check(state().token==token && value()==9 && !denied.get())
-            val view=widgetView(app,17,JSONObject(file.readText()),widget).apply(app,android.widget.FrameLayout(app))
+            check(state().token==token && value()==beforeCount && !denied.get())
+            val view=widgetView(app,index,JSONObject(file.readText()),widget).apply(app,android.widget.FrameLayout(app))
             check(view.findViewById<android.view.View>(R.id.loading).visibility!=android.view.View.VISIBLE)
             check(view.findViewById<android.view.View>(R.id.refresh).visibility==android.view.View.VISIBLE)
             val label=view.findViewById<android.widget.TextView>(R.id.fresh).text.toString()
@@ -900,7 +914,7 @@ class NoticeCheck: Instrumentation() {
             gate.countDown()
             Thread.sleep(500)
             check(!state().loading && value()==2)
-            return "manual buyouts, stalled GET ${elapsed}ms, duplicate suppressed, cache retained, retry GET OK within ${android.os.SystemClock.elapsedRealtime()-retry}ms"
+            return "manual $subject, stalled GET ${elapsed}ms, duplicate suppressed, cache retained, retry GET OK within ${android.os.SystemClock.elapsedRealtime()-retry}ms"
         }finally{
             gate.countDown()
             host.deleteHost()
@@ -911,8 +925,8 @@ class NoticeCheck: Instrumentation() {
         val result=Bundle()
         val ok=runCatching{
             val app=targetContext.applicationContext as Workshop
-            buyoutMode?.let{mode->
-                result.putString("result","PASS "+checkBuyoutWidget(app,mode))
+            dailyWidgetMode?.let{mode->
+                result.putString("result","PASS "+checkDailyWidget(app,mode))
                 return@runCatching
             }
             if(updateScroll){

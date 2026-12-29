@@ -3550,3 +3550,159 @@ test('Выкупы после пуша · запоздалый ответ руч
   assert.equal(n,2)
  }finally{w.close()}
 })
+
+test('Заказы по дням · ручное обновление при занятой форме сохраняет историю, только Firebase',async()=>{
+ const x=liveFixture(),db=base()
+ for(const s of db.orderSnapshots){
+   s.updatedAt=new Date(x.at-60000).toISOString()
+   s.rows=[row(s.source,'old',-33)]
+ }
+ const a=open(db,()=>x.response,x.bridge),w=a.w
+ try{
+  const done=[]
+  w.Android.finished=(st,delay,token)=>done.push([token,delay])
+  const button=w.document.querySelector('#orders-refresh')
+  button.disabled=true
+  await Promise.all(['sales','wb','ozon','today'].map(scope=>w.mobile.sync(true,false,scope,true,'manual-orders-'+scope)))
+  assert.equal(button.disabled,true)
+  assert.equal(a.requests.length,1)
+  assert.match(a.requests[0],/^https:\/\/firestore\.googleapis\.com\/.+\/live\//)
+  assert.equal(a.data.all.today,2)
+  assert.equal(a.data.all.days,48)
+  assert.equal(a.data.all.bars.length,14)
+  assert.equal(a.data.all.stamp,x.at)
+  assert.ok(a.db.orderSnapshots.every(s=>s.rows.some(r=>r.orderId==='old')))
+  assert.deepEqual(done.sort(),['ozon','sales','today','wb'].map(scope=>['manual-orders-'+scope,0]))
+  await w.mobile.sync(true,false,'sales',true,'manual-orders-again')
+  assert.equal(a.requests.length,2)
+  assert.equal(a.data.all.today,2)
+  assert.deepEqual(a.errors,[])
+ }finally{w.close()}
+})
+test('Заказы по дням · тап вместе с пушем и сразу после него делит один GET, новый пуш читает заново',async()=>{
+ const x=liveFixture(),a=open(x.db,()=>x.response,x.bridge),w=a.w
+ try{
+  const done=[]
+  w.Android.finished=(st,delay,token)=>done.push([token,delay])
+  const tap=token=>w.mobile.sync(true,false,'sales',true,token)
+  await Promise.all([w.mobile.sync(true,false,'live'),tap('manual-orders-1')])
+  await tap('manual-orders-2')
+  assert.equal(a.data.all.today,2)
+  assert.equal(a.requests.length,1)
+  assert.deepEqual(done.sort(),[['live',0],['manual-orders-1',0],['manual-orders-2',0]])
+  await w.mobile.sync(true,false,'live')
+  assert.equal(a.requests.length,2)
+  assert.deepEqual(a.errors,[])
+ }finally{w.close()}
+})
+test('Заказы по дням · более новый пуш завершает ручное обновление до ответа старого GET',async()=>{
+ const x=liveFixture(),a=open(x.db,()=>x.response,x.bridge),w=a.w
+ try{
+  let release,n=0
+  const done=[]
+  w.Android.finished=(st,delay,token)=>done.push([token,delay])
+  const first=new Promise(resolve=>{
+    w.Android.request=(id,url,method)=>{
+      assert.equal(method,'GET')
+      assert.match(url,/^https:\/\/firestore\.googleapis\.com\//)
+      const reply=()=>w.answer(id,{status:200,body:JSON.stringify(x.response)})
+      if(++n===1){release=reply;resolve()}else setTimeout(reply,5)
+    }
+  })
+  const tap=w.mobile.sync(true,false,'sales',true,'manual-orders-old')
+  await first
+  await w.mobile.sync(true,false,'live')
+  const stopped=done.some(([token])=>token==='manual-orders-old')
+  release()
+  await tap
+  await new Promise(resolve=>setTimeout(resolve,25))
+  assert.equal(a.data.all.today,2)
+  assert.equal(a.data.all.stamp,x.at)
+  assert.deepEqual(done.sort(),[['live',0],['manual-orders-old',0]])
+  assert.ok(stopped)
+  assert.equal(n,2)
+ }finally{w.close()}
+})
+test('Заказы по дням · потеря связи сохраняет снимок, повтор читает только выбранную площадку',async()=>{
+ const x=liveFixture()
+ let online=true
+ const a=open(x.db,()=>online?x.response:null,x.bridge),w=a.w
+ try{
+  const done=[]
+  w.Android.finished=(st,delay,token)=>done.push([token,delay])
+  const tap=token=>w.mobile.sync(true,false,'wb',true,token)
+  await tap('a')
+  assert.equal(a.data.wb.today,1)
+  assert.equal(a.db.orderSnapshots.length,2)
+  online=false
+  await tap('b')
+  assert.equal(a.data.wb.today,1)
+  assert.equal(a.data.wb.failed,true)
+  online=true
+  await tap('c')
+  assert.equal(a.data.wb.today,1)
+  assert.ok(!a.data.wb.failed)
+  assert.deepEqual(done,[['a',0],['b',65],['c',0]])
+  assert.equal(a.requests.length,3)
+  assert.ok(a.requests.every(url=>url.includes('firestore.googleapis.com')))
+  assert.deepEqual(a.errors,[])
+ }finally{w.close()}
+})
+test('Заказы по дням · смена кабинета во время GET отменяет сохранение и снимает ожидание',async()=>{
+ const x=liveFixture(),a=open(x.db,()=>x.response,x.bridge),w=a.w
+ try{
+  const done=[]
+  w.Android.finished=(st,delay,token)=>done.push(token)
+  w.Android.request=(id,url,method)=>{
+   assert.equal(method,'GET')
+   w.Android.liveKey=()=>''.padEnd(64,'f')
+   setTimeout(()=>w.answer(id,{status:200,body:JSON.stringify(x.response)}),5)
+  }
+  await w.mobile.sync(true,false,'sales',true,'manual-orders-account')
+  assert.equal(a.db.orderSnapshots.length,0)
+  assert.deepEqual(done,['manual-orders-account'])
+  assert.deepEqual(a.errors,[])
+ }finally{w.close()}
+})
+test('Заказы по дням · просроченный запрос не снимает нативный таймаут как успех и не пишет данные',async()=>{
+ const x=liveFixture(),a=open(x.db,()=>x.response,x.bridge),w=a.w
+ try{
+  const done=[],timer=new AbortController()
+  w.AbortSignal=class extends AbortSignal{
+    static timeout(ms){return ms===17000?timer.signal:AbortSignal.timeout(ms)}
+  }
+  w.Android.finished=(st,delay,token)=>done.push(token)
+  let release
+  w.Android.request=id=>{
+    release=()=>w.answer(id,{status:200,body:JSON.stringify(x.response)})
+    timer.abort()
+  }
+  await w.mobile.sync(true,false,'sales',true,'manual-orders-timeout')
+  assert.deepEqual(done,[])
+  release()
+  await new Promise(resolve=>setTimeout(resolve,35))
+  assert.equal(a.db.orderSnapshots.length,0)
+  assert.deepEqual(done,[])
+  assert.deepEqual(a.errors,[])
+ }finally{w.close()}
+})
+test('Заказы по дням · ошибка нового пуша видна на момент завершения предыдущего нажатия',async()=>{
+ const x=liveFixture(),a=open(x.db,()=>x.response,x.bridge),w=a.w
+ try{
+  let release,error
+  w.Android.finished=(st,delay,token)=>{if(token==='manual-orders-push')error=[delay,a.data.all.failed]}
+  const first=new Promise(resolve=>{
+    w.Android.request=id=>{
+      if(!release){release=()=>w.answer(id,{status:200,body:JSON.stringify(x.response)});resolve()}
+      else setTimeout(()=>w.answer(id,{failed:true}),1)
+    }
+  })
+  const tap=w.mobile.sync(true,false,'sales',true,'manual-orders-push')
+  await first
+  await w.mobile.sync(true,false,'live')
+  release()
+  await tap
+  assert.deepEqual(error,[65,true])
+  assert.deepEqual(a.errors,[])
+ }finally{w.close()}
+})

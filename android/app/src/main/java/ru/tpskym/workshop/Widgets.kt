@@ -76,7 +76,7 @@ private fun endFeedback(app:Workshop,id:Int,token:String,problem:String){
         if(WidgetFeedback.finish(id,token,problem))app.refreshWidgets(id)
     },WidgetFeedback.state(id).visibleSince+950)
 }
-internal class ReportRun(val diagnostic:Boolean=false,val scope:String="",val manualBuyouts:Boolean=false) {
+internal class ReportRun(val diagnostic:Boolean=false,val scope:String="",val priorityRead:Boolean=false) {
     val done=CountDownLatch(1)
     @Volatile var retrySeconds=0
     fun finish(delay:Int){retrySeconds=delay;done.countDown()}
@@ -99,13 +99,13 @@ class ReportWorker(context:Context,params:WorkerParameters):Worker(context,param
             val index=widgetTypes.indexOfFirst{ComponentName(app,it)==provider}
             if(index<0||widgetScope(index)!=scope)return Result.success()
         }
-        val fast=scope=="buyouts" && (manual || retrySpace!=null)
+        val fast=priorityWidget(scope) && (manual || retrySpace!=null)
         val clicked=inputData.getLong("clicked",SystemClock.elapsedRealtime())
-        fun remaining()=buyoutRemaining(clicked,SystemClock.elapsedRealtime())
+        fun remaining()=widgetRemaining(clicked,SystemClock.elapsedRealtime())
         var problem=""
         var timedOut=false
         val main=Handler(Looper.getMainLooper())
-        val run=ReportRun(scope=scope,manualBuyouts=fast)
+        val run=ReportRun(scope=scope,priorityRead=fast)
         fun retryAfter(seconds:Int) {
             // One network-constrained retry per cycle, never a self-rescheduling chain.
             if(retrySpace!=null || seconds !in 1..899 || isStopped || app.keys.space!=space)return
@@ -400,10 +400,10 @@ open class Dashboard:AppWidgetProvider(){
         val app=c.applicationContext as Workshop
         val manual=widget!=0
         val scope=widgetScope(widgetTypes.indexOf(javaClass))
-        val fast=manual && scope=="buyouts"
+        val fast=manual && priorityWidget(scope)
         val clicked=SystemClock.elapsedRealtime()
         val space=app.keys.space
-        val direct=if(fast && app.keys.ready)ReportRun(scope=scope,manualBuyouts=true) else null
+        val direct=if(fast && app.keys.ready)ReportRun(scope=scope,priorityRead=true) else null
         val work=OneTimeWorkRequestBuilder<ReportWorker>()
             .setInputData(workDataOf("manual" to manual,"initial" to !manual,"scope" to scope,"clicked" to clicked,
                 "account" to app.keys.space,"widget" to widget)).build()
@@ -423,7 +423,7 @@ open class Dashboard:AppWidgetProvider(){
                 }else{
                     val result=goAsync()
                     Thread {
-                        fun remaining()=buyoutRemaining(clicked,SystemClock.elapsedRealtime())
+                        fun remaining()=widgetRemaining(clicked,SystemClock.elapsedRealtime())
                         // Do not hold a broadcast open for the full network budget.
                         try{direct.done.await(minOf(6000L,remaining()),TimeUnit.MILLISECONDS)}
                         finally{result?.finish()}

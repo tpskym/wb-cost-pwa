@@ -422,21 +422,31 @@ function resumeOrders(){
 function checkedSources(count,sources){
   Android.orderCheck?.(count,sources.length,orderIssues(sources))
 }
-async function backgroundOrders(withFinance,scope,requested,onlyOrders){
+function widgetOrderIds(scope){
+  return ['wb-fbs','wb-fbw','ozon-fbs','ozon-fbo'].filter(id=>
+    id.startsWith('wb')?scope!=='ozon'&&keys.wbToken:scope!=='wb'&&keys.ozonKey)
+}
+async function backgroundOrders(withFinance,scope,requested,onlyOrders,tap){
   const today=dayKey(new Date()),first=shiftDay(today,-89)
-  const sources=requested??['wb-fbs','wb-fbw','ozon-fbs','ozon-fbo'].filter(id=>id.startsWith('wb')?keys.wbToken:keys.ozonKey)
+  const sources=requested??widgetOrderIds(scope)
   if(!sources.length)return
   const button=byId('orders-refresh')
-  if(button.disabled){
+  if(!tap&&button.disabled){
     for(const source of sources)widgetResult(source,Error('busy'))
     if(!scope)checkedSources(0,sources)
     return
   }
-  button.disabled=true
+  if(!tap)button.disabled=true
   let completed=0
   try{
     // Do not turn a widget refresh into a 30-day marketplace backfill.
-    const remote=await readLive(keys)
+    const remote=await readLive(keys,!!tap)
+    if(tap&&(!remote||remote.offline))throw Error('offline')
+    const valid=()=>!tap||tap.current()&&peekLive()===remote&&dayKey(new Date())===today
+    if(!valid())return
+    // Each scheme merges into the latest DB after its last await. Reject a
+    // commit when a push invalidated the document or the account changed.
+    const load=tap?historyLoader({db,keys,commit:(...args)=>valid()&&commit(...args)}):run
     await Promise.all(sources.map(async source=>{
       const saved=db.orderSnapshots.find(s=>s.source===source)
       let last=scope==='today'?today:saved?.resumeFrom||saved?.to||shiftDay(today,scope==='combined'?-6:-29)
@@ -455,16 +465,19 @@ async function backgroundOrders(withFinance,scope,requested,onlyOrders){
       if(remote && (!saved||last<shiftDay(today,-6)))last=shiftDay(today,-6)
       const from=last<first?first:last>today?today:last
       try{
-        await run('sales',{source,from,to:today,background:true,remoteOnly:firebaseOnly,ordersOnly:!!scope||onlyOrders,narrow:remote?!!saved:scope==='today'||scope==='combined'},AbortSignal.timeout(105000))
+        await load('sales',{source,from,to:today,background:true,remoteOnly:firebaseOnly,ordersOnly:!!scope||onlyOrders,narrow:remote?!!saved:scope==='today'||scope==='combined'},tap?.signal??AbortSignal.timeout(105000))
+        if(!valid())return
         salesDirty=true
         widgetResult(source)
         completed++
-      }catch(error){widgetResult(source,error)}
+      }catch(error){if(valid())widgetResult(source,error)}
     }))
+    if(completed===sources.length&&remote&&!remote.offline&&peekLive()===remote)
+      return {at:Date.now(),day:today,applied:new WeakSet([remote])}
   }finally{
-    button.disabled=false
+    if(!tap)button.disabled=false
     if(!scope)checkedSources(completed,sources)
-    if(!Android.inBackground?.())resumeOrders()
+    if(!Android.inBackground?.()&&(!tap||tap.current()))resumeOrders()
   }
 }
 async function pollOrders(){
@@ -647,7 +660,46 @@ async function manualBuyouts(token='manual-buyouts'){
     if(pushWeek!==task&&pushWeek)await pushWeek.pending
   }finally{Android.finished(started,widgetRetrySeconds(buyoutIds()),token)}
 }
+// The launcher must not wait for a foreground report, an ads export, or an
+// archive import. A push can take over a tap already waiting for its old GET.
+async function manualOrders(scope,token){
+  const started=Date.now(),ids=widgetOrderIds(scope),account=Android.liveKey?.()
+  const signal=AbortSignal.timeout(17000)
+  let wake
+  const superseded=new Promise(resolve=>{wake=resolve})
+  const timeout=new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}))
+  const stop=Promise.race([superseded,timeout])
+  pendingTaps.add(wake)
+  const owner=pushWeek
+  const current=()=>!signal.aborted&&pushWeek===owner&&account===Android.liveKey?.()
+  try{
+    if(!account)throw Error('missing')
+    const shared=await Promise.race([owner?.orders,stop])
+    const age=started-shared?.at
+    const reused=shared&&age<10000&&shared.day===dayKey(new Date())&&shared.applied.has(peekLive())
+    if(current()&&!reused)await Promise.race([backgroundOrders(false,scope,ids,true,{current,signal}),stop])
+    if(pushWeek!==owner&&pushWeek&&!signal.aborted){
+      // A replacement push owns the writes and the final snapshot.
+      await Promise.race([pushWeek.orders,timeout])
+    }
+  }catch(error){
+    if(current())for(const id of ids)widgetResult(id,error)
+  }finally{
+    pendingTaps.delete(wake)
+    // Leave an expired latch to the native deadline. Calling finished here
+    // would clear the spinner as a success instead of showing the timeout.
+    if(signal.aborted)return
+    try{
+      if(account===Android.liveKey?.()){
+        const data=snapshot(db,keys)
+        markLiveWidgets(data,keys,peekLive())
+        Android.snapshot(JSON.stringify(data))
+      }
+    }finally{Android.finished(started,widgetRetrySeconds(ids),token)}
+  }
+}
 function sync(worker=false,diagnostic=false,scope='',manual=false,token){
+  if(firebaseOnly&&manual&&['sales','wb','ozon','today'].includes(scope))return manualOrders(scope,token)
   if(firebaseOnly&&manual&&scope==='buyouts')return manualBuyouts(token)
   if(scope===true)scope='finance'
   if(!scope)scope=''
@@ -672,8 +724,7 @@ function sync(worker=false,diagnostic=false,scope='',manual=false,token){
   const wantsOrders=liveOnly||!scope||['sales','wb','ozon','today','combined'].includes(scope)
   const wantsCart=!onlyOrders&&(!scope||scope==='cart'||scope==='combined')
   const wantsAds=!onlyOrders&&(!scope||scope==='ads')
-  const orderIds=['wb-fbs','wb-fbw','ozon-fbs','ozon-fbo'].filter(id=>
-    id.startsWith('wb')?scope!=='ozon'&&keys.wbToken:scope!=='wb'&&keys.ozonKey)
+  const orderIds=widgetOrderIds(scope)
   const needed=id=>liveOnly||!scope||!recentWidgetSource(id,started)
   const relevant=[...(wantsOrders?orderIds:[]),...(wantsCart?['wb-cart','ozon-cart']:[]),
     ...(wantsAds?['ads']:[]),...(withFinance?moneyIds:[]),
@@ -689,6 +740,10 @@ function sync(worker=false,diagnostic=false,scope='',manual=false,token){
   const push=liveOnly&&firebaseOnly?beginPushWeek():null
   const orders=!wantsOrders?Promise.resolve():scope||background?
     backgroundOrders(withFinance,scope,orderIds.filter(needsOrders),onlyOrders):pollOrders()
+  if(push)pushWeek.orders=orders.catch(error=>{
+    for(const id of orderIds)widgetResult(id,error)
+    return null
+  })
   // The cart only needs Performance when the seller API cannot provide carts.
   let live
   const ads=()=>live??=(needed('ads')?adsToday():Promise.resolve())
