@@ -54,57 +54,11 @@ export async function accrualArchive(month,signal){
     const amounts=s.match(/<td class="stock-number">\$\{row.quantity\}<\/td><td class="stock-number">([^<]+)<\/td>/)
     if(!amounts)throw Error('Проверьте цену в таблице заказов')
     s=change(s,'<th scope="row" class="stock-product-cell"><div class="table-product-with-photo">',
-      '<th scope="row" class="stock-product-cell"><span class="order-topline"><span class="order-scheme">${orderSources[row.source]}</span>${mobileOutcome(row)}<span>${row.quantity} шт.</span><b>'+amounts[1]+'${row.quantity>1&&row.price!==null?" / шт.":""}</b></span><small class="${locationLabel(row)?"order-destination":"order-destination-missing"}">${escape(locationLabel(row)||missingLocation(row))}</small><div class="table-product-with-photo">')
+      '<th scope="row" class="stock-product-cell"><span class="order-topline"><span class="order-scheme">${orderSources[row.source]}</span><span>${row.quantity} шт.</span><b>'+amounts[1]+'${row.quantity>1&&row.price!==null?" / шт.":""}</b></span><small class="${locationLabel(row)?"order-destination":"order-destination-missing"}">${escape(locationLabel(row)||missingLocation(row))}</small><div class="table-product-with-photo">')
     s=change(s,/<td class="order-detail-cell">[\s\S]*?<td class="order-event-cell">[\s\S]*?<\/td>/,'')
     s=change(s,'${escape(name)}</small>','${escape(name)}</small>${row.buyoutByMarketplace?\'<small class="order-buyout">Выкуп маркетплейсом</small>\':\'\'}')
-    // An Ozon posting can have cancelled as its main status and a more
-    // specific returned-to-warehouse substatus. Show only one outcome per line.
-    function mobileOrderKind(row){
-      if(returnedOrderLine(row)||/^saleID=R/.test(row.rawStatus)||/posting_returned/i.test(row.substatus))return 'returns'
-      if(cancelledOrderLine(row)||/отмен|cancel|не принят/i.test([row.status,row.substatus].join(' ')))return 'cancelled'
-      return 'active'
-    }
-    function mobileOutcome(row){
-      const kind=mobileOrderKind(row)
-      if(kind==='active')return ''
-      return '<span class="order-outcome" data-kind="'+kind+'">'+(kind==='returns'?'Возврат':'Отмена')+'</span>'
-    }
-    s=mobileOrderKind.toString()+'\n'+mobileOutcome.toString()+'\n'+s
-    s=change(s,'if(!statuses.has(row.status))statuses.set(row.status,[]);statuses.get(row.status).push(row);',
-      'const title=mobileOrderKind(row)==="active"?row.status:"Возвраты и отмены";if(!statuses.has(title))statuses.set(title,[]);statuses.get(title).push(row);')
     s=change(s,/<span class="order-status-dot".*?<\/span>\$\{escape\(status\)\}<span>.*?<\/span>/,
-      '<div class="order-group-label" data-kind="${mobileOrderKind(group[0])==="active"?"active":"exceptions"}"><strong>${escape(status)}</strong><small>Заказов ${new Set(group.map(row=>row.orderId)).size} · позиций ${group.length}</small></div>')
-    s=change(s,"const attentionButton=$('#orders-attention');",`
- const attentionButton=$('#orders-attention');
- let orderView='all';
- const views=root.ownerDocument.createElement('div');
- views.className='order-views';
- views.setAttribute('role','group');
- views.setAttribute('aria-label','Показать заказы');
- for(const [key,title] of [['all','Все'],['exceptions','Возвраты и отмены']]){
-   const button=root.ownerDocument.createElement('button');
-   button.type='button';
-   button.dataset.orderView=key;
-   button.textContent=title;
-   button.onclick=()=>{
-     actionOnly=false;
-     syncActionStatusFilters([]);
-     orderView=key;
-     page=0;
-     draw();
-   };
-   views.append(button);
- }
- attentionButton.after(views);`)
-    s=change(s,'actionOnly=checked;', "orderView='all';actionOnly=checked;")
-    s=change(s,/=>\{actionOnly=false;/g,"=>{orderView='all';actionOnly=false;")
-    s=change(s,'if(actionOnly)syncActionStatusFilters(available);',`
- if(actionOnly)syncActionStatusFilters(available);
- for(const button of views.children)button.setAttribute('aria-pressed',String(!actionOnly&&button.dataset.orderView===orderView));`)
-    s=change(s,'return (!actionOnly||requiresSellerAction(row))', "return (orderView==='all'||mobileOrderKind(row)!=='active')&&(!actionOnly||requiresSellerAction(row))")
-    s=change(s,"'<p>Заказов для выбранного фильтра нет. Проверьте даты и статус загрузки каждой схемы.</p>'",
-      "orderView==='all'?'<p>Заказов для выбранного фильтра нет. Проверьте даты и статус загрузки каждой схемы.</p>':'<p>По выбранным условиям среди загруженных заказов нет возвратов и отмен.</p>'")
-
+      '<div class="order-group-label"><strong>${escape(status)}</strong><small>Заказов ${new Set(group.map(row=>row.orderId)).size} · позиций ${group.length}</small></div>')
   }
   if(name==='daily-finance.js'){
     s="import {place} from 'mobile-destination';\n"+s
@@ -112,6 +66,14 @@ export async function accrualArchive(month,signal){
   }
   if(name==='daily-orders.js'){
     s="import {place,appendDestination,ledgerOrders} from 'mobile-destination';\n"+s
+    // Use the same date, exception and WB deduplication rules as the desktop ledger.
+    s=change(s,/\$\{mobile\?'':'(<button [^']+>Возвраты и отмены<\/button>)'\}/,'$1')
+    s=change(s,'if(!mobile){\n   if(r.outcome){','if(!mobile||r.outcome){\n   if(r.outcome){')
+    s=change(s,'const route=routeText(r)',"const route=mobile?'':routeText(r)")
+    s=change(s,'if(mobile)card(r)',"if(mobile&&kind!=='exceptions')card(r)")
+    s=change(s,"if(!mobile)for(const m of ['wb','ozon'])","if(!mobile||kind==='exceptions')for(const m of ['wb','ozon'])")
+    s=change(s,'entries=wbExceptionsForDay(entries,all,date)',`entries=wbExceptionsForDay(entries,mobile?[...stored,...[...cache.values(),live].flatMap(day=>
+     [...(day['wb-fbw']?.rows||[]),...(day.wbExceptions?.rows||[])])]:all,date)`)
     s=change(s,'market,live={},mobile=false){','market,live={},mobile=false,cache=new Map()){')
     s=change(s,/kind,market.value,live,mobile\)/g,'kind,market.value,live,mobile,cache)')
     s=change(s,' const missing=[],rows=[],times=[]', " const orderFor=kind==='buyouts'?ledgerOrders(db.orderSnapshots||[],cache,live):null;\n$&")

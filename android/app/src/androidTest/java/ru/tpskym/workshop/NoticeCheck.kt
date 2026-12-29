@@ -70,6 +70,9 @@ class NoticeCheck: Instrumentation() {
             wbOrders.put(JSONObject("""{"id":40,"article":"demo-unknown","createdAt":"${day}T00:00:00+03:00",
                 "rid":"another-rid","warehouseName":"Тестовый склад","price":29900,"currencyCode":643}"""))
             wbStatuses.put(JSONObject("""{"id":40,"supplierStatus":"new","wbStatus":"waiting"}"""))
+            wbOrders.put(JSONObject(wbOrders.getJSONObject(0).toString()).put("id",41)
+                .put("article","test-wb-cancel").put("rid","test-wb-cancel-rid"))
+            wbStatuses.put(JSONObject("""{"id":41,"supplierStatus":"cancel","wbStatus":"canceled"}"""))
         }
         add("wbOrders",wbOrders)
         add("wbStatuses",wbStatuses)
@@ -394,36 +397,16 @@ class NoticeCheck: Instrumentation() {
         }
         val row="document.querySelector('#orders-table [data-open-order=\"ozon-fbs:fixture\"]').closest('tr')"
         val other=row.replace(":fixture",":existing")
-        val controls="document.querySelectorAll('[data-order-view]')"
         js("document.querySelector('#orders-attention').scrollIntoView({block:'start'})")
         capture("orderViews")
         check(js("""(()=>{
-            const views=[...$controls]
-            return views.map(v=>v.dataset.orderView).join(',')==='all,exceptions' && views[1].textContent.trim()==='Возвраты и отмены' &&
-              views.every(v=>v.getBoundingClientRect().width>=47.9 && v.getBoundingClientRect().height>=47.9 && v.getBoundingClientRect().right<=innerWidth+1)
-        })()""")=="true"){"Missing or clipped order filters"}
-        fun switch(view:String,expected:String){
-            js("document.querySelector('[data-order-view=\"$view\"]').click()")
-            Thread.sleep(250)
-            check(js("""(()=>{
-                const active=[...$controls].filter(v=>v.getAttribute('aria-pressed')==='true')
-                const ids=[...document.querySelectorAll('#orders-table [data-open-order]')].map(v=>v.dataset.openOrder).sort()
-                const visible=ids.filter(id=>'$view'!=='all'||id.startsWith('ozon-'))
-                return active.length===1 && active[0].dataset.orderView==='$view' && visible.join(',')==='$expected'
-            })()""")=="true"){"Wrong selection or rows for $view"}
-        }
-        switch("exceptions","ozon-fbs:cancel,ozon-fbs:refund")
-        check(js("""(()=>{
-            const badges=[...document.querySelectorAll('#orders-table .order-outcome')]
-            const outcome=id=>document.querySelector('#orders-table [data-open-order="ozon-fbs:'+id+'"]').closest('tr').querySelector('.order-outcome').innerText.trim()
-            const groups=document.querySelectorAll('#orders-table .order-group-label[data-kind=exceptions]')
-            return groups.length===1 && groups[0].innerText.includes('Возвраты и отмены') &&
-              badges.length===2 && outcome('refund')==='Возврат' && outcome('cancel')==='Отмена' &&
-              badges.every(v=>v.getBoundingClientRect().width>0 && v.getBoundingClientRect().right<=innerWidth+1)
-        })()""")=="true"){"Return and cancellation labels"}
-        js("document.querySelector('#orders-table .order-group-label[data-kind=exceptions]').scrollIntoView({block:'start'})")
-        capture("orderExceptions")
-        switch("all","ozon-fbs:cancel,ozon-fbs:existing,ozon-fbs:fixture,ozon-fbs:refund")
+            const table=document.querySelector('#orders-table')
+            const ids=[...table.querySelectorAll('[data-open-order]')].map(v=>v.dataset.openOrder).filter(id=>id.startsWith('ozon-')).sort()
+            return !document.querySelector('[data-order-view]') &&
+              !table.querySelector('.order-outcome,.sale-outcome,[data-kind=exceptions]') &&
+              !table.innerText.includes('Возвраты и отмены') && table.innerText.includes('Отменён') &&
+              ids.join(',')==='ozon-fbs:cancel,ozon-fbs:existing,ozon-fbs:fixture,ozon-fbs:refund'
+        })()""")=="true"){"Ordinary status groups and all positions must remain in Orders without exception filters"}
         val wb="document.querySelector('#orders-table [data-open-order=\"wb-fbs:39\"]').closest('tr')"
         val wbMissing=wb.replace(":39",":40")
         for((market,name) in listOf("wb" to "Wildberries","ozon" to "Ozon")){
@@ -504,7 +487,55 @@ class NoticeCheck: Instrumentation() {
         destination("$ledger.querySelector('[data-copy-sku=demo-unknown]').closest('.day-card')","Регион · нет данных")
         js("$dayCard.scrollIntoView({block:'start'})")
         capture("destinationOrder")
-        js("$ledger.querySelector('.day-switch button:last-child').click()")
+        val tabs="$ledger.querySelectorAll('.day-switch button')"
+        val dayInput="$ledger.querySelector('[type=date]')"
+        val selectedDay=js("$dayInput.value")
+        check(js("""(()=>{
+            const options=[...$tabs]
+            return options.map(t=>t.innerText.trim()).join('|')==='Заказы|Выкупы|Возвраты и отмены' &&
+              options.every(b=>{
+                const r=b.getBoundingClientRect()
+                return r.left>=-1&&r.right<=innerWidth+1&&r.width>=47.9&&r.height>=47.9&&b.scrollWidth<=b.clientWidth+1
+              })
+        })()""")=="true"){"Missing or clipped tabs in Details"}
+        js("$tabs[2].click();$ledger.scrollIntoView({block:'start'})")
+        capture("orderExceptions")
+        fun outcomes(){
+            check(js("""(()=>{
+                const panel=$ledger
+                const data=[...panel.querySelectorAll('.day-list .day-card')].map(c=>{
+                    const badge=c.querySelector('.sale-outcome')
+                    if(!badge||badge.getBoundingClientRect().right>innerWidth+1||badge.scrollWidth>badge.clientWidth+1)return 'invalid'
+                    return [c.querySelector('[data-copy-sku]').dataset.copySku,badge.dataset.outcome,badge.innerText.trim()].join(':')
+                }).sort()
+                return panel.querySelectorAll('.day-switch [aria-pressed=true]').length===1 &&
+                  $tabs[2].getAttribute('aria-pressed')==='true' && $dayInput.value===$selectedDay &&
+                  [...panel.querySelectorAll('.day-market')].map(m=>m.dataset.market).join(',')==='wb,ozon' &&
+                  data.join(',')==='test-cancel:cancel:Отмена,test-refund:return:Возврат,test-wb-cancel:cancel:Отмена' &&
+                  panel.querySelectorAll('.sale-outcome').length===3
+            })()""")=="true"){"Incorrect day, groups or labels in Details"}
+        }
+        outcomes()
+        js("$ledger.querySelector('.day-market[data-market=ozon]').scrollIntoView({block:'start'})")
+        capture("orderExceptionsOzon")
+        val market="$ledger.querySelector('select')"
+        val search="$ledger.querySelector('[type=search]')"
+        js("$market.value='ozon';$market.dispatchEvent(new Event('change'));$search.value='test-refund';$search.dispatchEvent(new Event('input'))")
+        check(js("$ledger.querySelectorAll('.day-card').length===1&&!!$ledger.querySelector('.sale-outcome[data-outcome=return]')")=="true")
+        js("$ledger.querySelector('.day-card').click()")
+        check(js("$ledger.querySelector('.day-list details[open]').innerText.includes('refund')")=="true")
+        js("$ledger.querySelector('.day-step button').click()")
+        check(js("$dayInput.value!==$selectedDay&&!$ledger.querySelector('.day-card')")=="true")
+        js("$ledger.querySelector('.day-step button:last-child').click()")
+        check(js("$dayInput.value===$selectedDay&&$market.value==='ozon'&&$search.value==='test-refund'&&$ledger.querySelectorAll('.day-card').length===1")=="true")
+        js("$search.value='';$search.dispatchEvent(new Event('input'))")
+        check(js("$ledger.querySelectorAll('.day-card').length===2&&!$ledger.querySelector('.day-market[data-market=wb]')")=="true")
+        js("$market.value='all';$market.dispatchEvent(new Event('change'))")
+        outcomes()
+        js("$tabs[0].click()")
+        check(js("!$ledger.querySelector('.sale-outcome')&&!!$dayCard")=="true")
+
+        js("$ledger.querySelector('.day-switch button:nth-child(2)').click()")
         js("$ledger.querySelector('.day-load').click()")
         for(attempt in 1..60){
             if(js("!$ledger.querySelector('.day-load').disabled")=="true")break
@@ -1201,7 +1232,7 @@ class NoticeCheck: Instrumentation() {
             check(nm.activeNotifications.none{it.id==91}){"local push"}
             if(orderCards){
                 checkOrderCards(app)
-                result.putString("result","PASS WB and Ozon headers, destinations below price, missing labels, order details, day order and buyout, groups and exceptions")
+                result.putString("result","PASS WB and Ozon headers, destinations below price, missing labels, order details, three Details tabs, marketplaces, outcomes, search, day navigation, orders and buyouts")
                 return@runCatching
             }
             if(navigationOnly){
@@ -1538,8 +1569,8 @@ class NoticeCheck: Instrumentation() {
             check(js("$ledger.offsetWidth===0")=="true"){"orders navigation"}
             tapTab(1)
             check(app.tab==3 && js("$ledger.offsetWidth>0")=="true")
-            js("$ledger.querySelector('.day-switch button:last-child').click()")
-            check(js("$ledger.querySelector('.day-switch button:last-child').ariaPressed")=="\"true\"")
+            js("$ledger.querySelector('.day-switch button:nth-child(2)').click()")
+            check(js("$ledger.querySelector('.day-switch button:nth-child(2)').ariaPressed")=="\"true\"")
             js("$ledger.querySelector('.day-load').click()")
             for(attempt in 1..60){
                 if(js("!$ledger.querySelector('.day-load').disabled")=="true")break
