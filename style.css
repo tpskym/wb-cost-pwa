@@ -2173,3 +2173,14 @@ dialog.backup-result{width:min(510px,calc(100vw - 28px));background:#fff;color:#
 
 .day-ledger .day-switch:has(button:nth-child(3)){display:flex;flex-wrap:wrap;max-width:620px}
 .day-ledger .day-switch:has(button:nth-child(3)) button{flex:1 1 auto;min-height:44px}
+
+.quick-transfer p{margin:0 0 20px}
+.quick-transfer small{display:block;margin-top:12px}
+.quick-picker details{border:1px solid #d5dfcd;border-radius:12px;padding:0 12px;margin:6px 0}
+.quick-picker summary{cursor:pointer;min-height:44px;padding:10px 0;overflow-wrap:anywhere;font-weight:650}
+.quick-picker summary input{vertical-align:middle;margin-right:8px!important}
+.quick-picker details label{padding-left:22px;overflow-wrap:anywhere}
+.quick-picker .costs-transfer-list{display:block}
+.quick-picker output{font-weight:650}
+
+.buyout-list .table-product-image{float:left;margin:0 12px 4px 0}

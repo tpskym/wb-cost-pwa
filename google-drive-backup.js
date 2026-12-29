@@ -384,6 +384,48 @@ export async function downloadDriveBackup(file,token,{fetcher=fetch,onProgress=(
  }finally{clearTimeout(timeout);signal?.removeEventListener('abort',cancel);}
 }
 
+// One private exchange slot, independent of all backup tags, IDs and rotation.
+const transferName='Мастерская — быстрый перенос.zip';
+const transferTag='selected-costs-v1';
+function isQuickTransfer(file){
+ const props=file?.appProperties;
+ return validId(file?.id)&&file.name===transferName&&file.mimeType==='application/zip'&&
+  file.ownedByMe===true&&file.shared===false&&file.trashed===false&&
+  props?.workshopTransfer===transferTag&&props.workshopBackup===undefined&&
+  props.historyId===undefined&&props.sourceId===undefined;
+}
+async function findQuickTransfer(token,{signal,fetcher}){
+ signal?.throwIfAborted();
+ const params=new URLSearchParams({
+  q:"trashed = false and name = '"+transferName+"' and appProperties has { key='workshopTransfer' and value='"+transferTag+"' }",
+  fields:'nextPageToken,incompleteSearch,files(id,name,size,mimeType,appProperties,trashed,ownedByMe,shared)',
+  orderBy:'modifiedTime desc',pageSize:'1'
+ });
+ const response=await check(await fetcher(API+'?'+params,{headers:auth(token),signal,cache:'no-store'}),'Поиск быстрого переноса');
+ const result=await response.json();
+ if(result.incompleteSearch||!Array.isArray(result.files)||!result.files.length&&result.nextPageToken)
+  throw Error('Google Drive не завершил поиск переноса. Повторите попытку.');
+ if(!result.files.length)return null;
+ const file=result.files[0];
+ if(!isQuickTransfer(file))throw Error('Для переноса нужен личный ZIP «'+transferName+'» без общего доступа.');
+ return file;
+}
+export async function uploadQuickTransfer(blob,token,{signal,onProgress=()=>{},fetcher=fetch}={}){
+ if(!blob?.size)throw Error('Пустой архив нельзя загрузить.');
+ const existing=await findQuickTransfer(token,{signal,fetcher});
+ const metadata={name:transferName,mimeType:'application/zip',appProperties:{workshopTransfer:transferTag}};
+ const file=await writeBackup(blob,existing,metadata,{headers:auth(token),signal,fetcher},onProgress,()=>signal?.throwIfAborted());
+ if(!isQuickTransfer(file)||existing&&existing.id!==file.id||Number(file.size)!==blob.size)
+  throw Error('Google Drive не подтвердил выгрузку переноса.');
+ onProgress(blob.size,blob.size);
+ return file;
+}
+export async function downloadQuickTransfer(token,{signal,onProgress=()=>{},fetcher=fetch}={}){
+ const file=await findQuickTransfer(token,{signal,fetcher});
+ if(!file)throw Error('Перенос не найден. Выгрузите товары с другого компьютера в тот же аккаунт Google Drive.');
+ return downloadDriveBackup(file,token,{signal,onProgress,fetcher:(url,options)=>fetcher(url,{...options,cache:'no-store'})});
+}
+
 // Cloud exchange excludes the device's print queue, including its archive.
 function queueAdditionIds(database){return new Set((database.printQueue||[]).flatMap(job=>(job.batches||[]).map(batch=>batch.additionId).filter(Boolean)));}
 export function databaseForCloud(database){const snapshot=stripBackupSecrets(database),ids=queueAdditionIds(database);delete snapshot.printQueue;delete snapshot.filamentStock;if(snapshot.stockAdditions)snapshot.stockAdditions=snapshot.stockAdditions.filter(record=>!ids.has(record.id));return snapshot;}

@@ -1,6 +1,7 @@
+import {tableProductPhoto,bindTablePhotos} from './marketplace-metrics.js?v=0.2.392';
 import {profitReport,financeCoverage,financeUpdates,collectBuyouts,pendingReason,ozonPaid} from './daily-finance.js?v=0.2.546';
 import {accrualLoaders} from './ozon-analytics-ui.js?v=0.2.542';
-import {costItems} from './cost-report.js?v=0.2.535';
+import {costItems,ledgerProducts} from './cost-report.js?v=0.2.598';
 import {orderRequest} from './marketplace-orders.js?v=0.2.546';
 import {wbSellerId,wbAccrualDays,wbReportWait} from './wb-analytics.js?v=0.2.535';
 import {dayKey,dateRange} from './ozon-analytics.js?v=0.2.542';
@@ -77,10 +78,12 @@ function samePurchases(before,after){
  return [...counts.values()].every(count=>count>=0);
 }
 
-function showBuyouts(dialog,row,products,period,credit){
- const names=new Map();
+function showBuyouts(dialog,row,database,period,credit){
+ const products=ledgerProducts(database);
+ const names=new Map(),bySku=new Map();
  for(const product of products){
   const article=product.sku.trim();
+  for(const id of product.skus)bySku.set(String(id),bySku.has(String(id))?null:article);
   if(article)names.set(article,names.has(article)?null:product.name?.trim());
  }
  const items=groupBuyouts(credit?credit.buyouts:row.buyouts,!!credit);
@@ -89,11 +92,14 @@ function showBuyouts(dialog,row,products,period,credit){
  const ozon=credit?.market==='ozon';
  const priceLabel=credit?(ozon?'Предельная цена':'Цена продавца'):'За штуку';
  const lines=items.map(({article,sku,markets:counts,count,price,amount,points,calculated})=>{
+  if(!article&&counts.has('ozon'))article=bySku.get(String(sku));
   const name=names.get(article);
   const title=name||article||(sku?'SKU Ozon '+sku:'Товар без артикула');
   const split=[...counts].map(([market,n])=>markets[market]+' · '+quantity(n)).join('  /  ');
   const unit=price==null?'<span>'+(credit?'—':'Не задана')+'</span>':(Number.isInteger(price)?'':'≈ ')+money(price);
-  return `<tr><th scope="row">${escapeText(title)}
+  const product=name&&products.find(p=>p.sku.trim()===article);
+  const photo=product?.id?tableProductPhoto({sku:article},product,credit?.market):'';
+  return `<tr><th scope="row">${photo}${escapeText(title)}
     ${name&&name!==article?`<small>Арт. ${escapeText(article)}</small>`:''}
     ${credit?'':`<small>${split}</small>`}
     ${ozon&&points?`<small>Баллы за скидки · ${money(points)}</small>`:''}
@@ -123,6 +129,7 @@ function showBuyouts(dialog,row,products,period,credit){
  dialog.querySelector('button').onclick=()=>dialog.close();
  if(incomplete)dialog.querySelector('[data-reload-prices]').onclick=credit.reload;
  dialog.showModal();
+ bindTablePhotos(dialog,{id:database.id,products});
 }
 
 export function wbSalesLoader({database,getCredentials,commitBuyouts,draw,now=()=>new Date(),readSales=orderRequest,wait=wbReportWait}){
@@ -256,7 +263,7 @@ export function mountDailyProfit(options){
    const day=button.dataset.buyouts??button.dataset.period;
    const row=day==='month'?totals:rows.find(item=>item.day===day);
    const period=row.day?shortDate(row.day):`${shortDate(dates[0])} – ${shortDate(dates.at(-1))} · учтено ${covered} из ${rows.length} дн.`;
-   if(!market)return showBuyouts(dialog,row,database.products,period);
+   if(!market)return showBuyouts(dialog,row,database,period);
    const selected=row.day?[row]:rows.filter(item=>item.net!=null);
    const items=item=>item.purchases[market];
    const buyouts=selected.flatMap(item=>items(item)??[]);
@@ -275,7 +282,7 @@ export function mountDailyProfit(options){
      view.querySelector(`[data-credit="${market}"][data-period="${day}"]`)?.click();
     }
    };
-   showBuyouts(dialog,row,database.products,period,{market,buyouts,taxBase,missing,missingItems:selected.some(item=>!items(item)),reload:controller?null:reload});
+   showBuyouts(dialog,row,database,period,{market,buyouts,taxBase,missing,missingItems:selected.some(item=>!items(item)),reload:controller?null:reload});
   };
  }
  const {loadWb,loadOzon}=accrualLoaders({...options,draw});

@@ -17,7 +17,7 @@ function cardSkus(products){
  return result;
 }
 
-export function costItems(database){
+function productSkuRows(database){
  const cards=cardSkus(database.products);
  const history=new Map((database.ozonPromotion?.products??[]).map(row=>[row.id,row.performance?.lookup?.skus]));
  const counts=new Map(),owners=new Map();
@@ -31,6 +31,18 @@ export function costItems(database){
   }
   return {product,article,skus};
  });
+ return {rows,owners,counts};
+}
+
+// The daily ledger needs identities even for products whose cost isn't filled in yet.
+export function ledgerProducts(database){
+ const {rows,counts,owners}=productSkuRows(database);
+ return rows.map(({product,article,skus})=>({...product,sku:article,skus:article&&counts.get(article)===1?
+  [...new Set([...(product.skus??[]),...[...skus].filter(id=>owners.get(id)===article)])]:[]}));
+}
+
+export function costItems(database){
+ const {rows,counts,owners}=productSkuRows(database);
  const items=[];
  let partial=0;
  for(const {product,article,skus} of rows){

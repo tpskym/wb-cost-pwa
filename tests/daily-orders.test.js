@@ -240,3 +240,14 @@ test('WB · известная дата заказа исключает повт
  assert.equal(current[0].destination,'Регион')
  assert.equal(view(date,{...first,history:[second]})[0].outcome,'return')
 })
+
+test('desktop ledger resolves numeric Ozon buyouts to a stored photo without a matching order',async()=>{
+ const {blankProduct}=await import('../calc.js')
+ const {ledgerProducts}=await import('../cost-report.js')
+ const p={...blankProduct(),sku:'demo',listingDrafts:{ozon:{mode:'update',loadedId:'demo',productURL:'https://www.ozon.ru/product/3355/'}}}
+ const database={products:[p]}
+ database.products=ledgerProducts(database)
+ const {rows}=dailyRows(database,keys,today,today,'buyouts','ozon',{ozon:{buyouts:[{sku:'3355',quantity:1,paid:18000}]}})
+ assert.equal(rows[0].product?.id,p.id)
+ assert.equal(rows[0].sku,'demo')
+})

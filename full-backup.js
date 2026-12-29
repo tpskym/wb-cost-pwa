@@ -24,7 +24,7 @@ function attachmentDate(value){
  if(!Number.isSafeInteger(value)||value<0||value>9999999999999)value=0;
  return new Date(value<10000000000?value*1000:value).toISOString();
 }
-export async function createFullBackup(database,records,{mode=database.backupMode??'full',replaceAll=false,accessEnvelope,onSnapshot,onProgress=()=>{},signal}={}){
+export async function createFullBackup(database,records,{mode=database.backupMode??'full',replaceAll=false,quickTransfer=false,accessEnvelope,onSnapshot,onProgress=()=>{},signal}={}){
  if(replaceAll)mode='full';
  if(mode===newSkuBackupMode)records=records.filter(file=>['model','product-image'].includes(file.category));
  const db=validateDB(replaceAll?{...stripBackupSecrets(database),backupMode:"full"}:createBackupSnapshot(database,mode)),owners=new Map(db.products.map(p=>[db.id+':'+p.id,p.id]));
@@ -33,7 +33,7 @@ export async function createFullBackup(database,records,{mode=database.backupMod
  if(mode===newSkuBackupMode)onSnapshot?.({database:db,files,blobs:entries.map(entry=>entry.blob)});
  const access=mode==='full'&&accessEnvelope?accessFilename:undefined;
  if(access)entries.push({name:access,blob:new Blob([JSON.stringify(validateBackupAccess(accessEnvelope))])});
- const manifest={access,format:'workshop-full-backup',version:1,...(replaceAll?{replaceAll:true}:{}),createdAt:new Date().toISOString(),database:'database.json',files};
+ const manifest={access,...(quickTransfer?{quickTransfer:crypto.randomUUID()}:{}),format:'workshop-full-backup',version:1,...(replaceAll?{replaceAll:true}:{}),createdAt:new Date().toISOString(),database:'database.json',files};
  entries.unshift({name:'manifest.json',blob:new Blob([JSON.stringify(manifest,null,2)])},{name:'database.json',blob:new Blob([JSON.stringify(db,null,2)])});
  validateSizes(entries[0].blob,entries[1].blob);
  return makeZip(entries,{signal,onProgress:(done,total)=>onProgress({stage:'Создание ZIP',done,total,unit:'bytes'})});
@@ -69,7 +69,7 @@ export async function parseFullBackup(blob,{onProgress=()=>{},signal}={}){
  if(entries.size!==files.length+2+Number(!!accessEnvelope))throw Error('Состав архива не совпадает с описанием');
  if(replaceAll&&backupMode(database)!=='full')throw Error('Для полной замены нужен полный архив');
  signal?.throwIfAborted();
- return {database,files,replaceAll,...(accessEnvelope&&{accessEnvelope})};
+ return {database,files,replaceAll,...(typeof manifest.quickTransfer==='string'&&/^[a-f0-9-]{36}$/.test(manifest.quickTransfer)?{quickTransfer:manifest.quickTransfer}:{}),...(accessEnvelope&&{accessEnvelope})};
 }
 // The selective importer needs an unambiguous article to attach a model on another device.
 export function modelRestoreWarning(mode,database,records){
@@ -130,7 +130,23 @@ export async function verifyCreatedBackup(zip,mode,database,records,{signal,onPr
  signal?.throwIfAborted();
  return expected.length;
 }
-export function stageFullRestore(parsed,{localDatabase,modelUpdates}={}){
+export function stageFullRestore(parsed,options={}){
+ const staged=stageRestore(parsed,options);
+ const {database,records}=staged;
+ for(const p of database.products){
+  const ref=p.printModel;
+  if(!ref||ref.ownerId===p.id)continue;
+  const previous=options.localDatabase?.products.find(item=>item.id===p.id)?.printModel;
+  if(previous?.fileId===ref.fileId&&previous.ownerId===ref.ownerId)continue;
+  const file=records.find(f=>f.id===ref.fileId&&f.category==='model'&&!f.plateQuantity&&f.owner===database.id+':'+ref.ownerId);
+  if(!file)throw Error('В архиве отсутствует собственная модель товара «'+p.sku+'».');
+  const id=crypto.randomUUID();
+  records.push({...file,id,owner:database.id+':'+p.id});
+  p.printModel={ownerId:p.id,fileId:id};
+ }
+ return staged;
+}
+function stageRestore(parsed,{localDatabase,modelUpdates}={}){
  if(backupMode(parsed.database)===newSkuBackupMode){
   if(!localDatabase)throw Error('Для переноса новых артикулов нужна текущая база.');
   return stageNewSkuRestore(parsed,localDatabase,modelUpdates);
