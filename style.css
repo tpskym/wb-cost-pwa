@@ -2196,3 +2196,12 @@ dialog.backup-result{width:min(510px,calc(100vw - 28px));background:#fff;color:#
 .promotion-view-actions [data-promotion-excel]:hover:not(:disabled){background:#d9e8cc}
 .promotion-view-actions [data-promotion-excel]:disabled{background:#eff1ec;border-color:#cdd8c8;color:#596756}
 @media(max-width:640px){.promotion-view-actions>*{width:100%}}
+
+.month-result .profit-actions [aria-pressed=true]{background:#295940;color:#fff}
+.month-result .profit-total>div{display:grid;gap:4px}
+.month-result h2,.month-result h3{margin:18px 0 10px}
+.month-result details{margin-top:12px;border-top:1px solid #dce1d7}
+.month-result summary{cursor:pointer;padding:14px 0;font-weight:650}
+.month-result .profit-scroll th:first-child{max-width:min(43vw,345px);overflow-wrap:anywhere;white-space:normal}
+.month-result .profit-scroll thead th{min-width:120px}
+.month-result .profit-scroll td{font-weight:500}
