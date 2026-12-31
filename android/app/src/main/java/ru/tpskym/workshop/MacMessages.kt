@@ -70,10 +70,11 @@ internal object MacLink {
         return values
     }
     fun projectName(app:Workshop,raw:String)=settings(app,raw).getString("project")
-    fun connect(app:Workshop,raw:String,setup:PhoneSetup?=null,request:CostRequest?=null,done:(String)->Unit){
+    fun connect(app:Workshop,raw:String,setup:PhoneSetup?=null,request:CostRequest?=null,
+                qrKeys:Keys?=null,qrActive:()->Boolean={false},done:(String)->Unit){
         require(config==null)
         val original=app.keys
-        val keys=setup?.keys?:original
+        val keys=setup?.keys?:qrKeys?:original
         val digest=MessageDigest.getInstance("SHA-256").digest((keys.wbId+"\u0000"+keys.client).toByteArray()).joinToString(""){"%02x".format(it)}
         val o=settings(app,raw).put("space",keys.space).put("account",digest)
             .put("key",Base64.encodeToString(ByteArray(32).also{SecureRandom().nextBytes(it)},Base64.NO_WRAP))
@@ -87,8 +88,9 @@ internal object MacLink {
                     require(request!=null && app.costRequest===request && setup.valid())
                     o.put("reply",setup.reply(o))
                 }
+                if(qrKeys!=null)require(qrActive())
                 storing=true
-                if(setup!=null)app.importKeys(keys,registration=o) else app.vault.write(keys,o)
+                if(setup!=null || qrKeys!=null)app.importKeys(keys,registration=o) else app.vault.write(keys,o)
                 config=o
                 stale=false
                 app.getSharedPreferences("mac",0).edit().clear().apply()

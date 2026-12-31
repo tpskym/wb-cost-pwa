@@ -11,8 +11,8 @@ android {
         testInstrumentationRunner = "ru.tpskym.workshop.NoticeCheck"
         minSdk = 28
         targetSdk = 36
-        versionCode = 10448
-        versionName = "1.4.48"
+        versionCode = 10449
+        versionName = "1.4.49"
     }
     buildTypes { getByName("debug") { applicationIdSuffix = ".debug" } }
     buildFeatures { compose = true; buildConfig = true }
@@ -22,6 +22,7 @@ android {
 dependencies {
     implementation("androidx.fragment:fragment:1.8.6")
     implementation("com.google.firebase:firebase-messaging:25.0.1")
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     implementation(platform("androidx.compose:compose-bom:2024.09.00"))
     implementation("androidx.collection:collection-ktx:1.4.2")
     implementation("androidx.core:core-ktx:1.16.0")

@@ -348,6 +348,7 @@ class MainActivity: ComponentActivity() {
         }
         Column(Modifier.fillMaxWidth().verticalScroll(scroll,reverseScrolling=fromUpdate).padding(horizontal=16.dp,vertical=12.dp),
             verticalArrangement=Arrangement.spacedBy(16.dp)) {
+            QRPair(this@MainActivity,app)
             if(k.wb.isNotEmpty()||k.client.isNotEmpty()){
                 ServerStatus(k)
                 OrderControls(app)
