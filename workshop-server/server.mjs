@@ -1,3 +1,4 @@
+import {exceptionCycle} from './exceptions.mjs'
 import {androidPacket,androidUpdate,updateStore} from './update.mjs'
 import {needsEmergency,startEmergency,observeFeed,eligibleOrder,beginRecovery,markSuccess,recoveryChannel,serverStatus} from './recovery.mjs'
 export {recoveryPlan,protectHistory} from './catchup.mjs'
@@ -199,7 +200,7 @@ export async function resolveBuyoutProducts(events,db,sales,keys,api=marketReque
 // The old single phone record is still valid. Only opaque recipient ids go to disk.
 export function recipients(config){
  const list=config.phone?.devices??[config.phone]
- if(!Array.isArray(list)||!list.length||list.length>2)throw Error('phone')
+ if(!Array.isArray(list)||!list.length||list.length>5)throw Error('phone')
  const seen=new Set()
  for(const phone of list){
   validate({...config,phone})
@@ -235,7 +236,7 @@ export function fanout(phones,db,save,deliver){
  }
  // Retain a completed marker until the source queue has committed the removal.
  function prune(){
-  const live=new Set([...(db.orderOutbox??[]),...(db.buyoutWatch?.queue??[])].map(o=>hash(o.key)))
+  const live=new Set([...(db.orderOutbox??[]),...(db.buyoutWatch?.queue??[]),...(db.exceptionWatch?.queue??[])].map(o=>hash(o.key)))
   for(const key of Object.keys(pending))if(!live.has(key))delete pending[key]
   persist()
  }
@@ -254,6 +255,7 @@ export async function cycle(db,keys,save,send,read=orderRequest,api=marketReques
  const queueFrom=shiftDay(from,-1)
  const statsDue=!(db.statsNext>now+1000&&db.statsNext<=now+1200000)
  if(keys.wbToken&&statsDue)db.statsNext=nextStatistics(now)
+ const exceptions=exceptionCycle(db,now)
  const alerts=orderAlerts(db,keys),watch=buyoutCycle(db,keys,today,1)
  const issues={wb:[],ozon:[]}
  const check=async(label,ids,fn)=>{
@@ -270,6 +272,7 @@ export async function cycle(db,keys,save,send,read=orderRequest,api=marketReques
   sales=await read('wbReportSales',keys,{dateFrom:from+'T00:00:00',flag:0})
   observeFeed(db,'wb-buyout',now)
   watch.wb(sales)
+  exceptions.reports.set('wb',sales)
   live.commit('wbReportSales',sales)
  })
  if(keys.wbToken&&!statsDue){
@@ -287,7 +290,10 @@ export async function cycle(db,keys,save,send,read=orderRequest,api=marketReques
   await check(source.toUpperCase(),[source,...Object.keys(raw)],async()=>{
    const old=db.orderSnapshots.find(s=>s.source===source)?.rows||[]
    const rows=await loadOrderSource(source,orderPeriod(from,today),async(op,body)=>{
-    if(op==='wbReportSales')return sales??live.parts.wbReportSales?.rows??[]
+    // Keep signed report prices in the live document. An orphan R row
+    // becomes an order line in normalizeWBReports and needs a unit price.
+    if(op==='wbReportSales')return (sales??live.parts.wbReportSales?.rows??[]).map(sale=>
+     /^R/.test(sale?.saleID)&&sale.finishedPrice<0?{...sale,finishedPrice:Math.abs(sale.finishedPrice)}:sale)
     const data=await read(op,keys,body)
     if(op==='wbReportOrders')raw[op]=data
     else if(op in raw&&Array.isArray(data?.orders))raw[op].push(...data.orders)
@@ -298,6 +304,7 @@ export async function cycle(db,keys,save,send,read=orderRequest,api=marketReques
    const {merged}=mergeOrderRows(old.filter(r=>(r.orderedAt||r.eventAt||'').slice(0,10)>=until),rows,new Map())
    db.orderSnapshots=[...db.orderSnapshots.filter(s=>s.source!==source),{source,rows:merged}]
    observeFeed(db,source,now)
+   exceptions.orders.set(source,rows)
    alerts.prepare()
    db.orderOutbox=db.orderOutbox.filter(o=>o.source!==source||merged.some(r=>r.orderId===o.id&&eligibleOrder(db,source,r)&&(r.orderedAt||'').slice(0,10)>=queueFrom))
    save(json(db));alerts.saved({source,rows})
@@ -333,6 +340,7 @@ export async function cycle(db,keys,save,send,read=orderRequest,api=marketReques
    await check('Ozon '+date,['ozonDays'],async()=>{
     live.saveDay({...await fetchAccrualDay(date,call,types,{signal:AbortSignal.timeout(90000)}),shipmentVersion:1})
     if(date===today)observeFeed(db,'ozon-buyout',now)
+    exceptions.reports.set(date,live.days.get(date).refunds)
     watch.ozon(date)
    })
    if(live.errors.ozonDays===429)break
@@ -348,8 +356,17 @@ export async function cycle(db,keys,save,send,read=orderRequest,api=marketReques
   report(m,!issues[m].length,issues[m].join(' / ')+(issues[m].length?sales:'')||note)
  }
  const buyouts=watch.finish()
- await resolveBuyoutProducts(buyouts,db,sales,keys,api)
+ const queued=exceptions.finish()
+ if(queued.length&&save(json(db))===false)throw Error('storage')
+ const missing=queued.filter(e=>e.lookup&&!e.lines[0].sku).map(e=>({...e.lookup,row:e.lines[0]}))
+ await resolveBuyoutProducts([...buyouts,...missing],db,sales,keys,api)
  alerts.buyouts(buyouts)
+ const batches=new Map()
+ for(const {source,id,lines} of queued){
+  if(!batches.has(source))batches.set(source,new Map())
+  batches.get(source).set(id,lines)
+ }
+ await Promise.allSettled([...batches].map(([source,orders])=>alerts.exceptions(source,orders,1)))
  await alerts.drain()
  db.live=live.snapshot(events)
  db.live.server=serverStatus(db)
@@ -372,7 +389,12 @@ export async function cycle(db,keys,save,send,read=orderRequest,api=marketReques
     continue
    }
   }catch(e){report('firebase',false,reason(e)+' · принято '+sent+' из '+events.length);errors.push('Firebase');break}
-  alerts.delivered(event.source+':'+event.id,true);sent++
+  const key=event.source+':'+event.id
+  if(queued.some(e=>e.key===key)){
+   db.exceptionWatch.queue=db.exceptionWatch.queue.filter(e=>e.key!==key)
+   if(save(json(db))===false)throw Error('storage')
+  }else alerts.delivered(key,true)
+  sent++
  }
  if(sent&&sent===events.length)report('firebase',true,'Принято уведомлений · '+sent)
  if(sent<events.length&&partial)report('firebase',false,'Принято всеми · '+sent+' из '+events.length)

@@ -7,6 +7,13 @@ esbuild.build({
  build.onResolve({filter:/^server:wb-daily$/},()=>({path:path.resolve('wb-daily.mjs')}))
  build.onResolve({filter:/^fflate$/},()=>({path:path.resolve('../node_modules/fflate/esm/browser.js')}))
  build.onResolve({filter:/^pwa\/|\?v=/},a=>({path:path.resolve(a.resolveDir,a.path.replace(/^pwa\//,path.resolve('..')+'/').split('?')[0])}))
+ // Expose the same photo lookup and amount formatter only in the server bundle.
+ build.onLoad({filter:/[/]alerts[.]js$/},({path})=>{
+  const original=fs.readFileSync(path,'utf8')
+  const contents=original.replace('return {prepare,delivered,buyouts,','return {exceptions:send,prepare,delivered,buyouts,')
+  if(contents===original)throw Error('Проверить отправку уведомлений')
+  return {contents}
+ })
  // Change only the Mac scheduler. Desktop direct reads and Android readers
  // still use the same document schema and exact date boundaries.
  build.onLoad({filter:/prepared-(finance|analytics)[.]js$/},({path})=>{

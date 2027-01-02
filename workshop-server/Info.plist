@@ -4,8 +4,9 @@
 <key>CFBundleIdentifier</key><string>ru.tpskym.workshop.server</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleExecutable</key><string>WorkshopServer</string>
-<key>CFBundleShortVersionString</key><string>1.18</string>
-<key>CFBundleVersion</key><string>19</string>
+<key>CFBundleShortVersionString</key><string>1.20</string>
+<key>CFBundleVersion</key><string>21</string>
+<key>NSLocalNetworkUsageDescription</key><string>Прямое подключение нового телефона по QR в вашей локальной сети.</string>
 <key>LSUIElement</key><true/>
 <key>LSMultipleInstancesProhibited</key><true/>
 <key>CFBundleURLTypes</key><array><dict>

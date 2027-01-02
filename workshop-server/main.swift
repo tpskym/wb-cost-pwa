@@ -53,6 +53,10 @@ final class Server:NSObject,NSApplicationDelegate {
     let ui=Dashboard()
     var headline:NSTextField!
     var pending=false
+    var pairing:QRPair?
+    var pairingPanel:NSPanel?
+    var queuedTests=[String]()
+    let addQR=NSButton()
     let power=NSButton(),test=NSButton()
     var entries=[String:Dict](), labels=[String:NSTextField]()
     var timer:Timer?, worker:Process?, awake:Process?, relay:Process?
@@ -70,9 +74,11 @@ final class Server:NSObject,NSApplicationDelegate {
     var phoneLabels=[NSTextField](),phoneStates=[NSTextField]()
     var phoneButtons=[[NSButton]]()
     func installPhones(){
-        caption(ui.setup,"Телефоны",30,218,360,16,.semibold,24)
-        for i in 0..<2 {
-            let y=172-49*i
+        caption(ui.setup,"Телефоны",30,232,230,16,.semibold,24)
+        button(addQR,"Подключить по QR…",477,226,224,#selector(startPairing))
+        ui.setup.addSubview(addQR)
+        for i in 0..<5 {
+            let y=190-37*i
             phoneLabels.append(caption(ui.setup,"",30,y+7,155,14,.medium))
             phoneStates.append(caption(ui.setup,"",188,y+7,196,12))
             let buttons=[NSButton(),NSButton(),NSButton()]
@@ -85,7 +91,7 @@ final class Server:NSObject,NSApplicationDelegate {
         }
     }
     func paintPhones(){
-        for i in 0..<2 {
+        for i in 0..<5 {
             let present=i<phones.count,buttons=phoneButtons[i]
             let name=present ? phones[i]["label"] as? String:nil
             phoneLabels[i].stringValue="№\(i+1)  "+(name ?? "Телефон \(i+1)")
@@ -105,7 +111,8 @@ final class Server:NSObject,NSApplicationDelegate {
             for b in buttons{b.isEnabled=worker==nil}
             buttons[1].isEnabled=ready && worker==nil
         }
-        test.title=phones.count>1 ? "Тест на оба":"Тест на телефон"
+        test.title=phones.count>2 ? "Тест на все" : (phones.count==2 ? "Тест на оба":"Тест на телефон")
+        addQR.isEnabled=phones.count<5 && pairing==nil
     }
     func savePhones(_ list:[Dict]){
         let record:Dict=["devices":list]
@@ -122,12 +129,12 @@ final class Server:NSObject,NSApplicationDelegate {
         guard worker==nil,phones.indices.contains(i) else{return}
         let alert=NSAlert()
         alert.messageText="Отключить "+phoneLabels[i].stringValue+"?"
-        alert.informativeText=phones.count==1 ? "Проверки остановятся до подключения телефона.":"Другой телефон продолжит получать уведомления."
+        alert.informativeText=phones.count==1 ? "Проверки остановятся до подключения телефона.":"Остальные телефоны продолжат получать уведомления."
         alert.addButton(withTitle:"Отмена");alert.addButton(withTitle:"Отключить")
         guard alert.runModal() == .alertSecondButtonReturn,worker==nil else{return}
         var list=phones
         list.remove(at:i)
-        if i<list.count{list[i]["since"]=Date().timeIntervalSince1970}
+        for index in i..<list.count{list[index]["since"]=Date().timeIntervalSince1970}
         savePhones(list)
     }
     @objc func importPhone(_ button:NSButton){
@@ -208,7 +215,7 @@ final class Server:NSObject,NSApplicationDelegate {
         caption(root,"FBS и Ozon · 2 мин, FBW и выкупы WB · 10 мин, ночью · 20 мин",25,526,414,13).textColor = .secondaryLabelColor
         ui.install(root)
         for (i,key) in names.enumerated(){
-            let y=300-i*48
+            let y=316-i*45
             entries[key]=read(key)
             if key=="phone"{continue}
             caption(ui.setup,["Доступы WB и Ozon","Ключ сервера Firebase"][i],30,y+7,230,14,.medium)
@@ -220,7 +227,7 @@ final class Server:NSObject,NSApplicationDelegate {
         installPhones()
         let login=NSButton(checkboxWithTitle:"Открывать при входе в macOS",target:self,action:#selector(auto(_:)))
         login.state=SMAppService.mainApp.status == .enabled ? .on:.off
-        login.frame=NSRect(x:30,y:86,width:460,height:28);ui.setup.addSubview(login)
+        login.frame=NSRect(x:30,y:4,width:460,height:28);ui.setup.addSubview(login)
         status.frame=NSRect(x:26,y:53,width:684,height:25)
         status.font=NSFont.systemFont(ofSize:13);root.addSubview(status)
         button(power,"Запустить",18,11,166,#selector(toggle))
@@ -256,6 +263,10 @@ final class Server:NSObject,NSApplicationDelegate {
         let sent=obj?["sent"] as? Int ?? 0
         status.stringValue=sample ? rows.first!.message : (failed ? "Есть ошибки · подробности в журнале":"Проверка завершена")+"   ·   Принято Firebase: "+String(sent)
         log(rows)
+        while !queuedTests.isEmpty {
+            let token=queuedTests.removeFirst()
+            if let i=phones.firstIndex(where:{$0["token"] as? String==token}){run(true,selected:i);return}
+        }
         if pending && timer != nil{pending=false;run(false)}
     }
     func refresh(){
@@ -280,9 +291,10 @@ final class Server:NSObject,NSApplicationDelegate {
     func application(_ app:NSApplication,open urls:[URL]){
         guard urls.contains(where:{["workshop-server://open","workshop-server://pair"].contains($0.absoluteString)}) else{return}
         show()
+        guard pairing==nil else{return}
         if urls.contains(where:{$0.absoluteString=="workshop-server://pair"}){
             ui.selector.selectedSegment=1;ui.change()
-            if phones.count>=2{status.stringValue="Уже подключены два телефона. Для обновления выберите «Заменить».";return}
+            if phones.count>=5{status.stringValue="Уже подключены пять телефонов. Для обновления выберите «Заменить».";return}
             guard worker==nil else{status.stringValue="После завершения проверки нажмите «Добавить» в свободной строке.";return}
             if phoneButtons.indices.contains(phones.count) && NSApp.modalWindow==nil{importPhone(phoneButtons[phones.count][0])}
         }
@@ -324,7 +336,7 @@ final class Server:NSObject,NSApplicationDelegate {
     @objc func quit(){NSApp.terminate(nil)}
     func applicationWillTerminate(_ note:Notification){stop()}
     func stop(){
-        pending=false;timer?.invalidate();timer=nil
+        queuedTests.removeAll();pending=false;timer?.invalidate();timer=nil
         if let p=worker,p.isRunning{p.terminate()};worker=nil
         if let p=awake,p.isRunning{p.terminate()};awake=nil
         if let p=relay,p.isRunning{p.terminate()};relay=nil

@@ -174,6 +174,51 @@ assert.equal(wbMissing.row.sku,'TEST-WB')
 assert.equal(wbMissing.row.imageUrl,'https://basket-01.wbbasket.ru/test.jpg')
 console.log('PASS · SKU only, matching by source, exact product, original amount, dedup, offline fallback, ambiguous history, WB nmId')
 
+// Five recipients share polling. Pending delivery follows tokens even after slot changes.
+{
+ const {fanout,recipients}=await import('./build/server.mjs')
+ const all=Array.from({length:6},(_,i)=>({...phone,token:'synthetic-device-'+i,key:randomBytes(32).toString('base64')}))
+ const five=all.slice(0,5)
+ const cfg=devices=>({keys,service,phone:{devices}})
+ for(let n=1;n<=5;n++)assert.deepEqual(recipients(cfg(all.slice(0,n))),all.slice(0,n))
+ for(const invalid of [[],all,[...five.slice(0,4),five[0]],[...five.slice(0,4),{...five[4],account:'wrong'}]]){
+  assert.throws(()=>recipients(cfg(invalid)))
+ }
+ for(const [list,code] of [[five,0],[all,1]]){
+  const res=spawnSync(process.execPath,['build/server.mjs','validate'],{input:JSON.stringify(cfg(list)),encoding:'utf8'})
+  assert.equal(res.status,code)
+ }
+ let snapshot
+ const write=s=>{snapshot=s;return true}
+ const event={source:'ozon-fbs',id:'synthetic-five'}
+ const data={orderOutbox:[{key:event.source+':'+event.id}]}
+ const calls=[]
+ const first=fanout(five,data,write,p=>async e=>{
+  calls.push(p.token)
+  if(e?.source!=='test'&&[five[1],five[4]].includes(p))throw Error('FCM 503')
+ })
+ await first.send({source:'test'},4)
+ assert.deepEqual(calls,[five[4].token])
+ await assert.rejects(first.send({source:'test'},5),/phone/)
+ assert.equal(snapshot,undefined)
+ calls.length=0
+ assert.equal(await first.send(event),false)
+ assert.deepEqual(calls,five.map(p=>p.token))
+ first.prune()
+ assert.ok(five.every(p=>!snapshot.includes(p.token)&&!snapshot.includes(p.key)))
+ const restored=JSON.parse(snapshot)
+ assert.equal(Object.values(restored.phonePending)[0].length,2)
+ const retry=[]
+ // Remove a failed recipient, add a new one and move the other failed recipient to slot 1.
+ const next=fanout([five[4],five[0],five[2],five[3],all[5]],restored,write,p=>async()=>retry.push(p.token))
+ assert.equal(await next.send(event),true)
+ assert.deepEqual(retry,[five[4].token])
+ restored.orderOutbox=[]
+ next.prune()
+ assert.deepEqual(JSON.parse(snapshot).phonePending,{})
+ console.log('PASS · five phones, limits, target #5 and retries after restart, removal and replacement')
+}
+
 // Two phones, including upgrade from a single legacy registration.
 {
  const {fanout,recipients}=await import('./build/server.mjs')
