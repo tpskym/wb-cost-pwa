@@ -74,7 +74,9 @@ private fun beginFeedback(app:Workshop,id:Int,token:String,timeout:Long=TimeUnit
 private fun endFeedback(app:Workshop,id:Int,token:String,problem:String){
     Handler(Looper.getMainLooper()).postAtTime({
         if(WidgetFeedback.finish(id,token,problem))app.refreshWidgets(id)
-    },WidgetFeedback.state(id).visibleSince+950)
+    // Android can dispatch a duplicate broadcast only after goAsync finishes.
+    // Keep the spinner active through that delivery, never debounce a new visible tap.
+    },maxOf(WidgetFeedback.state(id).visibleSince+950,SystemClock.uptimeMillis()+200))
 }
 internal class ReportRun(val diagnostic:Boolean=false,val scope:String="",val priorityRead:Boolean=false) {
     val done=CountDownLatch(1)
@@ -326,7 +328,7 @@ internal fun widgetView(c:Context,index:Int,db:JSONObject,widgetId:Int=0):Remote
         else->keys.client.isNotBlank()
     }
     val updated=widgetStatus(loading,connected,stamp,current,d.optBoolean("partial"),
-        d.optBoolean("failed"),d.optString("reason",""),manual,feedback.problem,WidgetFeedback.writeFailed)
+        d.optBoolean("failed"),d.optString("reason",""),manual,feedback.problem,WidgetFeedback.writeFailed,showAge=buyouts||index in 1..10||combined)
     view.setTextViewText(R.id.fresh,if(finance && !current && !loading && connected && feedback.problem.isBlank())"Ждём отчёт за вчера" else updated)
     if(current&&!loading&&updated.startsWith("Обновлено в ")){
         val label=if(d.optBoolean("live"))serverWidget(db.optJSONObject("server"),updated,System.currentTimeMillis())

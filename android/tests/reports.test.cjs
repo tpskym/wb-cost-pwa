@@ -13,6 +13,141 @@ function base(){
   return {products:[{id:'article:article',sku:'article',name:'Товар',skus:['333']}],catalogueStamp:Date.now(),
     orderSnapshots:['wb-fbs','wb-fbw','ozon-fbs','ozon-fbo'].map(source=>({source,from:day(-47),to:day(),updatedAt:new Date().toISOString(),rows:[]}))}
 }
+test('APP-048 · новый пуш опережает старый GET при занятом экране и завершает свой токен',async()=>{
+ const x=liveFixture(),a=open(x.db,()=>x.response,x.bridge),w=a.w
+ try{
+  const done=[]
+  let release,events=0
+  w.addEventListener('workshop-live-refresh',()=>events++)
+  w.document.querySelector('#orders-refresh').disabled=true
+  w.Android.finished=(started,delay,token)=>done.push([token,delay])
+  const first=new Promise(resolve=>{
+   w.Android.request=(id,url,method)=>{
+    assert.equal(method,'GET')
+    assert.match(url,/^https:\/\/firestore\.googleapis\.com\//)
+    if(!release){release=()=>w.answer(id,{failed:true});resolve()}
+    else setTimeout(()=>w.answer(id,{status:200,body:JSON.stringify(x.response)}),1)
+   }
+  })
+  const push=token=>w.mobile.sync(true,false,'live',true,token)
+  const older=push('p1')
+  await first
+  await push('p2')
+  assert.deepEqual(done,[['p2',0]])
+  assert.equal(events,2)
+  assert.equal(a.data.all.today,2)
+  assert.equal(a.data.buyouts.today,1)
+  release()
+  await older
+  assert.deepEqual(done,[['p2',0],['p1',0]])
+  assert.ok(!a.data.all.failed&&!a.data.buyouts.failed)
+  assert.equal(a.data.all.stamp,x.at)
+  assert.equal(w.document.querySelector('#orders-refresh').disabled,true)
+  assert.deepEqual(a.errors,[])
+ }finally{w.close()}
+})
+test('APP-048 · после пуша заказам и выкупам нужен новый общий GET, при отказе видны время и причина',async()=>{
+ const x=liveFixture()
+ let online=true
+ const a=open(x.db,()=>online?x.response:null,x.bridge),w=a.w
+ try{
+  const done=[]
+  w.Android.finished=(started,delay,token)=>done.push([token,delay])
+  const tap=scope=>w.mobile.sync(true,false,scope,true,scope)
+  await w.mobile.sync(true,false,'live',true,'push')
+  online=false
+  await Promise.all([tap('sales'),tap('buyouts')])
+  assert.equal(a.requests.length,2)
+  for(const d of [a.data.all,a.data.buyouts]){
+   assert.ok(d.failed)
+   assert.match(d.reason,/Нет связи · .*\d\d:\d\d/)
+   assert.equal(d.stamp,x.at)
+  }
+  assert.deepEqual(done.sort(),[['buyouts',65],['push',0],['sales',65]])
+  online=true
+  await Promise.all([tap('sales'),tap('buyouts')])
+  assert.equal(a.requests.length,3)
+  assert.equal(a.data.all.today,2)
+  assert.equal(a.data.buyouts.today,1)
+  assert.ok(!a.data.all.failed&&!a.data.buyouts.failed)
+  assert.deepEqual(a.errors,[])
+ }finally{w.close()}
+})
+test('APP-048 · совмещённый виджет обновляет заказы даже сразу после пуша',async()=>{
+ const x=liveFixture(),a=open(x.db,url=>url.pathname.endsWith(x.id)?x.response:null,x.bridge),w=a.w
+ try{
+  await w.mobile.sync(true,false,'live',true,'push')
+  await w.mobile.sync(true,false,'combined')
+  assert.equal(a.requests.filter(url=>url.endsWith(x.id)).length,2)
+  assert.ok(a.requests.every(url=>url.startsWith('https://firestore.googleapis.com/')))
+  assert.equal(a.data.combined.orderBars.at(-1),2)
+  assert.deepEqual(a.errors,[])
+ }finally{w.close()}
+})
+test('APP-048 · более новый документ со старыми частями сохраняет время показанных данных',async()=>{
+ for(const all of [false,true]){
+  const first=liveFixture()
+  const second=liveFixture({},parts=>{
+   for(const [name,part] of Object.entries(parts)){
+    if(!all&&name!=='wbReportSales')continue
+    part.at-=all?3600000:300000
+    if(name.startsWith('wb'))part.rows=[]
+    if(name==='ozonDays')for(const d of part.rows)d.updatedAt=new Date(part.at).toISOString()
+   }
+  },first)
+  const replies=[first.response,second.response]
+  const a=open(first.db,()=>replies.shift(),first.bridge),w=a.w
+  try{
+   await w.mobile.sync(true,false,'live',true,'first')
+   await w.mobile.sync(true,false,'live',true,'second')
+   assert.equal(a.data.all.today,2)
+   assert.equal(a.data.buyouts.today,1)
+   assert.equal(a.data.buyouts.stamp,first.at)
+   assert.match(a.data.buyouts.reason,/Старая копия · .*\d\d:\d\d/)
+   if(all)for(const d of [a.data.wb,a.data.ozon,a.data.created,a.data.all]){
+    assert.equal(d.stamp,first.at)
+    assert.match(d.reason,/Старая копия/)
+   }
+   assert.equal(a.requests.length,2)
+   assert.deepEqual(a.errors,[])
+  }finally{w.close()}
+ }
+})
+test('APP-048 · первая загрузка с разным временем выкупов показывает время более раннего отчёта',async()=>{
+ const x=liveFixture({},parts=>{parts.wbReportSales.at-=3600000})
+ const a=open(x.db,()=>x.response,x.bridge)
+ try{
+  await a.w.mobile.sync(true,false,'live',true,'first')
+  assert.equal(a.data.buyouts.stamp,x.at-3600000)
+  assert.match(a.data.buyouts.reason,/Задержка/)
+  assert.equal(a.data.all.stamp,x.at)
+ }finally{a.w.close()}
+})
+test('APP-048 · неожиданно пустой день WB или Ozon сохраняет числа и показывает предупреждение',async()=>{
+ for(const market of ['WB','Ozon']){
+  const first=liveFixture({},parts=>{
+   parts.ozonDays.rows[0].buyouts=[{sku:'article',quantity:1,amount:15000}]
+  })
+  const second=liveFixture({},parts=>{
+   if(market==='WB'){
+    parts.wbReportSales.rows=[]
+    parts.ozonDays.rows[0].buyouts=[{sku:'article',quantity:1,amount:15000}]
+   }
+  },first)
+  const replies=[first.response,second.response]
+  const a=open(first.db,()=>replies.shift(),first.bridge),w=a.w
+  try{
+   await w.mobile.sync(true,false,'live',true,'first')
+   assert.equal(a.data.buyouts.today,2)
+   await w.mobile.sync(true,false,'buyouts',true,'second')
+   assert.equal(a.data.buyouts.today,2)
+   assert.equal(a.data.buyouts.stamp,first.at)
+   assert.equal(a.data.buyouts.partial,true)
+   assert.ok(a.data.buyouts.reason.startsWith(market+' · не обновлено · '),a.data.buyouts.reason)
+   assert.deepEqual(a.errors,[])
+  }finally{w.close()}
+ }
+})
 // Legacy reporting fixtures emulate the Performance service without Android or Firebase.
 async function mockPerformance(op,body,signal){
   if(op==='ping')return {version:2}
@@ -2485,10 +2620,10 @@ test('Фото заказа · масштаб, перемещение, двой�
  }finally{w.close()}
 })
 
-function liveFixture(errors={},setup=()=>{}){
+function liveFixture(errors={},setup=()=>{},previous){
  const {createHash,createCipheriv,randomBytes}=require('node:crypto')
  const {zipSync}=require(fs.existsSync('../daily-finance.js')?'fflate':'../../wb-cost-pwa/node_modules/fflate')
- const at=Date.now()-40000,sec=randomBytes(32).toString('hex')
+ const at=previous?previous.at+180:Date.now()-40000,sec=previous?.bridge.liveKey()??randomBytes(32).toString('hex')
  const hash=value=>createHash('sha256').update(value).digest()
  const id=hash('read:'+sec).toString('hex'),iv=randomBytes(12)
  const box=createCipheriv('aes-256-gcm',hash('box:'+sec),iv)
@@ -3336,6 +3471,40 @@ test('Детали · возвраты и отмены по дням, фильт
  }finally{w.close()}
 })
 
+test('Продвижение · при нажатии сохраняет карточки до ответа, позволяет остановить до чтения Firebase',async()=>{
+ const {db,bridge}=liveFixture()
+ db.ozonPromotion={products:[{id:'article:article',notes:[],rows:[],performance:{
+  client:'123',from:day(),to:day(),campaigns:[],rows:[{day:day(),campaignId:'45',views:77,clicks:5}]
+ }}]}
+ const a=open(db,undefined,bridge)
+ const {w}=a,d=w.document
+ try{
+  w.mobile.show(1,'promotion')
+  const load=d.querySelector('[data-load-performance]'),status=d.querySelector('[data-promotion-status]')
+  const card=d.querySelector('[data-key="summary-'+day()+'"]')
+  assert.match(card.textContent,/77/)
+  assert.equal(d.querySelectorAll('[data-promotion-table]').length,1)
+  let draws=0
+  const render=w.promotionCards
+  w.promotionCards=(...args)=>{draws++;render(...args)}
+  const pending=load.onclick()
+  load.click()
+  assert.equal(draws,0)
+  assert.equal(card.isConnected,true)
+  assert.equal(load.disabled,true)
+  assert.equal(status.hidden,false)
+  assert.equal(status.dataset.state,'loading')
+  assert.match(status.textContent,/Firebase/)
+  assert.equal(d.querySelector('[data-performance-wait]').hidden,false)
+  d.querySelector('[data-stop-performance]').click()
+  await pending
+  assert.equal(load.disabled,false)
+  assert.equal(a.requests.length,0)
+  assert.match(d.querySelector('[data-key="summary-'+day()+'"]').textContent,/77/)
+  assert.deepEqual(a.errors,[])
+ }finally{w.close()}
+})
+
 test('Продвижение · вход, переключение и возврат без сети, ручной тайм-аут Firebase и повтор',async()=>{
  const {db,bridge}=liveFixture()
  const account='demo',list=[{id:'45',title:'Пример',advObjectType:'SKU',paymentType:'CPC'}]
@@ -3497,7 +3666,7 @@ test('Направление · в другом кабинете, при кон�
  for(const rows of [[],[r,{...r,regionName:'Другой край'}],[{...r,srid:''}],[{...r,supplierArticle:'other'}],[{...r,regionName:'ул. Тестовая'}]])assert.equal(get(rows),undefined)
 })
 
-test('Выкупы после пуша · нажатие во время и сразу после загрузки без второго GET, следующий пуш обновляет',async()=>{
+test('Выкупы после пуша · во время загрузки общий GET, после завершения новый GET',async()=>{
  const {bridge,db,response,at}=liveFixture({},parts=>{
    parts.ozonDays.rows[0].buyouts=[{sku:'333',quantity:2,paid:13500}]
  })
@@ -3507,16 +3676,17 @@ test('Выкупы после пуша · нажатие во время и ср
    w.Android.finished=(start,delay,token)=>done.push(token)
    const tap=token=>w.mobile.sync(true,false,'buyouts',true,token)
    await Promise.all([w.mobile.sync(true,false,'live'),tap('manual-buyouts-a')])
-   await tap('manual-buyouts-b')
    assert.equal(a.requests.length,1)
+   await tap('manual-buyouts-b')
+   assert.equal(a.requests.length,2)
    assert.equal(a.data.buyouts.today,3)
    assert.equal(a.data.buyouts.stamp,at)
    assert.deepEqual(done.sort(),['live','manual-buyouts-a','manual-buyouts-b'])
    await w.mobile.sync(true,false,'live')
-   assert.equal(a.requests.length,2)
+   assert.equal(a.requests.length,3)
    w.mobile.invalidateLive()
    await tap('manual-buyouts-c')
-   assert.equal(a.requests.length,3)
+   assert.equal(a.requests.length,4)
    assert.deepEqual(a.errors,[])
  }finally{a.w.close()}
 })
@@ -3589,19 +3759,20 @@ test('Заказы по дням · ручное обновление при з�
   assert.deepEqual(a.errors,[])
  }finally{w.close()}
 })
-test('Заказы по дням · тап вместе с пушем и сразу после него делит один GET, новый пуш читает заново',async()=>{
+test('Заказы по дням · тап делит активный GET пуша, после завершения читает заново',async()=>{
  const x=liveFixture(),a=open(x.db,()=>x.response,x.bridge),w=a.w
  try{
   const done=[]
   w.Android.finished=(st,delay,token)=>done.push([token,delay])
   const tap=token=>w.mobile.sync(true,false,'sales',true,token)
   await Promise.all([w.mobile.sync(true,false,'live'),tap('manual-orders-1')])
+  assert.equal(a.requests.length,1)
   await tap('manual-orders-2')
   assert.equal(a.data.all.today,2)
-  assert.equal(a.requests.length,1)
+  assert.equal(a.requests.length,2)
   assert.deepEqual(done.sort(),[['live',0],['manual-orders-1',0],['manual-orders-2',0]])
   await w.mobile.sync(true,false,'live')
-  assert.equal(a.requests.length,2)
+  assert.equal(a.requests.length,3)
   assert.deepEqual(a.errors,[])
  }finally{w.close()}
 })
@@ -3746,6 +3917,103 @@ test('Детали · WB и Ozon из одного снимка Firebase, поз
   assert.equal(find('[data-outcome=cancel]')?.textContent,'Отмена')
   assert.equal(a.requests.length,requests)
   assert.ok(a.requests.every(url=>url.startsWith('https://firestore.googleapis.com/')))
+  assert.deepEqual(a.errors,[])
+ }finally{w.close()}
+})
+
+test('Детали · при входе, нажатии и пуше свежий GET, фильтры остаются, скрытый экран не запрашивает',async()=>{
+ const x=liveFixture()
+ let online=true
+ const a=open(x.db,()=>online?x.response:null,x.bridge),w=a.w
+ const find=s=>w.document.querySelector('#ledger-workspace '+s)
+ const ready=async()=>{
+  for(let i=0;i<200&&find('.day-load').disabled;i++)await new Promise(r=>setTimeout(r,10))
+  assert.equal(find('.day-load').disabled,false)
+ }
+ try{
+  w.mobile.show(3)
+  await ready()
+  assert.equal(a.requests.length,1)
+  assert.match(find('.day-list').textContent,/demo/)
+  find('.day-switch button:nth-child(2)').click()
+  const market=find('select'),search=find('[type=search]')
+  market.value='wb';market.dispatchEvent(new w.Event('change'))
+  search.value='article';search.dispatchEvent(new w.Event('input'))
+  await ready()
+  assert.equal(find('.day-list').querySelectorAll('.day-card').length,1)
+  const count=a.requests.length
+  online=false
+  await find('.day-load').onclick()
+  assert.equal(a.requests.length,count+1)
+  assert.match(find('[role=status]').textContent,/нет связи/i)
+  assert.match(find('[role=status]').textContent,/WB /)
+  assert.ok(find('.day-card'))
+  online=true
+  await w.mobile.sync(true,false,'live')
+  await ready()
+  assert.equal(a.requests.length,count+2)
+  assert.doesNotMatch(find('[role=status]').textContent,/нет связи/i)
+  assert.equal(market.value,'wb')
+  assert.equal(search.value,'article')
+  assert.equal(find('.day-switch [aria-pressed=true]').textContent,'Выкупы')
+  find('.day-step button').click()
+  await ready()
+  const after=a.requests.length
+  w.mobile.show(0,'orders')
+  w.dispatchEvent(new w.Event('workshop-live-refresh'))
+  await new Promise(r=>setTimeout(r,25))
+  assert.equal(a.requests.length,after)
+  w.mobile.show(3)
+  await ready()
+  assert.equal(a.requests.length,after+1)
+  assert.equal(find('[type=date]').value,day(-1))
+  assert.equal(search.value,'article')
+  assert.ok(a.requests.every(url=>url.startsWith('https://firestore.googleapis.com/')))
+  assert.deepEqual(a.errors,[])
+ }finally{w.close()}
+})
+
+test('Детали · старая часть WB не затирает более свежий сохранённый день',async()=>{
+ const x=liveFixture({},parts=>{parts.wbReportSales.at-=10*3600000})
+ x.db.wbBuyouts={preview:{day:day(),updatedAt:new Date().toISOString(),items:[]}}
+ const a=open(x.db,()=>x.response,x.bridge),w=a.w
+ try{
+  w.mobile.show(3)
+  w.document.querySelector('.day-switch button:nth-child(2)').click()
+  await w.document.querySelector('.day-load').onclick()
+  assert.match(w.document.querySelector('.day-ledger [role=status]').textContent,/Не обновлено: WB/)
+  assert.equal(w.document.querySelector('.day-card'),null)
+  assert.equal(a.requests.length,1)
+  assert.deepEqual(a.errors,[])
+ }finally{w.close()}
+})
+
+test('Детали · пустая замена Ozon не стирает сохранённые выкупы',async()=>{
+ const x=liveFixture()
+ x.db.ozonAnalytics={accounts:[{clientId:keys.ozonClient,days:[{date:day(),updatedAt:new Date(x.at-60000).toISOString(),
+  buyouts:[{sku:'article',quantity:1,amount:15000}],refunds:[],items:[]}]}]}
+ const a=open(x.db,()=>x.response,x.bridge),w=a.w
+ try{
+  w.mobile.show(3)
+  w.document.querySelector('.day-switch button:nth-child(2)').click()
+  await w.document.querySelector('.day-load').onclick()
+  assert.match(w.document.querySelector('.day-ledger [role=status]').textContent,/Не обновлено: Ozon/)
+  assert.equal(w.document.querySelectorAll('.day-card').length,2)
+  assert.deepEqual(a.errors,[])
+ }finally{w.close()}
+})
+
+test('Детали · пустая замена WB не стирает сохранённые выкупы',async()=>{
+ const x=liveFixture({},p=>{p.wbReportSales.rows=[]})
+ x.db.wbBuyouts={preview:{day:day(),updatedAt:new Date(x.at-60000).toISOString(),
+  items:[{article:'kept',time:day()+'T01:00:00+03:00',quantity:1,amount:15000}]}}
+ const a=open(x.db,()=>x.response,x.bridge),w=a.w
+ try{
+  w.mobile.show(3)
+  w.document.querySelector('.day-switch button:nth-child(2)').click()
+  await w.document.querySelector('.day-load').onclick()
+  assert.match(w.document.querySelector('.day-ledger [role=status]').textContent,/Не обновлено: WB/)
+  assert.match(w.document.querySelector('.day-card').textContent,/kept/)
   assert.deepEqual(a.errors,[])
  }finally{w.close()}
 })

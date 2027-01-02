@@ -38,6 +38,10 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
     @Volatile private var closed=false
     private val waiters=mutableListOf<ReportRun>()
     private val priorityRequests=WidgetRequests()
+    // A replacement push may arrive while the previous GET is finishing.
+    // Keep callbacks separate even when WorkManager has not yet retired the old run.
+    private val pushes=java.util.concurrent.ConcurrentHashMap<ReportRun,String>()
+    private var pushSequence=0L
     @Volatile private var activeScope:String?=null
     @Volatile private var scopedLaunch=false
     private fun eval(code:String){if(!closed) web.evaluateJavascript(code,null)}
@@ -92,6 +96,7 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
         pendingCosts.clear()
         waiters.forEach{it.finish(0)}
         waiters.clear()
+        pushes.clear()
         active.values.forEach{it.disconnect()}
         (web.parent as? ViewGroup)?.removeView(web)
         web.removeJavascriptInterface("Android")
@@ -137,12 +142,20 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
         // The manual read uses the existing WebView and account, independently
         // of the finance/history queue. Multiple widget instances share it.
         for(run in waiters){
+            if(run.scope=="live"){
+                if(run !in pushes.keys){
+                    val token="push-"+(++pushSequence)
+                    pushes[run]=token
+                    eval("window.mobile.sync(true,false,'live',true,"+JSONObject.quote(token)+")")
+                }
+                continue
+            }
             if(!run.priorityRead)continue
             val token=priorityRequests.begin(run.scope)?:continue
             eval("window.mobile.sync(true,false,"+JSONObject.quote(run.scope)+",true,"+JSONObject.quote(token)+")")
         }
         if(activeScope!=null)return
-        val scope=waiters.firstOrNull{!it.priorityRead}?.scope?:return
+        val scope=waiters.firstOrNull{!it.priorityRead && it.scope!="live"}?.scope?:return
         activeScope=scope
         val diagnostic=waiters.any{it.scope==scope&&it.diagnostic}
         eval("window.mobile.sync(true,$diagnostic,"+JSONObject.quote(scope)+")")
@@ -155,6 +168,7 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
     }
     fun forget(run:ReportRun,timedOut:Boolean=false){
         if(!waiters.remove(run))return
+        if(pushes.remove(run)!=null)return
         if(run.priorityRead){
             if(waiters.none{it.priorityRead&&it.scope==run.scope})priorityRequests.forget(run.scope)
             return
@@ -220,7 +234,7 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
         }
         @JavascriptInterface fun scopedRefresh()=scopedLaunch
         @JavascriptInterface fun snapshot(value:String){
-            if(!closed) runCatching { saveSnapshot(app,keys.space,value,!activeScope.isNullOrEmpty()||priorityRequests.active()||(!ready&&scopedLaunch)) }
+            if(!closed) runCatching { saveSnapshot(app,keys.space,value,!activeScope.isNullOrEmpty()||pushes.isNotEmpty()||priorityRequests.active()||(!ready&&scopedLaunch)) }
         }
         @JavascriptInterface fun buyoutWidgets()=!closed && android.appwidget.AppWidgetManager.getInstance(app)
             .getAppWidgetIds(android.content.ComponentName(app,BuyoutTrend::class.java)).isNotEmpty()
@@ -273,7 +287,12 @@ internal class Engine(private val app:Workshop,private val keys:Keys) {
             post{
                 // A foreground startup refresh may already have owned the WebView.
                 val priorityScope=priorityRequests.complete(scope)
-                val completed=waiters.filter{if(it.priorityRead)it.scope==priorityScope else it.scope==scope}
+                val completed=waiters.filter{when{
+                    it.scope=="live" -> pushes[it]==scope
+                    it.priorityRead -> it.scope==priorityScope
+                    else -> it.scope==scope
+                }}
+                completed.forEach{pushes.remove(it)}
                 waiters.removeAll(completed.toSet())
                 if(activeScope==scope){
                     activeScope=null

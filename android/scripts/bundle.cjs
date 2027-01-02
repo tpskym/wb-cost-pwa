@@ -42,6 +42,39 @@ export async function accrualArchive(month,signal){
 `
   }
   if(name==='daily-orders.js'){
+    s=`import {bindDaily,newestDay,dayResult} from ${JSON.stringify(path.join(root,'web/daily-refresh.js'))}
+import {readLive as readDailySnapshot} from './live-sync.js'
+`+s
+    s=change(s,'standalone=false,read=readDay','standalone=false,auto=false,read=readDay')
+    s=change(s,'load.onclick=()=>loadDay(false)',
+      'const unbind=bindDaily({root,date,market,load,reset,loadDay,today,validDay,enabled:auto})')
+    s=change(s,'photos?.abort();panel.remove()','unbind();photos?.abort();panel.remove()')
+    s=change(s,"message='';render()\n }\n tabs", "message='';render();root.refreshDay()\n }\n tabs")
+    // Every explicit refresh bypasses the completed cache. Abort only this
+    // view's old consumer; readLive still shares a concurrent GET with push.
+    s=change(s,'orderScope(credentials(),{direct:bypass}),day=date.value\n  if(controller)return',
+      `orderScope(credentials(),{read:k=>readDailySnapshot(k,true)}),day=date.value
+  const account=Android.liveKey?.()
+  controller?.abort();controller=null
+  live=cache.get(day)||{}`)
+    s=change(s,'live[slot]||saved||live[source]','newestDay(live[slot],saved)||live[source]')
+    s=change(s,"const report=live[m]||(m==='wb'?(date===today?selected.wbBuyouts?.preview:sales.get(date)):ozon.get(date))",
+      "const report=newestDay(live[m],m==='wb'?(date===today&&selected.wbBuyouts?.preview?.day===date?selected.wbBuyouts.preview:sales.get(date)):ozon.get(date))")
+    s=change(s,'times.push(when(snap.updatedAt))',"if(when(snap.updatedAt))times.push(labels[source]+' '+when(snap.updatedAt))")
+    s=change(s,'times.push(when(report.updatedAt))',"if(!report.archiveTimeUnknown&&when(report.updatedAt))times.push(labels[m]+' '+when(report.updatedAt))")
+    s=change(s,'return {rows,routes,updatedAt:new Date(liveEvidence(keys,names).at??Date.now()).toISOString()}',
+      `const evidence=liveEvidence(keys,names)
+ return {rows,routes,sourceTimes:evidence.times,updatedAt:evidence.at?new Date(evidence.at).toISOString():''}`)
+    s=change(s,'if(!signal.aborted)live[daySlot(kind,s)]=result',
+      `if(signal.aborted)return
+    const slot=daySlot(kind,s)
+    if(account!==Android.liveKey?.())throw Error('Кабинет изменился')
+    const stored=s==='wb'?(database.wbBuyouts?.preview?.day===day?database.wbBuyouts.preview:database.wbBuyouts?.days?.find(d=>d.day===day)):
+      s==='ozon'?database.ozonAnalytics?.accounts?.find(a=>a.clientId===keys.ozonClient)?.days?.find(d=>d.date===day):
+      database.orderSnapshots?.find(r=>r.source===s&&r.from<=day&&r.to>=day)
+    live[slot]=dayResult(result,live[slot],stored,s,auto&&Date.parse(today())-Date.parse(day)<=6*86400000)`)
+    s=change(s,'if(evidence.notice)message=',"if(auto&&!errors.length&&!evidence.at)message='Архив Firebase · время обновления неизвестно'\n  if(evidence.notice)message=")
+    s=change(s,'if(evidence.at)return\n  const {rows}=dayRows(keys)','if(auto||evidence.at)return\n  const {rows}=dayRows(keys)')
     s=change(s,'  if(!items||(m===',`  if(m==='ozon'&&report?.unmatchedRefunds)missing.push('Ozon · проверьте возвраты')
   if(!items||(m===`)
     s=change(s,'rows.push({...r,m,time:r.orderedAt','rows.push({...r,source,m,time:r.orderedAt')
@@ -302,11 +335,34 @@ $&`)
        for(const id of visibleCampaigns)counts.set(campaignName(id),(counts.get(campaignName(id))||0)+1)
        const campaigns=[...visibleCampaigns].sort().map(id=>[id,counts.get(campaignName(id))>1?campaignOptions.get(id):campaignName(id)]);`)
     s=change(s,/dailyResults\.innerHTML=(dailyMarkup\(productGroups,.*?\));/,'window.promotionCards(dailyResults,$1);')
+    // The desktop report builds three large tables. WebView only needs one.
+    // Keep all three tabpanel IDs for aria-controls, rendering on selection.
+    s=change(s,/^  (summary|campaigns|products):(.+?)(,?)$/gm,
+      (line,id,body,end)=>/Markup\(/.test(body)?`  ${id}:view==='${id}'?${body}:''${end}`:line)
+    s=change(s,'const productGroups=detailGroups.map(', "const productGroups=dailyView!=='products'?[]:detailGroups.map(")
+    s=change(s,'const diagnostics=skuDetails(', "const diagnostics=dailyView!=='products'?'':skuDetails(")
+    s=change(s,'  restoreDailyScroll();\n }\n dailyTabs.forEach','  draw();\n }\n dailyTabs.forEach')
+    // Lock the form immediately without replacing cards or computing any totals.
+    s=change(s,'function draw(){\n  rememberDailyScroll();',`function draw(controlsOnly=false){
+  if(!controlsOnly)rememberDailyScroll();`)
+    s=change(s,'   const available=state.dailyCampaigns',`   if(controlsOnly){
+    archiveButton.disabled=campaignButton.disabled=true;
+    for(const button of dailyResults.querySelectorAll('[data-refresh-performance-day],[data-promotion-note]'))button.disabled=true;
+    return;
+   }
+   const available=state.dailyCampaigns`)
+    // Allow a paint even on a cache hit. The timer also covers a hidden WebView.
+    s=change(s,'return await Promise.race([read(startStage),cancelled]);',`await Promise.race([new Promise(resolve=>{
+    const timer=setTimeout(resolve,80);
+    requestAnimationFrame(()=>{clearTimeout(timer);setTimeout(resolve,0);});
+   }),cancelled]);
+   signal.throwIfAborted();
+   return await Promise.race([read(startStage),cancelled]);`)
     s=change(s,'function message(text){status.textContent=text;', 'function message(text){delete status.dataset.state;status.textContent=text;')
     s=change(s,'const run=async(text,task)=>{', "const run=async(text,task,refreshDay=null)=>{")
     s=change(s,'message(text);draw();',`message(text);
   window.reportFeedback(dailyResults,status,refreshDay??'', 'loading');
-  draw();`)
+  draw(true);`)
     s=change(s,'catch(error){if(!disposed)message(redact(error.message,credentials));}',`catch(error){if(!disposed){
       const reason=signal.reason??error;
       const timedOut=reason?.name==='TimeoutError'||reason?.code==='PERFORMANCE_TIMEOUT'||

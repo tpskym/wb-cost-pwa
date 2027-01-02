@@ -23,6 +23,7 @@ export function widgetResult(id,error){
   else if(text==='performance')reason='нужен Performance'
   else if(text==='partial')reason='не все кампании'
   else if(text==='empty')reason='нет данных'
+  else if(text==='retained')reason='не обновлено'
   else if(status===401||status===403)reason='нет доступа'
   else if(status===429){
     reason='лимит'

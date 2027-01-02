@@ -4,6 +4,14 @@ import org.junit.Test
 import org.junit.Assert.assertEquals
 
 class WidgetStatusTest {
+    @Test fun liveProblemShowsSavedTime(){
+        fun stamp(problem:String,reason:String="",at:Long=60000L)=
+            widgetStatus(false,true,at,true,true,false,reason,120000L,problem,showAge=true)
+        assertEquals("Нет сети · 03:01",stamp("Нет сети"))
+        assertEquals("Таймаут · 03:01",stamp("Таймаут"))
+        assertEquals("Нет связи · 03:01",stamp("","Нет связи · 03:01"))
+        assertEquals("Нет сети",stamp("Нет сети",at=0L))
+    }
     private fun text(stamp:Long=60000L, partial:Boolean=false, failed:Boolean=false, reason:String="",
         manual:Long=30000L, problem:String="",loading:Boolean=false,connected:Boolean=true) =
         widgetStatus(loading,connected,stamp,true,partial,failed,reason,manual,problem)

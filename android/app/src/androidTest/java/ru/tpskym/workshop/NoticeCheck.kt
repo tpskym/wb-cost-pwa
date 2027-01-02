@@ -883,13 +883,13 @@ class NoticeCheck: Instrumentation() {
                 gate.countDown()
                 waitFor(6500,"Push refresh stuck"){!state().loading && value()==2}
                 val elapsed=android.os.SystemClock.elapsedRealtime()-started
-                check(state().problem.isEmpty()&&!denied.get()&&attempts.get()==1)
+                check(state().problem.isEmpty()&&!denied.get()&&attempts.get()==1){"Push read · GETs=${attempts.get()} denied=${denied.get()} error=${state().problem}"}
                 val again=click()
                 check(state().token!=current)
                 waitFor(4000,"Second tap stuck"){!state().loading}
                 Thread.sleep(900)
-                check(value()==2 && attempts.get()==1 && state().problem.isEmpty()&&!denied.get()){"Redundant GET after push: "+attempts.get()}
-                return "encrypted push, concurrent taps, single Firebase GET, 2 $subject in ${elapsed}ms, cached tap in ${android.os.SystemClock.elapsedRealtime()-again}ms"
+                check(value()==2 && attempts.get()==2 && state().problem.isEmpty()&&!denied.get()){"Expected fresh GET after completed push: "+attempts.get()}
+                return "encrypted push, concurrent taps, single Firebase GET, 2 $subject in ${elapsed}ms, fresh GET on next tap in ${android.os.SystemClock.elapsedRealtime()-again}ms"
             }
             if(busy){
                 val pool=androidx.work.WorkManager.getInstance(app).configuration.executor
@@ -932,7 +932,7 @@ class NoticeCheck: Instrumentation() {
             check(view.findViewById<android.view.View>(R.id.loading).visibility!=android.view.View.VISIBLE)
             check(view.findViewById<android.view.View>(R.id.refresh).visibility==android.view.View.VISIBLE)
             val label=view.findViewById<android.widget.TextView>(R.id.fresh).text.toString()
-            if(offline)check(label=="Нет сети") else check(label.contains("таймаут",true)||label.contains("нет ответа")||label.contains("Нет связи")){"Missing error: $label"}
+            if(offline)check(label.startsWith("Нет сети · ") && label.contains(":")) else check(label.contains("таймаут",true)||label.contains("нет ответа")||label.contains("Нет связи")){"Missing error: $label"}
             if(offline){
                 check(attempts.get()==0)
                 return "offline, no requests, preserved cache, retry enabled, ${elapsed}ms"
