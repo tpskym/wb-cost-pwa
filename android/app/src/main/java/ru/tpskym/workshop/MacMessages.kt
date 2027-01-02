@@ -128,11 +128,10 @@ internal object MacLink {
         if(System.currentTimeMillis()-sent !in -300000L..3600000L)return false
         order.remove("epoch")
         val source=order.getString("source")
-        val channel=if(source.endsWith("-buyout"))OrderNotice.purchases else OrderNotice.channel
         order.remove("summary") // Old senders may still include counters.
         if(source!="test"){
+            if(OrderNotice.channelFor(source)==null)return false
             runCatching { app.queueLiveRefresh(o.getString("space")) }
-            if(sent<OrderNotice.epoch(app,channel))return false
         }
         return OrderNotice.show(app,o.getString("space"),order,test=source=="test")
     }

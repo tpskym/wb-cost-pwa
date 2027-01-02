@@ -79,7 +79,10 @@ class Workshop: Application() {
         }
     }
     internal fun navigate(target:Int, name:String?=null,openDaily:Boolean=false,month:Int=0) {
-        salesDetail=name?.takeIf{target==0 && (it in listOf("today","week","orders","inbox","buyouts") || it.startsWith("order:"))}
+        salesDetail=name?.takeIf{
+            (target==0 && (it in listOf("today","week","orders","inbox","buyouts") || it.startsWith("order:"))) ||
+                (target==3 && (it=="returns" || it.startsWith("returns:")))
+        }
         if(name!=null && target==1) report=name
         tab=target
         if(keys.ready && tab!=2) reports().show(tab,salesDetail?:report,openDaily,month)
@@ -160,6 +163,17 @@ class MainActivity: ComponentActivity() {
             "workshop.finance" -> app.navigate(1,"accruals",openDaily=true)
             "workshop.ads" -> app.navigate(1,"promotion",openDaily=true)
             "workshop.buyouts" -> app.navigate(0,"buyouts")
+            "workshop.returns" -> {
+                val uri=intent.data
+                val path=uri?.pathSegments
+                val report=path?.getOrNull(1)
+                if(uri?.scheme=="workshop" && uri.authority=="returns" && path?.size==2 &&
+                    path[0]==app.keys.space && report!=null &&
+                    (report=="returns" || (report.matches(Regex("returns:[0-9]{4}-[0-9]{2}-[0-9]{2}:(wb|ozon)")) &&
+                        runCatching{java.time.LocalDate.parse(report.split(':')[1])}.isSuccess)))
+                    app.navigate(3,report)
+                else app.navigate(0)
+            }
             "workshop.week" -> app.navigate(0,"week")
             "workshop.today" -> app.navigate(0,"today")
             "workshop.order" -> {

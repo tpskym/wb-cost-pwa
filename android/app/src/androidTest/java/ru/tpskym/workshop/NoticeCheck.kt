@@ -20,6 +20,7 @@ class NoticeCheck: Instrumentation() {
     private var statusPreview=false
     private var liveOnly=false
     private var orderTimes=false
+    private var exceptionsMode:String?=null
     private var orderCards=false
     private var navigationOnly=false
     private var iconsOnly=false
@@ -36,7 +37,8 @@ class NoticeCheck: Instrumentation() {
         funnelOnly=arguments?.getString("mode")=="funnel"
         promotionEntry=arguments?.getString("mode")=="promotionEntry"
         campaignsOnly=arguments?.getString("mode")=="campaigns"
-        orderCards=arguments?.getString("mode")=="orderCards"
+        exceptionsMode=arguments?.getString("mode")?.takeIf{it=="exceptions" || it=="exceptionsBlocked"}
+        orderCards=arguments?.getString("mode")=="orderCards" || exceptionsMode!=null
         orderTimes=arguments?.getString("mode")=="orderTimes"
         liveOnly=orderTimes||campaignsOnly||funnelOnly||statusPreview||arguments?.getString("mode")=="live"
         navigationOnly=arguments?.getString("mode")=="navigation"
@@ -1230,7 +1232,7 @@ class NoticeCheck: Instrumentation() {
             check(run.done.await(35,TimeUnit.SECONDS)){"sync timeout"}
             check(reads.get()==1){"Expected one initial Firebase read, saw ${reads.get()}"}
             check(nm.activeNotifications.none{it.id==91}){"local push"}
-            if(orderCards){
+            if(orderCards && exceptionsMode==null){
                 checkOrderCards(app)
                 result.putString("result","PASS WB and Ozon headers, destinations below price, missing labels, order details, three Details tabs, marketplaces, outcomes, search, day navigation, orders and buyouts")
                 return@runCatching
@@ -1277,7 +1279,8 @@ class NoticeCheck: Instrumentation() {
                 // nor a local product, only the encrypted thumbnail.
                 val line=event.getJSONArray("lines").getJSONObject(0)
                 line.remove("imageUrl")
-                if(source.endsWith("buyout")){
+                if(exceptionsMode!=null)event.put("orderedAt",startOfDay.plusSeconds(60).toString())
+                if(source.endsWith("buyout") || exceptionsMode!=null){
                     line.put("sku","demo-2")
                     line.put("imageUrl","https://cdn1.ozone.ru/missing.jpg")
                     val small=android.graphics.Bitmap.createBitmap(60,80,android.graphics.Bitmap.Config.ARGB_8888)
@@ -1287,6 +1290,69 @@ class NoticeCheck: Instrumentation() {
                     event.put("preview",android.util.Base64.encodeToString(output.toByteArray(),2))
                 }
                 return android.util.Base64.encodeToString(cipher.iv+cipher.doFinal(event.toString().toByteArray()),2)
+            }
+            if(exceptionsMode!=null){
+                val blocked=exceptionsMode=="exceptionsBlocked"
+                check(OrderNotice.available(app,OrderNotice.cancels) == !blocked){"Unexpected cancellation channel state"}
+                check(OrderNotice.available(app,OrderNotice.returns))
+                check(!MacLink.receive(app,config,event("other-return")))
+                check(!MacLink.receive(app,JSONObject(config.toString()).put("space","other"),event("wb-return")))
+                val taps=mutableListOf<Pair<String,PendingIntent>>()
+                for(market in listOf("wb","ozon"))for(kind in listOf("cancel","return")){
+                    val source="$market-$kind"
+                    val tag="$source:fixture"
+                    val packet=event(source)
+                    val cancel=kind=="cancel"
+                    val disabled=cancel&&blocked
+                    check(MacLink.receive(app,config,packet) == !disabled)
+                    Thread.sleep(350)
+                    val card=nm.activeNotifications.singleOrNull{it.tag==tag}?.notification
+                    if(disabled){
+                        check(card==null)
+                        continue
+                    }
+                    checkNotNull(card)
+                    check(card.channelId==if(cancel)OrderNotice.cancels else OrderNotice.returns)
+                    val label=if(cancel)"Отмена" else "Возврат"
+                    val name=if(market=="wb")"WB" else "Ozon"
+                    check(card.extras.getCharSequence(Notification.EXTRA_TITLE).toString()=="$label · $name · 498 ₽")
+                    val text=card.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+                    check("demo-2" in text && "2 × 249 ₽" in text && card.getLargeIcon()!=null)
+                    check(app.inbox.find(keys.space,tag)==null)
+                    taps.add(market to card.contentIntent)
+                    nm.cancel(tag,91)
+                    check(MacLink.receive(app,config,packet))
+                    Thread.sleep(250)
+                    check(nm.activeNotifications.none{it.tag==tag}){"Duplicate $source"}
+                }
+                check(app.inbox.unread(keys.space)==0L)
+                // The worker coalesces pushes and waits two seconds after the last packet.
+                for(attempt in 1..100){
+                    if(reads.get()>=2)break
+                    Thread.sleep(100)
+                }
+                check(reads.get()>=2){"No Firebase refresh"}
+                startActivitySync(Intent(app,MainActivity::class.java).setAction("workshop.sales").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                val web=Engine::class.java.getDeclaredField("web").apply{isAccessible=true}.get(app.engine) as android.webkit.WebView
+                for((market,tap) in taps){
+                    runOnMainSync{app.navigate(0)}
+                    tap.send()
+                    var opened=false
+                    for(attempt in 1..60){
+                        Thread.sleep(100)
+                        if(app.tab!=3 || app.salesDetail!="returns:$today:$market")continue
+                        val value=java.util.concurrent.CompletableFuture<String>()
+                        runOnMainSync{web.evaluateJavascript("""(()=>{
+                            const panel=document.querySelector('.day-ledger')
+                            return panel?.offsetWidth>0 && panel.querySelectorAll('.day-switch button')[2].ariaPressed==='true' &&
+                                panel.querySelector('[type=date]').value==='$today' && panel.querySelector('select').value==='$market'
+                        })()"""){value.complete(it)}}
+                        if(value.get(4,TimeUnit.SECONDS)=="true"){opened=true;break}
+                    }
+                    check(opened){"Wrong Details route for $market"}
+                }
+                result.putString("result","PASS cancellation blocked=$blocked, returns, WB/Ozon, price, quantity, preview, duplicate, account, inbox, Details day and market, Firebase")
+                return@runCatching
             }
             val packet=event("ozon-fbs")
             check(runCatching{MacLink.receive(app,config,"xxxx"+packet)}.isFailure)

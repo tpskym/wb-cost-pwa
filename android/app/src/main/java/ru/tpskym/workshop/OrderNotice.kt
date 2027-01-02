@@ -14,20 +14,32 @@ import java.util.concurrent.TimeUnit
 internal object OrderNotice {
     const val channel="new-orders"
     const val purchases="new-buyouts"
+    const val cancels="new-cancels"
+    const val returns="new-returns"
+    val channels=mapOf(channel to "Новые заказы",purchases to "Выкупы WB и Ozon",
+        cancels to "Отмены WB и Ozon",returns to "Возвраты WB и Ozon")
+    fun channelFor(source:String)=when(source){
+        "wb-fbs","wb-fbw","ozon-fbs","ozon-fbo"->channel
+        "wb-buyout","ozon-buyout"->purchases
+        "wb-cancel","ozon-cancel"->cancels
+        "wb-return","ozon-return"->returns
+        else->null
+    }
     private val photos=Executors.newFixedThreadPool(3)
     private fun manager(c:Context)=c.getSystemService(NotificationManager::class.java)
     fun register(c:Context){
-        manager(c).createNotificationChannel(NotificationChannel(channel,"Новые заказы",NotificationManager.IMPORTANCE_HIGH))
-        manager(c).createNotificationChannel(NotificationChannel(purchases,"Выкупы WB и Ozon",NotificationManager.IMPORTANCE_HIGH))
+        channels.forEach{(id,title)->
+            manager(c).createNotificationChannel(NotificationChannel(id,title,NotificationManager.IMPORTANCE_HIGH))
+        }
     }
     fun available(c:Context,type:String)=manager(c).areNotificationsEnabled() &&
         manager(c).getNotificationChannel(type)?.importance!=NotificationManager.IMPORTANCE_NONE
     fun epoch(c:Context,type:String)=if(available(c,type))1L else 0L
-    fun enabled(c:Context)=epoch(c,channel)>0 || epoch(c,purchases)>0
+    fun enabled(c:Context)=channels.keys.any{available(c,it)}
     fun clear(c:Context,type:String?=null){
         val nm=manager(c)
-        val channels=if(type==null)setOf(channel,purchases) else setOf(type)
-        nm.activeNotifications.filter{it.id==91&&it.notification.channelId in channels}
+        val selected=if(type==null)channels.keys else setOf(type)
+        nm.activeNotifications.filter{it.id==91&&it.notification.channelId in selected}
             .forEach{nm.cancel(it.tag,it.id)}
     }
     private fun picture(url:URL,remaining:Int=3):Bitmap? {
@@ -71,19 +83,24 @@ internal object OrderNotice {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE)?:return false
         return existing==notice.contentIntent
     }
+    private fun returnsIntent(app:Workshop,space:String,source:String,order:JSONObject):Intent {
+        val day=runCatching{java.time.Instant.parse(order.optString("orderedAt"))
+            .atZone(java.time.ZoneId.of("Europe/Moscow")).toLocalDate()}.getOrNull()
+        val report=if(day==null)"returns" else "returns:$day:${source.substringBefore('-')}"
+        return Intent(app,MainActivity::class.java).setAction("workshop.returns")
+            .setData(android.net.Uri.Builder().scheme("workshop").authority("returns")
+                .appendPath(space).appendPath(report).build())
+    }
     fun show(app:Workshop,space:String,order:JSONObject,test:Boolean=false):Boolean {
-        val buyout=order.optString("source") in setOf("wb-buyout","ozon-buyout")
-        val type=if(buyout || test&&epoch(app,channel)==0L)purchases else channel
+        val source=order.getString("source")
+        val type=(if(test)channels.keys.firstOrNull{available(app,it)} else channelFor(source))?:return false
+        val isOrder=type==channel
         val generation=order.optLong("epoch",epoch(app,type))
         fun allowed()=generation>0 && generation==epoch(app,type) && space==app.keys.space
         if(!allowed())return false
         val rows=order.getJSONArray("lines")
-        val market=if(test)"Тест" else when(order.getString("source")){
-            "wb-fbs","wb-fbw","wb-buyout"->"WB"
-            "ozon-fbs","ozon-fbo","ozon-buyout"->"Ozon"
-            else->return false
-        }
-        val id=order.getString("source")+":"+order.getString("id")
+        val market=if(test)"Тест" else if(source.startsWith("wb-"))"WB" else "Ozon"
+        val id=source+":"+order.getString("id")
         val marker=java.security.MessageDigest.getInstance("SHA-256").digest((space+":"+id).toByteArray())
             .joinToString(""){"%02x".format(it)}
         val seen=app.getSharedPreferences("delivered",Context.MODE_PRIVATE)
@@ -92,17 +109,23 @@ internal object OrderNotice {
         val items=List(rows.length()){rows.getJSONObject(it)}
         val count=order.optLong("units",items.sumOf{it.getLong("quantity")})
         val probe=test && order.optString("source")=="probe"
-        val title=if(probe)"Проверка работы в фоне" else if(test)"Проверка уведомлений · не заказ" else if(buyout)
-            "Выкуп · $market · "+order.getString("total")
-        else "Заказ · $market ${order.getString("source").substringAfter('-').uppercase()} · "+order.getString("total")+" · $count шт."
+        val title=when{
+            probe->"Проверка работы в фоне"
+            test->"Проверка уведомлений · не заказ"
+            isOrder->"Заказ · $market ${source.substringAfter('-').uppercase()} · "+order.getString("total")+" · $count шт."
+            else->{
+                val label=when(type){cancels->"Отмена";returns->"Возврат";else->"Выкуп"}
+                "$label · $market · "+order.getString("total")
+            }
+        }
         val text=if(probe)items.first().getString("name") else items.joinToString("\n"){
             val sku=it.getString("sku").ifBlank{"без артикула"}
             val name=it.optString("name")
             val quantity=it.getLong("quantity")
             val amount=when{
-                !buyout->"$quantity шт."
+                isOrder || test->"$quantity шт."
                 order.optBoolean("fromReport")->"$quantity шт. · сумма по отчёту"
-                quantity==1L->"1 шт."
+                quantity==1L || it.isNull("price")->"$quantity шт."
                 else->{
                     val price=java.text.NumberFormat.getNumberInstance(java.util.Locale.forLanguageTag("ru-RU")).format(it.getDouble("price"))
                     val currency=if(it.optString("currency")=="RUB")"₽" else it.optString("currency")
@@ -112,8 +135,9 @@ internal object OrderNotice {
             "$sku · $amount"+(if(name.isBlank()||name==sku)"" else " · "+name.take(120))
         } + (if(order.optInt("positions")>items.size)" · показано ${items.size} из ${order.optInt("positions")} позиций" else "")
         val intent=if(test)Intent(app,MainActivity::class.java).setAction(if(probe)"workshop.settings" else "workshop.sales")
-            else if(buyout)Intent(app,MainActivity::class.java).setAction("workshop.buyouts")
-            else orderIntent(app,space,id)
+            else if(type==purchases)Intent(app,MainActivity::class.java).setAction("workshop.buyouts")
+            else if(isOrder)orderIntent(app,space,id)
+            else returnsIntent(app,space,source,order)
         val pending=PendingIntent.getActivity(app,91,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val builder=Notification.Builder(app,type).setSmallIcon(R.drawable.workshop).setColor(app.getColor(R.color.workshop_notification)).setContentTitle(title)
             .setContentText(text.replace('\n',' ')).setStyle(Notification.BigTextStyle().bigText(text))
@@ -158,7 +182,7 @@ internal object OrderNotice {
             if(!allowed())return false
             if(!test&&!ours&&seen.getLong(marker,0L)>cutoff)return true
             val notification=builder.build()
-            if(test||buyout)manager(app).notify(id,91,notification)
+            if(test||!isOrder)manager(app).notify(id,91,notification)
             else app.inbox.publish(space,id,order){manager(app).notify(id,91,notification)}
             if(!test&&!ours){
                 val edit=seen.edit()

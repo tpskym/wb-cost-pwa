@@ -4017,3 +4017,26 @@ test('Детали · пустая замена WB не стирает сохр�
   assert.deepEqual(a.errors,[])
  }finally{w.close()}
 })
+
+test('Пуш отмены или возврата открывает нужный день и площадку в Деталях, не оставляет старый фильтр',async()=>{
+ const x=liveFixture({},parts=>Object.assign(parts['ozon-fbs'].rows[0],{status:'Отменён',rawStatus:'cancelled'}))
+ const a=open(x.db,()=>x.response,x.bridge),w=a.w
+ const find=s=>w.document.querySelector('.day-ledger '+s)
+ try{
+  w.mobile.show(3,'returns:'+day(-1)+':wb')
+  await find('.day-load').onclick()
+  assert.equal(find('[type=date]').value,day(-1))
+  assert.equal(find('select').value,'wb')
+  assert.equal(find('.day-switch [aria-pressed=true]').textContent,'Возвраты и отмены')
+  find('[type=search]').value='неподходящий'
+  w.mobile.show(3,'returns:'+day()+':ozon')
+  await find('.day-load').onclick()
+  assert.equal(find('[type=search]').value,'')
+  assert.equal(find('select').value,'ozon')
+  assert.equal(find('[data-outcome=cancel]').textContent,'Отмена')
+  w.mobile.show(3,'returns')
+  assert.equal(find('[type=date]').value,day())
+  assert.equal(find('select').value,'all')
+  assert.deepEqual(a.errors,[])
+ }finally{w.close()}
+})

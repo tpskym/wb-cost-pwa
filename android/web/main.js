@@ -206,6 +206,7 @@ function show(tab,report,openDaily=false,month=0){
     disposeAnalytics=null
   }
   const details=tab===3
+  const exceptionLink=details&&/^returns(?::(\d{4}-\d{2}-\d{2}):(wb|ozon))?$/.exec(report)
   if(details)report='ledger'
   ledger.hidden=!details
   const route=tab+'/'+(report??'')
@@ -248,7 +249,18 @@ function show(tab,report,openDaily=false,month=0){
       ledger.querySelector('[type=date]').max=dayKey(new Date())
       ledger.querySelector('[type=search]').dispatchEvent(new Event('input'))
     }
-    ledger.refreshDay()
+    if(exceptionLink){
+      // A notification targets the original order day. Clear filters left by
+      // the previous visit before selecting the tab, which performs one GET.
+      const date=ledger.querySelector('[type=date]')
+      const today=dayKey(new Date())
+      date.max=today
+      date.value=exceptionLink[1]||today
+      if(!date.value||date.value>today)date.value=today
+      ledger.querySelector('[type=search]').value=''
+      ledger.querySelector('select').value=exceptionLink[2]||'all'
+      ledger.querySelector('.day-switch button:last-child').click()
+    }else ledger.refreshDay()
     window.scrollTo(0,0)
     return
   }
